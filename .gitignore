@@ -1,0 +1,16 @@
+node_modules/
+dist/
+*.tsbuildinfo
+*.log
+
+# Generated packs and demo artifacts. ItemFrame never ships Minecraft assets:
+# packs are produced locally from a client jar / resource packs you own.
+.packs/
+examples/**/pack/
+examples/**/generated/
+demo-dist/
+coverage/
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

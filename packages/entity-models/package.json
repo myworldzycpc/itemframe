@@ -1,0 +1,29 @@
+{
+  "name": "@itemframe/entity-models",
+  "version": "0.1.0",
+  "description": "Optional 3D geometry for Minecraft items that vanilla renders as entities (chests, beds, banners, shulker boxes, skulls). Geometry only; textures come from your own pack.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "keywords": ["minecraft", "item-model", "chest", "bed", "banner", "fallback"],
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": ["dist", "src", "PROVENANCE.md", "README.md"],
+  "scripts": {
+    "build": "tsc -b",
+    "test": "node --conditions=source --test test"
+  },
+  "dependencies": {
+    "@itemframe/assets": "*"
+  },
+  "engines": {
+    "node": ">=22.6"
+  }
+}

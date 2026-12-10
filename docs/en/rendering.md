@@ -1,0 +1,301 @@
+# Rendering
+
+`@itemframe/render` turns a camera-independent `ModelIR` into pixels or DOM. It
+owns projection, rasterisation and the CSS 3D scene; everything above it
+(`@itemframe/ui`, `@itemframe/presets`, `itemframe`) consumes icons and surfaces.
+
+## ModelIR
+
+`ModelIR` is the model as the game describes it, baked by `@itemframe/model`
+(`packages/model/src/types.ts`):
+
+```ts
+type ModelIR = {
+  kind: 'model' | 'flat';        // element geometry, or a generated sprite
+  quads: Quad[];                 // model-space corners, UVs in 0..16, normal, tint, shade
+  layers: TextureRef[];          // sprites for kind === 'flat', bottom first
+  display: RawDisplay;           // per-context transform, unapplied
+  guiLight: 'front' | 'side';
+  bounds: { min: Vec3; max: Vec3 } | null;
+};
+```
+
+It has **no camera, no projection, no sorting and no culling**. Those depend on
+the camera, so they happen per frame, and the same IR can be drawn as a GUI icon,
+a rotating preview or an isometric image without re-parsing. A `Quad` carries
+model-space `positions`, `uvs` in `0..16` units, `normal`, `texture`, `tintIndex`,
+`shade`, `cullface`, `element` and `face`, corners ordered `[top-left,
+bottom-left, bottom-right, top-right]` as seen from outside.
+
+`display` maps the eight vanilla contexts. `resolveDisplay(ir.display)` fills in
+vanilla defaults and `displayMatrix(display, context)` returns rotation plus
+translation/scale (`gui` is `rotation [30,225,0]`, `scale 0.625`).
+
+## Projection
+
+`projectQuads(ir, options)` is the only projection function:
+
+```ts
+import { resolveDisplay } from '@itemframe/model';
+import { projectQuads, cameraForContext } from '@itemframe/render';
+
+const display = resolveDisplay(ir.display);
+const drawList = projectQuads(ir, {
+  display,
+  context: 'gui',
+  camera: cameraForContext(display, 'gui', { width: 64, height: 64 }), // optional override
+  tints: [0x79c05a],                   // resolved tint colours, or (tintIndex) => colour
+});
+```
+
+The projection is **orthographic**: `projection = min(viewport) * zoom`; a point
+becomes `view = matrix * scale * (point - 8) + translation`, mapped around the
+viewport centre. No perspective divide means planar quads map affinely, so
+neither backend needs a depth buffer. `Camera` is `{ matrix, scale, translation,
+viewport, zoom? }`; a host wanting a turntable supplies its own matrix.
+`projectQuads` then flat-fills the viewport for `kind: 'flat'` (ignoring the
+camera, keeping layer order from `depth` = layer index, applying `flatTint`),
+culls backfaces, projects corners, shades, and painter-sorts. Culling happens in
+view space: keep a quad when `applyMat3(camera.matrix, quad.normal)[2] > 1e-9`.
+Shading: `flatShaded` quads, or a model with `shade: false`, get `1`;
+`gui_light: "front"` uses `0.4 + 0.6 * clamp(normal.z, 0, 1)` on the view-space
+normal, so a face pointing at the viewer is full-bright and silhouette faces stay
+at 0.4; `gui_light: "side"` uses baked `FACE_SHADE` (`up = 1`,
+`down/north/south = 0.4`, `east/west = 0.7`), the GUI-light values from vanilla
+item rendering, not world lighting. The painter sort is ascending `depth` (far
+first), ties broken by element index, so repeated calls deep-equal and snapshot
+tests are stable.
+
+The result is a `DrawList`: `kind` (`'model' | 'flat'`), `viewport`, `projection`
+(device pixels per block unit), `transform` (`matrix`, `scale`, `translation`)
+and `entries`. Each `DrawListEntry` has `key`, `screen` (four projected `Vec2`),
+`uv`, `corners` (model-space, used by CSS 3D), `texture`, `shade`, `tint`
+(`0xRRGGBB` or `null`) and `depth`; `drawListTextureIds` lists the distinct
+textures in first-use order for preloading.
+
+## Backends and surfaces
+
+The rasterisation boundary is one primitive, `PixelSurface.drawImage(options)`:
+draw a cropped texture region through an affine transform, clipped to a convex
+polygon, with multiplicative shade/tint/opacity. `renderToSurface(surface,
+drawList, textures, timeMs, options)` executes a `DrawList` through that
+primitive (including animation frame selection and cross-fade); the surface
+decides how pixels are written. `textures` is `(id) => RenderableTexture | null`
+or a `ReadonlyMap`; entries whose texture is not loaded are skipped and reported,
+and the icon layer repaints when the promise settles. `options` is
+`{ clear = true, onMissingTexture }`.
+
+| | Canvas | CSS 3D | Software |
+|---|---|---|---|
+| Entry point | `Canvas2DSurface` | `buildCss3dScene` | `SoftwareSurface` |
+| Needs DOM | yes | yes | no |
+| Output | canvas pixels | DOM `div` faces | RGBA buffer |
+| Depth ordering | painter sort from `DrawList` | browser compositor | painter sort |
+| Animation | repaint per rAF | `background-position` per frame | repaint per rAF |
+
+### Canvas you already own
+
+```ts
+import { Canvas2DSurface, projectQuads, renderToSurface, TextureProvider } from '@itemframe/render';
+
+const canvas = document.querySelector('canvas')!;
+canvas.width = canvas.height = 64;
+const surface = new Canvas2DSurface({ context: canvas.getContext('2d')!, width: 64, height: 64 });
+
+const textures = new TextureProvider(reader);   // PackReader satisfies TextureSource
+const drawList = projectQuads(ir, {
+  display: resolveDisplay(ir.display),
+  context: 'gui',
+  viewport: { width: surface.width, height: surface.height },
+});
+await Promise.all(drawListTextureIds(drawList).map((id) => textures.load(id)));
+renderToSurface(surface, drawList, (id) => textures.peek(id), 0);
+```
+
+`Canvas2DSurface` pre-rasterises `texture × shade × tint` frames into an LRU of
+offscreen canvases (option `cacheSize`, default 64), then issues one `clip()` +
+`setTransform()` + `drawImage()` per quad.
+
+## TextureProvider
+
+`TextureProvider(source, options)` talks to a structural source with two async
+methods, `texture(id)` and `textureMeta(id)`; `PackReader` satisfies it without
+importing `@itemframe/assets`.
+
+| Option | Default | Effect |
+|---|---|---|
+| `cacheSize` | `256` | LRU size in decoded textures |
+| `createNative` | true with `createImageBitmap` | keep an `ImageBitmap` for the Canvas backend |
+| `createObjectUrl` | true in a DOM | object URL for the PNG sheet, used by CSS 3D |
+| `onDiagnostic` | none | receive a `TextureDiagnostic`; `decode` overrides the PNG decoder |
+
+Methods: `load(id)` (promise-cached, `null` on failure), `loadAll(ids)`,
+`peek(id)` (never loads), `invalidate(id)`, `size`, `isDisposed` and `dispose()`,
+which revokes every object URL and drops the cache; evictions do the same.
+Diagnostic codes: `texture/not-found`, `texture/read-error`, `texture/decode-error`, `texture/meta-error`.
+
+### Animation
+
+A `<texture>.png.mcmeta` with an `animation` block is parsed by
+`parseAnimationMeta(meta, imageWidth, imageHeight)`; the sheet is a vertical strip
+of square frames and durations count **game ticks** (`TICK_MS = 50` ms).
+
+| `.png.mcmeta` field | Behaviour |
+|---|---|
+| `animation.width` / `height` | frame size; defaults to image width and declared height, else width |
+| `animation.frametime` | ticks per frame, floored, `>= 1` |
+| `animation.frames` | entries are an index, or `{ index, time }`; indices clamped to the strip |
+| `animation.interpolate` | `true` enables cross-fade between neighbouring frames |
+
+A strip with one frame is static (`null` metadata). A decoded texture exposes
+`frameWidth`, `frameHeight`, `frameCount`, `frames`, `animated` and `interpolate`.
+`frameAt(texture, timeMs)` returns the visible strip index, flooring time to a
+tick first so animation never outruns 20 fps. `frameBlendAt(texture, timeMs)`
+returns `{ from, to, weight }`; weight is measured inside the **current** frame's
+display window and is only non-zero for `interpolate: true`, otherwise
+`from === to, weight: 0`. `anyAnimated(textures)` is a convenience predicate; the
+Canvas/software executor cross-fades at `opacity: weight` and the CSS scene
+rewrites `background-position-y` per frame.
+
+## BitmapFont
+
+`BitmapFont` draws Minecraft's `minecraft:font/ascii`: a 16 × 16 grid of 8 × 8
+cells where printable ASCII starts at **row 2** (`charCode - 32` indexes from
+there). Every glyph advances **6 px**; `measure('123') === 18`.
+
+```ts
+import { BitmapFont } from '@itemframe/render';
+
+const font = await BitmapFont.load(textures);   // defaults to 'minecraft:font/ascii'
+font?.drawText(ctx, '64', 2, 2, 2);             // canvas context, GUI px, 2x scale
+font?.drawText(surface, '64', 2, 2, 2);         // PixelSurface (Node path)
+```
+
+Constants: `FONT_COLUMNS = 16`, `FONT_ASCII_START_ROW = 2`, `FONT_CELL_SIZE = 8`,
+`FONT_ADVANCE = 6`, `FONT_SHADOW_COLOR = 0x3f3f3f`, `FONT_WHITE = 0xffffff`,
+`DEFAULT_FONT_ID = 'minecraft:font/ascii'`. `new BitmapFont(image)` throws
+`render/font-error` when the image is empty or its width is not divisible by 16.
+
+Drawing needs decoded RGBA data (the tinted shadow/white atlases are built from
+it); the shadow is drawn at `+1` px first. Unmapped characters and control codes
+are skipped but still advance the pen. No listeners or timers are created.
+
+## ItemRenderer and the shared scheduler
+
+`ItemRenderer` creates icons that share one `TextureProvider` and one
+`requestAnimationFrame` loop. Options: `textures` (source or provider you own),
+`models`, `backend` (`'canvas' | 'css3d'`, default `'canvas'`), `dpr`,
+`reducedMotion`, `onDiagnostic`.
+
+```ts
+import { ItemRenderer } from '@itemframe/render';
+
+const renderer = new ItemRenderer({ textures: reader, models: resolver, backend: 'canvas' });
+const icon = renderer.createElement(
+  { id: 'minecraft:diamond_sword', count: 1 },
+  { size: 32, context: 'gui' },          // size defaults to 16 CSS px
+);
+document.body.append(icon.el);
+icon.setBackend('css3d');
+icon.dispose();
+```
+
+`IconElement` is `{ el, backend, size, animated, setStack, setSize, setBackend,
+dispose }`; `el` is stable because setters mutate its contents rather than
+replacing it. The canvas backing store is `round(size * dpr)`; a
+`ResizeObserver` and the renderer's `resize` listener keep it correct when CSS
+or the DPR changes.
+
+- **One rAF loop.** Animated icons subscribe to a module-level scheduler that
+  reference-counts subscribers. Two animated icons cost one callback; disposing
+  the last one cancels the pending frame.
+- **Async safety.** Every paint carries a token; a stale bake or texture decode
+  is dropped if the stack changed in flight. With `prefers-reduced-motion:
+  reduce` (override with `reducedMotion`), time is frozen at 0 and `animated` is
+  `false`.
+- **No DOM at import.** `createElement` throws `render/no-surface` outside a DOM
+  or after disposal; use `renderTo` in Node. `renderTo(surface, stack,
+  { context?, time? })` bakes, projects and draws onto a `PixelSurface`,
+  returning `false` when the model is missing or a texture could not load.
+  Diagnostics: `render/no-model-source`, `render/model-missing`,
+  `render/texture-missing`, `render/no-dom`.
+
+## Rendering in Node
+
+```ts
+import { ItemRenderer, SoftwareSurface, encodePng } from '@itemframe/render';
+import { writeFile } from 'node:fs/promises';
+
+const surface = new SoftwareSurface(64, 64);
+const renderer = new ItemRenderer({ textures: reader, models: resolver });
+if (await renderer.renderTo(surface, { id: 'minecraft:grass_block', count: 1 })) {
+  const png = await encodePng({ width: surface.width, height: surface.height, data: surface.data });
+  await writeFile('grass_block.png', png);
+}
+renderer.dispose();
+```
+
+`SoftwareSurface(width, height)` keeps a plain RGBA `Uint8ClampedArray`; it also
+offers `toRgba()` (a detached copy), `getPixel(x, y)` and `clear()`. The
+rasteriser is inverse-affine, nearest-neighbour and clip-polygon based —
+deliberately unfiltered, because Minecraft textures are pixel art.
+`decodePng(bytes)` and `encodePng(image)` are also exported from
+`@itemframe/render/png`. Scope: 8-bit, non-interlaced, colour types 0, 2, 3, 4 and
+6, including `tRNS`; interlaced or 16-bit images are rejected with a descriptive
+error. Both directions use `DecompressionStream`/`CompressionStream`
+(`deflate-raw`) in Node 18+ and current browsers; CSS 3D throws
+`render/no-surface` in Node.
+
+## Custom backend recipe
+
+A backend only has to implement `PixelSurface`:
+
+```ts
+import type { DrawImageOptions, PixelSurface } from '@itemframe/render/surface';
+
+class RecordingSurface implements PixelSurface {
+  readonly ops: DrawImageOptions[] = [];
+
+  constructor(readonly width: number, readonly height: number) {}
+  clear(): void {
+    this.ops.length = 0;
+  }
+
+  drawImage(options: DrawImageOptions): void {
+    // options.image -> SurfaceImage with RGBA `data` (and/or `native`)
+    // options.matrix -> affine mapping source-rect-local px to surface px
+    // options.clip -> convex polygon in surface px, or undefined
+    // options.shade / tint / blend / opacity multiply the sampled colour
+    this.ops.push(options);
+  }
+}
+
+const surface = new RecordingSurface(16, 16);
+renderToSurface(surface, drawList, texturesById, 0);
+```
+
+Contract details that are easy to get wrong:
+
+- `matrix` maps **source-rect-local** coordinates: the top-left of `sourceRect`
+  is `(0, 0)`; add `sourceRect.x/y` when sampling the sheet.
+- `clip` is in surface pixels, may be wound either way, and is always convex with
+  at least three points.
+- `shade` scales RGB; `tint` multiplies RGB per channel from `0xRRGGBB`; both
+  compose. `blend: 'copy'` replaces rather than source-over; `opacity` is extra
+  source alpha in `0..1`.
+- `affineForQuad`, `applyAffine`, `invertAffine` and `surfaceFromRgba` are
+  exported from `@itemframe/render` and `@itemframe/render/surface`.
+
+## Disposal
+
+| Object | `dispose()` effect |
+|---|---|
+| `IconElement` | removes `el`, cancels its rAF subscription and `ResizeObserver`, drops backend caches |
+| `ItemRenderer` | disposes every tracked icon, removes its `resize` listener, disposes a provider it created, clears CSS tint caches |
+| `TextureProvider` | clears the LRU and revokes every object URL it created |
+| `Canvas2DSurface` | clears the shaded-frame and sheet caches |
+| `Css3dScene` | removes the scene root |
+
+`ItemRenderer.dispose()` does not dispose a `TextureProvider` you passed in —
+ownership stays with the caller; no listener, timer or rAF survives disposal.
+See [packs.md](packs.md) for where the bytes come from.

@@ -1,0 +1,30 @@
+{
+  "name": "@itemframe/model",
+  "version": "0.1.0",
+  "description": "Minecraft model, item definition and blockstate resolution into a camera-independent intermediate representation.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "keywords": ["minecraft", "model", "blockstate", "baking", "ir"],
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": ["dist", "src", "!src/**/*.test.ts", "README.md"],
+  "scripts": {
+    "build": "tsc -b",
+    "test": "node --conditions=source --test test"
+  },
+  "dependencies": {
+    "@itemframe/assets": "*",
+    "@itemframe/core": "*"
+  },
+  "engines": {
+    "node": ">=22.6"
+  }
+}

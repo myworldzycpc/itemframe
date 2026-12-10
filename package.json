@@ -1,0 +1,28 @@
+{
+  "name": "itemframe-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ItemFrame — Minecraft-style item icons and GUIs for the web.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.6"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b && tsc -p tsconfig.test.json",
+    "test": "node scripts/test.mjs",
+    "test:watch": "node scripts/test.mjs --watch",
+    "clean": "node scripts/clean.mjs",
+    "generate:entity-models": "node scripts/generate-entity-models.mjs",
+    "demo": "node scripts/serve.mjs",
+    "verify": "npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "typescript": "^5.9.3"
+  }
+}

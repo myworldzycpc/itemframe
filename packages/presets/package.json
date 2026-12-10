@@ -1,0 +1,31 @@
+{
+  "name": "@itemframe/presets",
+  "version": "0.1.0",
+  "description": "Vanilla screen presets for ItemFrame: furnace simulation, creative inventory, recipe book, crafting calculator and DOM-free screen factories.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": ["dist", "src", "README.md"],
+  "scripts": {
+    "build": "tsc -b",
+    "test": "node --conditions=source --test test"
+  },
+  "dependencies": {
+    "@itemframe/core": "*",
+    "@itemframe/inventory": "*",
+    "@itemframe/recipes": "*",
+    "@itemframe/ui": "*"
+  },
+  "engines": {
+    "node": ">=22.6"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "name": "@itemframe/core",
+  "version": "0.1.0",
+  "description": "Dependency-free foundation for ItemFrame: resource locations, registries, typed events, disposables, locales, text components and item stacks.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "keywords": ["minecraft", "gui", "item", "text-component", "i18n"],
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": ["dist", "src", "!src/**/*.test.ts", "README.md"],
+  "scripts": {
+    "build": "tsc -b",
+    "test": "node --conditions=source --test test"
+  },
+  "engines": {
+    "node": ">=22.6"
+  }
+}

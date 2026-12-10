@@ -1,0 +1,36 @@
+{
+  "name": "itemframe-cli",
+  "version": "0.1.0",
+  "description": "Build reproducible Minecraft resource/data packs and static icon atlases for ItemFrame.",
+  "license": "MIT",
+  "type": "module",
+  "keywords": ["minecraft", "resourcepack", "datapack", "cli", "build"],
+  "bin": {
+    "itemframe-cli": "./bin/itemframe-cli.mjs"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": ["dist", "bin", "src", "README.md"],
+  "scripts": {
+    "build": "tsc -b",
+    "test": "node --conditions=source --test test"
+  },
+  "dependencies": {
+    "@itemframe/assets": "*",
+    "@itemframe/core": "*",
+    "@itemframe/entity-models": "*",
+    "@itemframe/model": "*",
+    "@itemframe/recipes": "*",
+    "@itemframe/render": "*"
+  },
+  "engines": {
+    "node": ">=22.6"
+  }
+}

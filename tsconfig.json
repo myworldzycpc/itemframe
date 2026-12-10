@@ -1,0 +1,15 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./packages/core" },
+    { "path": "./packages/assets" },
+    { "path": "./packages/model" },
+    { "path": "./packages/render" },
+    { "path": "./packages/inventory" },
+    { "path": "./packages/recipes" },
+    { "path": "./packages/ui" },
+    { "path": "./packages/presets" },
+    { "path": "./packages/entity-models" },{ "path": "./packages/itemframe" },
+    { "path": "./packages/cli" }
+  ]
+}

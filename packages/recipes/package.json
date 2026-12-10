@@ -1,0 +1,18 @@
+{
+  "name": "@itemframe/recipes",
+  "version": "0.1.0",
+  "description": "Recipe parsing, grid matching, placement, dependency graph and a deterministic crafting planner for ItemFrame.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": { "source": "./src/index.ts", "types": "./dist/index.d.ts", "import": "./dist/index.js", "default": "./dist/index.js" },
+    "./planner": { "source": "./src/planner/index.ts", "types": "./dist/planner/index.d.ts", "import": "./dist/planner/index.js", "default": "./dist/planner/index.js" },
+    "./graph": { "source": "./src/graph.ts", "types": "./dist/graph.d.ts", "import": "./dist/graph.js", "default": "./dist/graph.js" },
+    "./package.json": "./package.json"
+  },
+  "files": ["dist", "src", "README.md"],
+  "scripts": { "build": "tsc -b", "test": "node --conditions=source --test test" },
+  "dependencies": { "@itemframe/core": "*" },
+  "engines": { "node": ">=22.6" }
+}

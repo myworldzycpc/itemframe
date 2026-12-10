@@ -1,0 +1,48 @@
+{
+  "name": "@itemframe/render",
+  "version": "0.1.0",
+  "description": "ItemFrame render layer: model projection, pure-TypeScript software rasteriser, Canvas 2D and CSS 3D backends, PNG codec, animated textures, bitmap font and icon elements.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "keywords": ["minecraft", "render", "canvas", "css-3d", "pixel-art", "font", "png"],
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./surface": {
+      "source": "./src/surface/index.ts",
+      "types": "./dist/surface/index.d.ts",
+      "import": "./dist/surface/index.js",
+      "default": "./dist/surface/index.js"
+    },
+    "./font": {
+      "source": "./src/font.ts",
+      "types": "./dist/font.d.ts",
+      "import": "./dist/font.js",
+      "default": "./dist/font.js"
+    },
+    "./png": {
+      "source": "./src/image/png.ts",
+      "types": "./dist/image/png.d.ts",
+      "import": "./dist/image/png.js",
+      "default": "./dist/image/png.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": ["dist", "src", "!src/**/*.test.ts", "README.md"],
+  "scripts": {
+    "build": "tsc -b",
+    "test": "node --conditions=source --test test"
+  },
+  "dependencies": {
+    "@itemframe/core": "*",
+    "@itemframe/model": "*"
+  },
+  "engines": {
+    "node": ">=22.6"
+  }
+}

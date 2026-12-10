@@ -1,0 +1,209 @@
+# 预设界面（Presets）
+
+`@itemframe/presets` 包含原版界面、熔炉模拟、创造模式物品栏、配方书和合成计算器。几何数据位于 `src/definitions.ts`，是普通的 `ScreenDefinition` 数据；行为位于 `screens.ts` 和四个模型里。
+
+两条规则塑造了这个包：
+
+- **数据优先。** 每个界面都是 `ScreenDefinition` 对象，因此宿主可以给界面换皮或扩展它，而无需继承任何东西。
+- **模型不碰 DOM。** 只有 `createScreenPreset` 和三个具体预设工厂会接触 DOM；界面可以在 Node 中被点击和 tick。
+
+## 内置界面
+
+`builtinScreens()` 返回全部十六个定义；下表的槽位数在带玩家物品栏的界面里包含那 36 个槽位。
+
+| `id` | `texture` | 槽位 | 显著行为 |
+|---|---|---|---|
+| `minecraft:inventory` | `minecraft:gui/container/inventory` | 46 | 盔甲列、2×2 网格 + 结果、副手；带合成提供者 |
+| `minecraft:crafting_table` | `minecraft:gui/container/crafting_table` | 46 | 3×3 网格 + 结果；带合成提供者 |
+| `minecraft:furnace` | `minecraft:gui/container/furnace` | 39 | 输入/燃料/输出；熔炉模拟（`smelting`） |
+| `minecraft:blast_furnace` | `minecraft:gui/container/blast_furnace` | 39 | 熔炉模拟（`blasting`） |
+| `minecraft:smoker` | `minecraft:gui/container/smoker` | 39 | 熔炉模拟（`smoking`） |
+| `minecraft:stonecutter` | `minecraft:gui/container/stonecutter` | 38 | 一个输入、一个结果；无提供者 |
+| `minecraft:smithing` | `minecraft:gui/container/smithing` | 40 | 模板/基础/附加/结果；无提供者 |
+| `minecraft:anvil` | `minecraft:gui/container/anvil` | 39 | 两个输入、一个结果；未建模经验消耗 |
+| `minecraft:grindstone` | `minecraft:gui/container/grindstone` | 39 | 两个输入、一个结果；无提供者 |
+| `minecraft:loom` | `minecraft:gui/container/loom` | 40 | 旗帜/染料/图案/结果；无提供者 |
+| `minecraft:cartography_table` | `minecraft:gui/container/cartography_table` | 39 | 地图/纸/结果；无提供者 |
+| `minecraft:brewing_stand` | `minecraft:gui/container/brewing_stand` | 41 | 燃料/原料 + 3 个瓶子；没有酿造模拟 |
+| `minecraft:dispenser` | `minecraft:gui/container/dispenser` | 45 | 3×3 工作站网格 |
+| `minecraft:shulker_box` | `minecraft:gui/container/shulker_box` | 45 | 3×3 工作站网格 |
+| `minecraft:hopper` | `minecraft:gui/container/hopper` | 41 | 5 个槽位；`size` 是 `[176, 133]` |
+| `minecraft:chest` | `minecraft:gui/container/generic_54` | 90 | `rows` 参数（默认 6），`size` 为 `[176, 114 + rows*18]` |
+
+几何数据按原版 176×166 的 GUI 网格（`GUI_W`、`GUI_H`）编写，槽距为原版的 18 px，这正是预设槽位能与真实 GUI 纹理逐像素对齐的原因。**没有引擎的界面上，结果槽位只用于显示**：`createScreenModel` 只为合成网格和熔炉家族界面安装结果提供者，因此例如铁砧的结果槽位会一直为空，除非你自己提供行为。
+
+定义还导出 `playerSlots()`、`buildGrid()`、`defaultQuickMove()`、`MAIN_SLOT_IDS`、`HOTBAR_SLOT_IDS`、`ARMOR_SLOT_IDS`，以及十六个界面工厂：`playerInventoryScreen()`、`craftingTableScreen()`、`furnaceScreen(kind)`、`stonecutterScreen()`、`smithingScreen()`、`anvilScreen()`、`grindstoneScreen()`、`loomScreen()`、`cartographyScreen()`、`brewingScreen()`、`dispenserScreen(texture)`、`shulkerScreen()`、`hopperScreen()` 和 `chestScreen(rows)`，外加 `builtinScreens()`。
+
+## 组合预设
+
+`createScreenModel(definition, options)` 是不碰 DOM 的那一半：它从定义构建 `InventoryState`（以及适用时的 `FurnaceSimulation`）。`createScreenPreset(definition, options)` 再叠加 `ScreenView` 和 `SlotBinding`：
+
+```ts
+import { craftingTableScreen, createScreenPreset } from '@itemframe/presets';
+
+const preset = createScreenPreset(craftingTableScreen(), {
+  recipeIndex: index,        // enables the crafting result provider
+});
+
+document.body.append(preset.view.el);
+const changed = preset.tick(1);   // no-op for static screens
+preset.inventory.set('craft.0', ['minecraft:oak_planks', 3]);
+preset.dispose();                  // disposes binding, view and owned inventory
+```
+
+`ScreenPresetOptions`：
+
+| 选项 | 含义 |
+|---|---|
+| `inventory` | 复用已有状态而不是构建一个；仅当它包含界面需要的每个槽位时才允许 |
+| `items` | 新建物品栏的初始内容 |
+| `limits` | 新建物品栏的 `StackLimitResolver` |
+| `recipeIndex` | 合成结果和熔炉熔炼所用的配方数据 |
+| `fuel` / `smelt` / `furnaceStackLimit` / `fuelResidue` | 覆盖熔炉查询、输出上限和燃料容器 |
+| `environment` | `UiEnvironment`（document、图标工厂、URL 解析器、locale、缩放） |
+
+当 `readCraftingGrid(definition)` 或 `readFurnaceIo(definition)` 找到网格/槽位时，界面就算“有引擎支撑”。有引擎支撑的界面可以借用物品栏，但提供者会通过 `setResultProvider` 安装到它上面；如果槽位缺失，构造函数会抛出 `ItemFrameError`，code 为 `core/invalid-argument`。`tick(ticks)` 推进熔炉，把输入/燃料堆叠同步回物品栏，并在有可见变化时返回 `true`；此时预设也会刷新视图。
+
+## 合成结果提供者
+
+结果槽位是虚拟的。`createCraftingProvider` 根据 `flags.crafting`（或 `craft.*` id）构建它：
+
+- `get(resultSlot)` 在每次读取时重新运行 `findRecipes(recipeIndex, grid, { kinds: ['shaped', 'shapeless'], limit: 1 })`，因此结果总是与当前网格匹配，而无需订阅事件。
+- `consume(resultSlot)` 从**每个非空的网格格子**移除一个单位。
+- 多数量原料的无序配方没有被建模：消耗规则是每个被占用的格子消耗一个物品。
+
+没有 `recipeIndex` 时，提供者返回 `null`，结果槽位保持为空。
+
+## 熔炉模拟
+
+`FurnaceSimulation` 是一个由 tick 驱动的状态机。它拥有三个堆叠（`input`、`fuel`、`output`），以及 `burnTime`、`burnTotal`、`cookProgress`、`cookTotal` 和 `experience`；`lit` 和 `canSmelt` 是派生的 getter。
+
+时间规则：
+
+- 一个 tick 消耗一个 tick 的燃料，烹饪在每个燃烧 tick 中恰好推进一个 tick——一块煤（`1600` tick）正好完成八次 `200` tick 的熔炼；
+- 燃料只在空闲时、且存在输入物品时才消耗；没有配方的输入仍然会点燃燃料；
+- 当前燃料耗尽时，剩余的燃烧时间就没了（不结转）；最后一个输入物品被消耗后，燃烧仍会继续；
+- 输出槽位无法接收结果时（物品不同，或已达堆叠上限），烹饪会暂停，而不是产出后丢失；
+- `tick(ticks)` 对数量向下取整，忽略负数/非有限值；燃料残留会返回一个容器（岩浆桶 → 默认返回桶）。
+
+燃料和熔炼数据都是注入的，因此该包保持独立于包数据：
+
+```ts
+import { FurnaceSimulation, createFuelLookup, createSmeltLookup } from '@itemframe/presets';
+```
+
+`createFuelLookup(options?)` 按优先级解析燃烧时间：显式 `overrides` → 精确的原版表（煤/木炭 1600、岩浆桶 20000、烈焰棒 2400、木棍 100、干海带块 4001）→ `#minecraft:coals`（1600）/ `#minecraft:logs_that_burn`（300）→ 路径启发式（`*_planks`/`*_log`/`*_wood` 300，五种 `wooden_*` 工具 200）→ `0`。传入 `tagMembers` 可把真实的包标签合并到内置的 `DEFAULT_FUEL_TAGS` 之上。
+
+`createSmeltLookup(index, { kinds?, station? })` 为烹饪配方注册每个具体的原料选项（标签已展开）；某个输入的第一个配方胜出。默认值是 `COOK_TIMES`：熔炼 200、高炉 100、烟熏 100、营火 600 tick。
+
+`createFurnacePreset(kind, options)` 构建一个熔炉界面并断言其模拟；熔炼查询通过 `cookingKindsFor(kind)` 限定。
+
+## 创造模式物品栏
+
+`CreativeInventoryModel({ tabs, locale?, initialTab? })` 是一个标签条加上 9×5 分页、可搜索的目录。`CREATIVE_COLUMNS = 9`、`CREATIVE_ROWS = 5`、`CREATIVE_PAGE_SIZE = 45`；`tabs[i].items` 可以是 id 或堆叠，每个条目都会规范化为单个单位。
+
+```ts
+import { CreativeInventoryModel } from '@itemframe/presets';
+
+const model = new CreativeInventoryModel({
+  tabs: [{ id: 'building_blocks', title: { text: 'Building Blocks' }, items: ['minecraft:stone'] }],
+  locale: app.locale,
+});
+model.events.on('changed', ({ reason, page, itemCount }) => render(model.items, model.maxPage));
+model.setQuery('dia');       // prefix matches first, then substring
+model.setTab('building_blocks');
+model.nextPage();
+model.dispose();
+```
+
+搜索对物品 id、其路径和本地化名称不区分大小写；前缀匹配排在子串匹配之前，过滤在标签页内是稳定的。`setQuery` 重置到第 0 页，`setPage` 夹紧，`setTab` 接受 id 或索引，`iconFor(tab)` 返回标签页的图标（或它的第一个物品）。`changed` 携带 `reason: 'tab' | 'query' | 'page'`、`tabId`、`page`、`query` 和 `itemCount`。
+
+## 配方书
+
+`RecipeBookModel({ index, station?, columns = 4, rows = 5, initialCategory?, initialQuery? })` 是 `RecipeIndex` 之上一个经过过滤、分页的浏览器。
+
+- 分类派生自 `categoryOfRecipe(recipe)`：`category` → `group` → 工作站路径。标签是 `categoryTitle(id)`（`itemframe.category.<id>`，回退到人性化的路径）。
+- 搜索文本包含配方 id、组、分类以及输出/副产物 id——刻意不包含原料 id。
+- `select(recipe | id | null)`、`setPage`/`nextPage`/`previousPage`、`setStation`、`setCategory`、`setQuery`；`grid`、`pageRecipes`、`recipeCount`、`categories` 和 `selected` 是可读状态。
+- `placeInto(inventory, gridSlots, { tags?, stackLimit?, allowReplace? })` 用 `placeRecipe` 放置选中的配方并返回其 `PlaceResult`（没有选中时返回 `null`）。网格形状由槽位数量推断（方形，否则一行）。物品只从存储槽位取——绝不从网格本身，也绝不从 `result`/`output` 槽位取。
+- `changed` 携带 `reason: 'station' | 'category' | 'query' | 'page' | 'select'`、过滤器、页、`recipeCount` 和 `selectedId`；`dispose()` 丢弃监听器，之后模型会抛异常。
+
+## 计算器模型
+
+`CalculatorModel` 是 `planCrafting` 之上一个有状态的壳：它保存目标和库存，并把方案暴露为摘要和扁平表格行。
+
+```ts
+import { CalculatorModel } from '@itemframe/presets';
+
+const calc = new CalculatorModel({
+  index,
+  targets: ['minecraft:wooden_pickaxe'],
+  stock: { 'minecraft:oak_log': 3 },
+});
+calc.add('minecraft:stick', 4);
+const plan = calc.run();
+render(calc.toRows(), calc.summary);
+```
+
+修改方法有 `add`、`remove`、`setCount`（`0` 表示移除）、`setTargets`、`clearTargets`、`setStock`（`number` 或 `'infinite'`；`0` 表示移除）、`removeStock`、`clearStock`。任何编辑都会让方案失效：`plan` 变为 `null`，`summary` 在再次调用 `run()` 之前保持 `null`——这是刻意的，因为给用户已经改过的输入显示旧数字，比什么都不显示更糟。
+
+`toRows()` 以稳定顺序返回 `CalculatorRow`：先是 `step`（带 `recipeId`、`crafts`、`outputs`），然后 `base`、`missing`、`leftover`、`unresolved`；每组内的材料 id 都排序。`summary` 包含 `steps`、`crafts`、`base`、`leftovers`、`missing`、`unresolved` 以及逐物品映射。`changed` 携带 `reason: 'target' | 'stock' | 'run' | 'reset'`、目标快照和 `hasPlan`。
+
+## 添加你自己的界面
+
+界面即数据。在 `@itemframe/ui` 中，`ScreenDefinition` 是：
+
+```ts
+interface ScreenDefinition {
+  id: string;                    // namespace:path
+  title?: TextComponent;
+  texture?: string;              // GUI background texture id
+  size?: readonly [number, number];   // authored pixels, default 176×166
+  slotOrigin?: readonly [number, number];
+  slots: readonly SlotPlacement[];    // { id, x, y, role?, container?, readOnly? }
+  widgets?: readonly WidgetDefinition[]; // label | image | button | custom
+  quickMove?: readonly { sources: string[]; targets: string[][] }[];
+  flags?: Readonly<Record<string, unknown>>; // crafting / furnace / host tags
+}
+```
+
+```ts
+import type { ScreenDefinition } from '@itemframe/ui';
+import { createItemFrame, buildGrid, defaultQuickMove } from 'itemframe';
+
+const custom: ScreenDefinition = {
+  id: 'mymod:crusher',
+  title: { text: 'Crusher' },
+  texture: 'mymod:gui/container/crusher',
+  size: [176, 166],
+  slots: [
+    { id: 'crusher.input', x: 56, y: 17, role: 'input', container: 'station' },
+    { id: 'crusher.output', x: 116, y: 31, role: 'result', readOnly: true, container: 'station' },
+    ...buildGrid('main', 9, 3, 8, 84),
+    ...buildGrid('hotbar', 9, 1, 8, 142),
+  ],
+  quickMove: defaultQuickMove(['crusher.input'], 'crusher.output'),
+};
+
+const app = await createItemFrame({ packs, screens: [custom] });
+app.registerScreen(custom);                    // or register later
+document.body.append(app.openScreen('mymod:crusher').el);
+```
+
+预设层只有在定义声明了 `flags.crafting`（`{ width, height, slots, result }`）或 `flags.furnace`（`{ input, fuel, output, kind }`）时，才把该定义视为有引擎支撑——对于手工构建的定义，等价的 `craft.*` id / 槽位角色也可以。没有这些，界面就是静态槽位布局：手势仍然有效，但不会出现结果。要无 DOM 模型，用 `createScreenModel(definition, options)`；要完整渲染，用带 `UiEnvironment` 的 `createScreenPreset`。
+
+## 覆盖原版界面
+
+用同一个 id 注册定义：应用的注册表以 `duplicatePolicy: 'replace'` 创建，因此最后注册的胜出。展开内置定义以保留其几何数据，只改一个字段：
+
+```ts
+import { craftingTableScreen } from '@itemframe/presets';
+
+app.registerScreen({ ...craftingTableScreen(), texture: 'mymod:gui/container/crafting_table_dark' });
+```
+
+每个工厂都返回新对象，因此修改返回的定义永远不会影响其他界面。如果覆盖移除了 `flags.crafting`，界面就失去结果提供者（变成静态）；如果重命名了槽位，通过 `openScreen(..., { inventory })` 借用的物品栏必须已经包含这些新 id，否则构造会抛异常。
+
+## 释放
+
+`ScreenModel.dispose()` 释放它自己创建的物品栏，宿主提供的则不动。`ScreenPreset.dispose()` 按 binding、view、model 的顺序释放。`CreativeInventoryModel`、`RecipeBookModel` 和 `CalculatorModel` 都有 `dispose()` 用于释放各自的事件发射器；每个模型在释放后都会抛异常，而不是静默无操作。

@@ -1,0 +1,28 @@
+{
+  "name": "@itemframe/inventory",
+  "version": "0.1.0",
+  "description": "DOM-free inventory state machine for ItemFrame: slots, containers, held stack and vanilla click semantics.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": ["dist", "src", "README.md"],
+  "scripts": {
+    "build": "tsc -b",
+    "test": "node --conditions=source --test test"
+  },
+  "dependencies": {
+    "@itemframe/core": "*"
+  },
+  "engines": {
+    "node": ">=22.6"
+  }
+}

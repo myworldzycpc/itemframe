@@ -1,0 +1,63 @@
+{
+  "name": "itemframe",
+  "version": "0.1.0",
+  "description": "Minecraft-style item icons and GUIs for the web: models, canvas/CSS 3D renderers, inventory, recipe book and crafting planner.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "keywords": [
+    "minecraft",
+    "gui",
+    "inventory",
+    "recipe-book",
+    "canvas",
+    "css-3d",
+    "item-icon",
+    "web-ui"
+  ],
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./render": {
+      "source": "./src/render.ts",
+      "types": "./dist/render.d.ts",
+      "import": "./dist/render.js",
+      "default": "./dist/render.js"
+    },
+    "./inventory": {
+      "source": "./src/inventory.ts",
+      "types": "./dist/inventory.d.ts",
+      "import": "./dist/inventory.js",
+      "default": "./dist/inventory.js"
+    },
+    "./presets": {
+      "source": "./src/presets.ts",
+      "types": "./dist/presets.d.ts",
+      "import": "./dist/presets.js",
+      "default": "./dist/presets.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": ["dist", "src", "!src/**/*.test.ts", "README.md", "LICENSE"],
+  "scripts": {
+    "build": "tsc -b",
+    "test": "node --conditions=source --test test"
+  },
+  "dependencies": {
+    "@itemframe/assets": "*",
+    "@itemframe/core": "*",
+    "@itemframe/inventory": "*",
+    "@itemframe/model": "*",
+    "@itemframe/presets": "*",
+    "@itemframe/recipes": "*",
+    "@itemframe/render": "*",
+    "@itemframe/ui": "*"
+  },
+  "engines": {
+    "node": ">=22.6"
+  }
+}
