@@ -28,7 +28,7 @@ export interface RecipeBookCategory {
 }
 
 /** Why the recipe book changed. */
-export type RecipeBookChangeReason = 'station' | 'category' | 'query' | 'page' | 'select';
+export type RecipeBookChangeReason = 'station' | 'category' | 'query' | 'page' | 'select' | 'filter';
 
 /** Payload of the `changed` event. */
 export interface RecipeBookChangeEvent {
@@ -61,6 +61,16 @@ export interface RecipeBookOptions {
   readonly initialCategory?: string;
   /** Initial search query. */
   readonly initialQuery?: string;
+  /**
+   * Extra predicate applied **before** pagination.
+   *
+   * The other filters (station, category, query) are properties of the recipe;
+   * "can the player actually craft this" is a property of the inventory, which
+   * the model deliberately does not own. Without this hook a caller wanting a
+   * craftable-only view has to filter the *page*, which leaves pages that happen
+   * to contain nothing craftable looking empty.
+   */
+  readonly filter?: (recipe: Recipe) => boolean;
 }
 
 /** Options for {@link RecipeBookModel.placeInto}. */
@@ -167,6 +177,8 @@ export class RecipeBookModel {
   private categoryCache: readonly RecipeBookCategory[] | null = null;
   /** Fully filtered list cache. */
   private filteredCache: readonly Recipe[] | null = null;
+  /** Caller-supplied predicate, applied before pagination. */
+  private filterFn: ((recipe: Recipe) => boolean) | null = null;
   private disposed = false;
 
   constructor(options: RecipeBookOptions) {
@@ -178,6 +190,7 @@ export class RecipeBookModel {
     this.rows = Math.max(1, Math.floor(options.rows ?? 5));
     this.pageSize = this.columns * this.rows;
     this.stationFilter = normalizeStation(options.station);
+    this.filterFn = options.filter ?? null;
     if (options.initialQuery) this.searchQuery = options.initialQuery.trim();
     if (options.initialCategory) {
       // Validate against the station scope so a stale bookmark cannot leave the
@@ -250,6 +263,7 @@ export class RecipeBookModel {
     if (this.filteredCache) return this.filteredCache;
     const query = this.searchQuery.toLowerCase();
     this.filteredCache = this.stationRecipes.filter((recipe) => {
+      if (this.filterFn !== null && !this.filterFn(recipe)) return false;
       if (this.categoryFilter !== null && categoryOfRecipe(recipe) !== this.categoryFilter) {
         return false;
       }
@@ -275,9 +289,40 @@ export class RecipeBookModel {
     return this.selectedRecipe;
   }
 
-  /** Show one station's recipes, or every station with `null`. */
-  setStation(station: string | null): boolean {
+  /**
+   * Replace the caller-supplied predicate.
+   *
+   * Clearing the cache and rewinding to page 0 matters: after a filter change the
+   * old page index may point past the end of a now-shorter list, which would show
+   * an empty page with no way back.
+   */
+  setFilter(filter: ((recipe: Recipe) => boolean) | null): boolean {
     this.assertActive();
+    this.filterFn = filter;
+    this.filteredCache = null;
+    this.pageIndex = 0;
+    this.emit('filter');
+    return true;
+  }
+
+  /**
+   * Re-run the filters without changing the page.
+   *
+   * Use this when the *inputs* to a caller-supplied {@link RecipeBookOptions.filter}
+   * change — a craftable-only view goes stale as soon as the player picks
+   * something up — while {@link setFilter} is for changing the predicate itself.
+   * The page is clamped so a shorter list cannot leave the book on an empty page.
+   */
+  invalidateFilters(): void {
+    this.assertActive();
+    this.filteredCache = null;
+    const maxPage = this.maxPage;
+    if (this.pageIndex > maxPage) this.pageIndex = maxPage;
+    this.emit('filter');
+  }
+
+  /** Show one station's recipes, or every station with `null`. */
+  setStation(station: string | null): boolean {    this.assertActive();
     const next = normalizeStation(station);
     if (next === this.stationFilter) return false;
     this.stationFilter = next;

@@ -59,7 +59,7 @@ export interface ManifestValidationResult {
   readonly warnings: readonly string[];
 }
 
-const SOURCE_KINDS = ['directory', 'zip', 'memory', 'http'] as const;
+const SOURCE_KINDS = ['directory', 'zip', 'memory', 'http', 'asset-index'] as const;
 const HASH_PATTERN = /^[0-9a-f]{64}$/;
 const FEATURE_PATTERN = /^[a-z][a-z0-9_-]*$/;
 const ISO_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -185,6 +185,13 @@ export function validateManifest(input: unknown): ManifestValidationResult {
     }
   }
 
+  // ---- filters ----------------------------------------------------------
+  // Provenance only: the runtime loads a pack that was already filtered at build
+  // time, so a malformed filter record is a warning, never a load failure.
+  if (record.filters !== undefined) {
+    validateFilters(record.filters, warnings);
+  }
+
   // ---- hashes -----------------------------------------------------------
   if (record.hashes !== undefined) {
     if (!isPlainObject(record.hashes)) {
@@ -210,6 +217,7 @@ export function validateManifest(input: unknown): ManifestValidationResult {
     'namespaces',
     'features',
     'indexes',
+    'filters',
     'hashes',
   ]);
   for (const key of Object.keys(record)) {
@@ -265,6 +273,7 @@ export function serializeManifest(manifest: PackManifest): string {
   if (manifest.namespaces !== undefined) output.namespaces = manifest.namespaces;
   if (manifest.features !== undefined) output.features = manifest.features;
   if (manifest.indexes !== undefined) output.indexes = manifest.indexes;
+  if (manifest.filters !== undefined) output.filters = manifest.filters;
   if (manifest.hashes !== undefined) output.hashes = manifest.hashes;
   return `${JSON.stringify(output, null, 2)}\n`;
 }
@@ -281,6 +290,49 @@ function checkOptionalString(
     warnings.push(`"${key}" must be a string`);
   } else if (options.nonEmpty && value.length === 0) {
     warnings.push(`"${key}" must not be empty`);
+  }
+}
+
+const FILTER_FIELDS = [
+  'includeNamespaces',
+  'includePaths',
+  'excludePaths',
+  'includeIds',
+] as const;
+
+/**
+ * Validate the optional `filters` record.
+ *
+ * Only the shape is checked. The glob dialect belongs to the builder, and a
+ * runtime that merely displays the manifest must not reject a pack over a filter
+ * string it will never evaluate — so every problem here is a warning.
+ */
+function validateFilters(value: unknown, warnings: string[]): void {
+  if (!isPlainObject(value)) {
+    warnings.push('"filters" must be an object');
+    return;
+  }
+  for (const [key, entry] of Object.entries(value)) {
+    if (!(FILTER_FIELDS as readonly string[]).includes(key)) {
+      warnings.push(`unknown filters field "${key}"`);
+      continue;
+    }
+    if (!Array.isArray(entry)) {
+      warnings.push(`"filters.${key}" must be an array of strings`);
+      continue;
+    }
+    entry.forEach((item, index) => {
+      if (typeof item !== 'string' || item.length === 0) {
+        warnings.push(`"filters.${key}[${index}]" must be a non-empty string`);
+        return;
+      }
+      if (key !== 'includeNamespaces') return;
+      try {
+        normalizeNamespace(item);
+      } catch {
+        warnings.push(`"filters.includeNamespaces[${index}]" is not a valid namespace: "${item}"`);
+      }
+    });
   }
 }
 

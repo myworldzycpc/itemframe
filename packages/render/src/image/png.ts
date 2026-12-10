@@ -190,10 +190,15 @@ export async function decodePng(bytes: Uint8Array): Promise<PngImage> {
 
   if (!sawIhdr) throw new Error('png: missing IHDR');
   if (width <= 0 || height <= 0) throw new Error('png: zero-sized image');
-  if (bitDepth !== 8) throw new Error(`png: unsupported bit depth ${bitDepth} (only 8 is implemented)`);
+  if (interlace !== 0) throw new Error('png: interlaced images are not supported');
   const channels = CHANNELS[colorType];
   if (channels === undefined) throw new Error(`png: unsupported colour type ${colorType}`);
-  if (interlace !== 0) throw new Error('png: interlaced images are not supported');
+  if (bitDepth !== 1 && bitDepth !== 2 && bitDepth !== 4 && bitDepth !== 8) {
+    throw new Error(`png: unsupported bit depth ${bitDepth} (1, 2, 4 and 8 are implemented)`);
+  }
+  if (bitDepth < 8 && colorType !== 0 && colorType !== 3) {
+    throw new Error(`png: bit depth ${bitDepth} is only valid for greyscale and palette images`);
+  }
   if (colorType === 3 && !palette) throw new Error('png: palette image without PLTE');
   if (idat.length === 0) throw new Error('png: missing IDAT');
 
@@ -206,24 +211,30 @@ export async function decodePng(bytes: Uint8Array): Promise<PngImage> {
   }
   const raw = await inflateImageData(compressed);
 
-  const stride = width * channels;
-  const expected = (stride + 1) * height;
+  // Rows are packed at the source bit depth: 1/2/4-bit images store several
+  // samples per byte. Filtering is defined on *bytes*, with a step of
+  // `ceil(bitsPerPixel / 8)` (always 1 for sub-byte depths), so the unfilter loop
+  // works on packed rows and the samples are unpacked afterwards.
+  const bitsPerPixel = channels * bitDepth;
+  const bytesPerRow = Math.ceil((width * bitsPerPixel) / 8);
+  const bpp = Math.max(1, Math.ceil(bitsPerPixel / 8));
+  const expected = (bytesPerRow + 1) * height;
   if (raw.length < expected) {
     throw new Error(`png: image data is truncated (${raw.length} of ${expected} bytes)`);
   }
 
-  // Undo per-scanline filters. `out` stays in the source channel layout; RGBA
-  // expansion happens afterwards so each color type is handled once.
-  const out = new Uint8Array(height * stride);
+  // Undo per-scanline filters. `packed` keeps the source channel layout and bit
+  // depth; RGBA expansion happens afterwards so each colour type is handled once.
+  const packed = new Uint8Array(height * bytesPerRow);
   for (let y = 0; y < height; y++) {
-    const filter = raw[y * (stride + 1)];
-    const from = y * (stride + 1) + 1;
-    const to = y * stride;
-    for (let x = 0; x < stride; x++) {
+    const filter = raw[y * (bytesPerRow + 1)];
+    const from = y * (bytesPerRow + 1) + 1;
+    const to = y * bytesPerRow;
+    for (let x = 0; x < bytesPerRow; x++) {
       const value = raw[from + x];
-      const left = x >= channels ? out[to + x - channels] : 0;
-      const up = y > 0 ? out[to - stride + x] : 0;
-      const upLeft = y > 0 && x >= channels ? out[to - stride + x - channels] : 0;
+      const left = x >= bpp ? packed[to + x - bpp] : 0;
+      const up = y > 0 ? packed[to - bytesPerRow + x] : 0;
+      const upLeft = y > 0 && x >= bpp ? packed[to - bytesPerRow + x - bpp] : 0;
       let result: number;
       switch (filter) {
         case 0:
@@ -244,7 +255,26 @@ export async function decodePng(bytes: Uint8Array): Promise<PngImage> {
         default:
           throw new Error(`png: unknown row filter ${filter}`);
       }
-      out[to + x] = result & 0xff;
+      packed[to + x] = result & 0xff;
+    }
+  }
+
+  // One byte per sample, MSB-first within each byte, exactly as the spec packs
+  // sub-byte samples.
+  let out: Uint8Array;
+  if (bitDepth === 8) {
+    out = packed;
+  } else {
+    const perRow = width * channels;
+    out = new Uint8Array(perRow * height);
+    const mask = (1 << bitDepth) - 1;
+    for (let y = 0; y < height; y++) {
+      for (let sample = 0; sample < perRow; sample++) {
+        const bit = sample * bitDepth;
+        const byte = packed[y * bytesPerRow + (bit >> 3)];
+        const shift = 8 - bitDepth - (bit & 7);
+        out[y * perRow + sample] = (byte >> shift) & mask;
+      }
     }
   }
 
@@ -263,11 +293,15 @@ export async function decodePng(bytes: Uint8Array): Promise<PngImage> {
     const source = i * channels;
     switch (colorType) {
       case 0: {
-        const gray = out[source];
+        // Sub-byte greyscale is scaled to the full range, but `tRNS` compares the
+        // *raw* sample, which is what the chunk stores.
+        const rawGray = out[source];
+        const gray =
+          bitDepth === 8 ? rawGray : Math.round((rawGray * 255) / ((1 << bitDepth) - 1));
         data[target] = gray;
         data[target + 1] = gray;
         data[target + 2] = gray;
-        data[target + 3] = transparentGray === gray ? 0 : 255;
+        data[target + 3] = transparentGray === rawGray ? 0 : 255;
         break;
       }
       case 2: {

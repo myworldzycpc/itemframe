@@ -12,11 +12,13 @@ Everything else is reference or rationale.
 | [Getting started](getting-started.md) | install, build a pack, render a first icon, open a screen |
 | [Packs](packs.md) | pack sources, override order, `pack.json`, index files, diagnostics |
 | [Rendering](rendering.md) | `ModelIR`, projection, Canvas/CSS 3D/software surfaces, textures, fonts, icons |
+| [The GUI system](ui.md) | `ScreenView`, `GuiLayer`, progress widgets, input binding, tooltips, hold-to-ponder, modals |
 | [Inventory](inventory.md) | slots, containers, the click matrix, quick-move, result providers, events |
 | [Recipes and the planner](recipes.md) | parsing, matching, placement, dependency graph, patches, `planCrafting` |
-| [Presets](presets.md) | every vanilla screen, the furnace simulation, creative inventory, recipe book, calculator |
+| [Presets](presets.md) | every vanilla screen, the furnace simulation, shared inventories, the data models |
+| [UI presets](presets-ui.md) | the creative inventory and recipe book panels |
 | [Entity models](entity-models.md) | the opt-in geometry overlay for chests, beds, banners and other entity-rendered items |
-| [CLI](cli.md) | `pack build`, `pack merge`, `pack validate`, programmatic API |
+| [CLI](cli.md) | `pack build` (filters, asset store), `pack merge`, `pack validate`, programmatic API |
 | [Migration](migration.md) | porting the two original sites, old-call-site mapping, checklist |
 
 ## Design and background

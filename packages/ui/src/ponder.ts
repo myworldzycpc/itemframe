@@ -13,6 +13,7 @@
  * screenshot pipeline.
  */
 
+import { Emitter } from '@itemframe/core';
 import type { ItemStack, TextComponent } from '@itemframe/core';
 import type { Disposable } from '@itemframe/core';
 import { cls, h, prefersReducedMotion } from './dom.ts';
@@ -41,6 +42,24 @@ export interface PonderScene {
   readonly subtitle?: TextComponent;
 }
 
+/**
+ * Ponder lifecycle events.
+ *
+ * A host wires these to navigation: finishing a ponder can open the station
+ * screen, interrupting one should not. Emitting the distinction instead of a
+ * single "closed" event keeps that decision in the page, where it belongs.
+ */
+export type PonderEventMap = {
+  /** The scene was opened. */
+  readonly start: { readonly sceneId: string; readonly stepCount: number };
+  /** A step became visible. */
+  readonly step: { readonly sceneId: string; readonly index: number; readonly count: number };
+  /** The last step was reached and the player closed the scene. */
+  readonly complete: { readonly sceneId: string };
+  /** The scene closed before the last step was reached. */
+  readonly interrupt: { readonly sceneId: string; readonly index: number };
+}
+
 /** Options for {@link PonderPlayer}. */
 export interface PonderPlayerOptions {
   readonly scene: PonderScene;
@@ -48,6 +67,11 @@ export interface PonderPlayerOptions {
   readonly onClose?: () => void;
   /** Start at a specific step. Defaults to 0. */
   readonly startStep?: number;
+  /**
+   * Scale the dialog, so a ponder opened from a 4x GUI is readable rather than
+   * a stamp-sized panel in the middle of the screen.
+   */
+  readonly scale?: number;
 }
 
 /**
@@ -58,8 +82,11 @@ export interface PonderPlayerOptions {
  */
 export class PonderPlayer implements Disposable {
   readonly scene: PonderScene;
+  /** Lifecycle events; see {@link PonderEventMap}. */
+  readonly events = new Emitter<PonderEventMap>();
   private readonly environment: UiEnvironment;
   private readonly onClose?: () => void;
+  private readonly dialogScale: number;
   private modal: Modal | null = null;
   private stepIndex: number;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -69,11 +96,15 @@ export class PonderPlayer implements Disposable {
   private counterEl: HTMLElement | null = null;
   private prevButton: HTMLButtonElement | null = null;
   private nextButton: HTMLButtonElement | null = null;
+  /** Steps that have been shown, so completion can be told apart from interruption. */
+  private readonly visited = new Set<number>();
+  private started = false;
 
   constructor(options: PonderPlayerOptions) {
     this.scene = options.scene;
     this.environment = options.environment ?? {};
     this.onClose = options.onClose;
+    this.dialogScale = options.scale ?? 1;
     this.stepIndex = Math.max(0, Math.min(options.scene.steps.length - 1, options.startStep ?? 0));
   }
 
@@ -125,15 +156,19 @@ export class PonderPlayer implements Disposable {
     this.modal = new Modal({
       title: this.scene.title,
       content: body,
+      ...(this.dialogScale !== 1 ? { scale: this.dialogScale } : {}),
       environment: this.environment,
       onClose: () => {
         this.modal = null;
         this.clearTimer();
+        this.emitClose();
         this.onClose?.();
       },
     });
 
     this.renderStep();
+    this.started = true;
+    this.events.emit('start', { sceneId: this.scene.id, stepCount: this.scene.steps.length });
   }
 
   /** Advance one step, wrapping to the first. */
@@ -192,6 +227,12 @@ export class PonderPlayer implements Disposable {
       this.sceneEl.append(icon.el);
     }
 
+    this.visited.add(this.stepIndex);
+    this.events.emit('step', {
+      sceneId: this.scene.id,
+      index: this.stepIndex,
+      count: this.scene.steps.length,
+    });
     this.counterEl.textContent = `${this.stepIndex + 1}/${this.scene.steps.length}`;
     if (this.prevButton) this.prevButton.disabled = this.scene.steps.length <= 1;
     if (this.nextButton) this.nextButton.disabled = this.scene.steps.length <= 1;
@@ -203,6 +244,23 @@ export class PonderPlayer implements Disposable {
         this.timer = null;
         this.next();
       }, duration * 50);
+    }
+  }
+
+  /**
+   * Decide between "finished" and "abandoned" on the way out.
+   *
+   * Reaching the last step counts as completion even if the player then clicks
+   * "Done" on it: a scene whose final step the player never saw was interrupted.
+   */
+  private emitClose(): void {
+    if (!this.started) return;
+    this.started = false;
+    const last = this.scene.steps.length - 1;
+    if (last < 0 || this.visited.has(last)) {
+      this.events.emit('complete', { sceneId: this.scene.id });
+    } else {
+      this.events.emit('interrupt', { sceneId: this.scene.id, index: this.stepIndex });
     }
   }
 

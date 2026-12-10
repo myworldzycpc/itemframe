@@ -13,11 +13,16 @@
 
 import { cls, getClassPrefix } from './dom.ts';
 
-/** Injected stylesheet content. Built once, lazily, so the prefix is respected. */
-function buildCss(): string {
-  return `
-@layer itemframe {
-  .${cls('root')} {
+/**
+ * The palette.
+ *
+ * Declared both on `.if-root` (so a host can theme one screen) and on `:root`
+ * (because floating layers — tooltip, held item, modal backdrop — are appended to
+ * `document.body` and are *not* descendants of any screen root; without the
+ * `:root` copy their `var(--if-*)` references resolve to nothing, the whole
+ * declaration is dropped, and the tooltip renders with no background at all).
+ */
+const PALETTE = `
     --if-scale: 1;
     --if-font: ui-monospace, "Minecraft", "SFMono-Regular", Menlo, Consolas, monospace;
     --if-shadow: #3f3f3f;
@@ -31,7 +36,15 @@ function buildCss(): string {
     --if-tooltip-bg-2: rgba(80, 0, 255, 0.31);
     --if-tooltip-border: #2d0a63;
     --if-highlight: rgba(255, 255, 255, 0.4);
-    color: var(--if-text);
+`;
+
+/** Injected stylesheet content. Built once, lazily, so the prefix is respected. */
+function buildCss(): string {
+  return `
+@layer itemframe {
+  :root {${PALETTE}  }
+
+  .${cls('root')} {${PALETTE}    color: var(--if-text);
     font-family: var(--if-font);
     -webkit-font-smoothing: none;
     font-smooth: never;
@@ -59,6 +72,14 @@ function buildCss(): string {
     top: 0;
     width: 100%;
     height: 100%;
+    /*
+     * Container textures are 256×256 sheets whose GUI occupies the top-left
+     * 176×166. Scaling the whole sheet into the box shrinks the artwork and
+     * desynchronises it from the slot overlay; object-fit: none draws at the
+     * sheet's natural size and lets the box crop it, which is what the game does.
+     */
+    object-fit: none;
+    object-position: top left;
     image-rendering: pixelated;
     pointer-events: none;
   }
@@ -131,7 +152,29 @@ function buildCss(): string {
     top: 0;
     z-index: 1000;
     pointer-events: none;
-    transform: translate(-8px, -8px);
+    /* Scaled by the binding to match the screen, so the held item is the same
+       size as the slot icons it was taken from. */
+    transform-origin: top left;
+    image-rendering: pixelated;
+  }
+
+  .${cls('held-count')} {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    color: #ffffff;
+    font-size: 8px;
+    line-height: 8px;
+    text-shadow: 1px 1px 0 var(--if-shadow);
+    pointer-events: none;
+  }
+
+  .${cls('progress')} {
+    position: absolute;
+    overflow: hidden;
+    background-repeat: no-repeat;
+    image-rendering: pixelated;
+    pointer-events: none;
   }
 
   .${cls('tooltip')} {
@@ -149,6 +192,27 @@ function buildCss(): string {
     line-height: 12px;
     max-width: 240px;
     box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.35);
+    /* Grown from the anchor corner when the GUI is scaled up. */
+    transform-origin: top left;
+  }
+
+  .${cls('tooltip-hold')} {
+    display: flex;
+    gap: 1px;
+    width: 80px;
+    height: 8px;
+    margin-top: 3px;
+    margin-bottom: 1px;
+  }
+
+  .${cls('tooltip-hold-cell')} {
+    flex: 1 1 0;
+    min-width: 0;
+    background: #343434;
+  }
+
+  .${cls('tooltip-hold-cell')}.filled {
+    background: #e4f0ff;
   }
 
   .${cls('tooltip-title')} {
@@ -277,6 +341,8 @@ function buildCss(): string {
     max-width: min(90vw, 520px);
     max-height: 86vh;
     overflow: auto;
+    /* The host scales the panel so a dialog showing a GUI matches that GUI. */
+    transform-origin: center center;
   }
 
   .${cls('modal-title')} {

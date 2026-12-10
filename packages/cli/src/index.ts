@@ -22,7 +22,20 @@ export {
   type IconExportReport,
   type IconSkip,
 } from './commands/icons.ts';
-export type { PackBuildOptions, PackBuildReport, PackValidationReport } from './commands/pack.ts';
+export type {
+  PackBuildOptions,
+  PackBuildReport,
+  PackMergeOptions,
+  PackValidationReport,
+} from './commands/pack.ts';
+
+export {
+  FilteredSource,
+  filterSources,
+  globMatch,
+  prepareFilters,
+  type PreparedFilters,
+} from './filters.ts';
 
 export {
   buildIndexes,

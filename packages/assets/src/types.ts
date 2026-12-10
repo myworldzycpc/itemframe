@@ -9,7 +9,9 @@
  *
  * Three layers, each usable on its own:
  *
- * 1. {@link PackSource} — bytes by path. Directory, zip, memory, HTTP.
+ * 1. {@link PackSource} — bytes by path. Directory, zip, memory, HTTP, and the
+ *    content-addressed `asset-index` store Minecraft keeps outside the client
+ *    jar.
  * 2. {@link ResourcePack} — one source plus its `pack.mcmeta` and namespace
  *    bookkeeping.
  * 3. {@link PackReader} — the *resolved* view: N packs stacked with override
@@ -45,8 +47,14 @@ export type DataKind =
   | 'enchantment'
   | 'worldgen';
 
-/** Where a source's bytes come from. */
-export type PackSourceKind = 'directory' | 'zip' | 'memory' | 'http';
+/**
+ * Where a source's bytes come from.
+ *
+ * `asset-index` is Minecraft's content-addressed `.minecraft/assets` store: the
+ * bytes live in `objects/` and are addressed by an index, so it is neither a
+ * directory nor a zip as far as a consumer is concerned.
+ */
+export type PackSourceKind = 'directory' | 'zip' | 'memory' | 'http' | 'asset-index';
 
 /**
  * Byte-level access to one pack.
@@ -88,6 +96,32 @@ export interface PackSourceInfo {
 }
 
 /**
+ * Glob filters recorded by `itemframe-cli pack build`.
+ *
+ * Filters are applied while *building*, never while loading: a prebuilt pack
+ * already contains only the files that passed, so the runtime does not filter
+ * again. They are recorded here so a build can be audited and reproduced — "why
+ * is this texture missing" is answered by the manifest, not by guessing.
+ *
+ * The glob dialect is the CLI's: `*` and `?` never cross `/`, `**` does.
+ */
+export interface PackFilters {
+  /** Keep only files under `assets/<ns>/` or `data/<ns>/` for these namespaces. */
+  readonly includeNamespaces?: readonly string[];
+  /** Keep paths matching at least one of these globs. */
+  readonly includePaths?: readonly string[];
+  /** Drop paths matching any of these globs. */
+  readonly excludePaths?: readonly string[];
+  /**
+   * Keep files plausibly tied to these ids (`ns:path`).
+   *
+   * This is a path heuristic, not a dependency walk; the CLI records the ids as
+   * given, so the exact rule can change without rewriting old manifests.
+   */
+  readonly includeIds?: readonly string[];
+}
+
+/**
  * `pack.json` written by `itemframe-cli`.
  *
  * This is ItemFrame's own manifest, deliberately separate from `pack.mcmeta`
@@ -116,6 +150,8 @@ export interface PackManifest {
   readonly features?: readonly string[];
   /** Relative paths of precomputed indexes. */
   readonly indexes?: Readonly<Record<string, string>>;
+  /** Build-time path filters, when `pack build` was given any. */
+  readonly filters?: PackFilters;
   /** sha256 of each file, keyed by path. Omitted in `--no-hash` builds. */
   readonly hashes?: Readonly<Record<string, string>>;
 }

@@ -27,29 +27,78 @@ bytes, so a version bump does not create a thousand-line diff.
 itemframe-cli pack build [options]
 
   --client <jar|dir>      client jar, or an extracted version directory
+  --assets-root <dir>     .minecraft/assets directory (requires --asset-index)
+  --asset-index <id>      indexes/<id>.json under --assets-root (e.g. 36)
   --mods <dir|jar>        mod jars; a directory means every .jar inside
   --resource-packs <p>    resource pack zip or directory (repeatable)
   --data-packs <p>        data pack zip or directory (repeatable)
   --out <dir>             output directory (required)
   --version <string>      Minecraft version recorded in the manifest
   --locale <locale>       locale for the name index (default en_us)
-  --skip-recipes          do not build the recipe index
+  --stack-limits <json>   merge a JSON stack-size table into index/stack-limits.json
+  --skip-recipes          do not build the recipe index (build and merge)
   --clean                 delete the output directory first
   --verbose               print per-step counts
 ```
+
+Filters are repeatable and are checked per file: a path must pass the namespace
+filter (if given), match at least one include path or id (when any are given),
+and match no exclude glob.
+
+```
+  --include-namespace <ns>   keep only assets/<ns>/ and data/<ns>/
+  --include-path <glob>      keep paths matching a glob; `*` stops at `/`, `**` crosses it
+  --exclude-path <glob>      drop paths matching a glob
+  --include-id <ns:path>     keep files plausibly tied to an id; a path heuristic,
+                             not a dependency walk (no lang, no aliased textures)
+```
+
+The same filtered view feeds the copy step and the index builders, so
+`index/items.json` never lists an item whose model was filtered away. Root
+metadata (`pack.mcmeta`, `pack.json`) is never filtered, and the filters used are
+recorded in `pack.json` under `filters` for provenance. `--include-id` expands
+`ns:path` to `assets/<ns>/**/<path>*` and `data/<ns>/**/<path>*`: it covers
+models, item definitions, textures, recipes and tags named after the id, but not
+shared `lang/*.json` files or textures whose file name differs from the id.
+
+### Minecraft's asset store
+
+Language files, sounds and fonts are frequently **not** inside the client jar;
+Minecraft keeps them in the content-addressed store under `.minecraft/assets`.
+`--assets-root` plus `--asset-index` insert that store directly after the client
+jar — the other half of vanilla — so it wins over the jar for paths both contain,
+while mods and resource packs still override it.
+
+```bash
+# Only the vanilla language files, straight from the asset store.
+itemframe-cli pack build \
+  --client ~/.minecraft/versions/1.21.5/1.21.5.jar \
+  --assets-root ~/.minecraft/assets \
+  --asset-index 36 \
+  --include-namespace minecraft \
+  --include-path 'assets/minecraft/lang/*' \
+  --out ./packs/lang
+```
+
+Both flags are required together, and the index id is explicit on purpose: it is
+the launcher's *asset* version (`36`, `17`, …), which must match the client jar;
+guessing the newest index would silently mix game versions. Filters apply to the
+asset store too.
 
 ### Override order
 
 Inputs are stacked lowest priority first, which matches the game:
 
 ```
-client jar → mods (alphabetical) → resource packs → data packs
+client jar → .minecraft/assets (optional) → mods (alphabetical) → resource packs → data packs
 ```
 
-Later sources win **per file**. A resource pack that overrides one texture
-changes exactly one texture; every other file still comes from the client jar.
-The builder writes the *resolved* winner for each path, so the output has no
-duplicates and no load-order ambiguity.
+The asset store, when requested, sits directly after the client jar — it is the
+other half of vanilla, so it wins over the jar for paths both contain while mods
+and packs still override it. Later sources win **per file**. A resource pack that
+overrides one texture changes exactly one texture; every other file still comes
+from the client jar. The builder writes the *resolved* winner for each path, so
+the output has no duplicates and no load-order ambiguity.
 
 Mod jars are sorted alphabetically rather than in directory order, because
 filesystem order differs between machines and would make builds irreproducible.
@@ -69,10 +118,11 @@ packs/vanilla-1.21.5/
     ├── tags.json             # tag id -> members
     ├── stack-limits.json     # item id -> max stack size
     ├── creative-tabs.json    # presentation groups
-    └── recipes.json          # normalised recipe index
+    └── recipes.json          # raw recipe JSON + tags
 ```
 
-`pack.json`:
+`pack.json` (indexes and features are derived from the build; `filters` is only
+present when a filter was used, so unfiltered builds stay byte-comparable):
 
 ```json
 {
@@ -82,16 +132,22 @@ packs/vanilla-1.21.5/
   "packFormat": 55,
   "generatedAt": "2026-01-01T00:00:00.000Z",
   "generator": "itemframe-cli",
-  "sources": [{ "name": "1.21.5.jar", "kind": "zip" }],
+  "sources": [
+    { "name": "1.21.5.jar", "kind": "zip" },
+    { "name": "assets-36", "kind": "asset-index" }
+  ],
   "namespaces": ["minecraft", "elements_plus"],
-  "features": ["models", "items", "labels", "tags", "stack-limits", "recipes"],
+  "features": ["models", "items", "textures", "lang", "tags", "recipes"],
   "indexes": {
     "items": "index/items.json",
     "models": "index/models.json",
     "names": "index/names.en_us.json",
     "tags": "index/tags.json",
+    "stackLimits": "index/stack-limits.json",
+    "creativeTabs": "index/creative-tabs.json",
     "recipes": "index/recipes.json"
-  }
+  },
+  "filters": { "includeNamespaces": ["minecraft"], "includePaths": ["assets/minecraft/lang/*"] }
 }
 ```
 
@@ -107,6 +163,10 @@ packs/vanilla-1.21.5/
 | `creative-tabs` | creative inventory | vanilla tabs live in code, not data |
 | `recipes` | recipe book, planner | parsing 1,400 files at load is seconds |
 
+`index/recipes.json` stores the **raw** recipe JSON (plus tags), not normalised
+recipes: the runtime re-parses it with the same parser the CLI used, so there is
+one definition of what a recipe means.
+
 ## `pack merge`
 
 ```
@@ -114,10 +174,38 @@ itemframe-cli pack merge <pack...> --out <dir>
 ```
 
 Combines already-built packs. Useful when a base pack is shared between sites and
-each site adds its own overlay: build once, merge cheaply.
+each site adds its own overlay: build once, merge cheaply. The merged manifest
+records every contributor and keeps the highest-priority `minecraft` version and
+`packFormat`. `--clean` and `--skip-recipes` apply to merge as well.
 
-The merged manifest records every contributor and keeps the highest-priority
-`minecraft` version and `packFormat`.
+The important difference from copying is that **merge reindexes the merged
+tree**: it copies the resolved `assets/` and `data/`, removes any inherited
+`index/`, and rebuilds every index from the result. That is what makes the
+base + filtered-extras workflow correct — the merged `index/items.json` lists
+the base's items *and* the extras', instead of inheriting whichever manifest had
+priority.
+
+```bash
+# 1. Base: complete vanilla, unfiltered, plus language/sounds from the asset store.
+npx itemframe-cli pack build \
+  --client 1.21.5.jar --assets-root ~/.minecraft/assets --asset-index 36 \
+  --out ./packs/base
+
+# 2. Extras: only one mod item (path heuristic) plus that mod's lang files.
+npx itemframe-cli pack build \
+  --mods ./mods/elements-plus-1.0.0.jar \
+  --include-id elements-plus:steel_pipe \
+  --include-path 'assets/elements-plus/lang/*' \
+  --out ./packs/extras
+
+# 3. Merge: index/items.json then lists every vanilla item AND elements-plus:steel_pipe.
+npx itemframe-cli pack merge ./packs/base ./packs/extras --out ./packs/site
+```
+
+`--include-id elements-plus:steel_pipe` matches `steel_pipe*` but not
+`rust_steel_pipe`/`waxed_steel_pipe`; the mod's lang files need their own
+`--include-path` because the id heuristic only looks at paths named after the
+id.
 
 ## `pack validate`
 
@@ -142,7 +230,7 @@ Exits non-zero on error, so it can gate a deploy:
 ## Programmatic use
 
 ```ts
-import { buildPack, validatePack } from 'itemframe-cli';
+import { buildPack, mergePacks, validatePack } from 'itemframe-cli';
 
 const report = await buildPack({
   client: '1.21.5.jar',
@@ -150,19 +238,39 @@ const report = await buildPack({
   out: './packs/site',
   locale: 'zh_cn',
   version: '1.21.5',
+  // Language files and sounds come from the asset store, not the jar.
+  assetsRoot: '~/.minecraft/assets',
+  assetIndex: '36',
+  // One filtered view for both the copy step and the indexes.
+  filters: {
+    includeNamespaces: ['elements-plus'],
+    excludePaths: ['assets/elements-plus/sounds/**'],
+  },
+  // Minecraft has no data file for stack sizes; supply a JSON table.
+  stackLimits: './stack-limits.json',
+  // Extra sources without a path input (e.g. a generated overlay); stacked last.
+  sources: [generatedOverlay],
 });
 
 console.log(report.indexes.items.length, 'items');
+
+await mergePacks(['./packs/base', './packs/extras'], './packs/site', { skipRecipes: false });
+const check = await validatePack('./packs/site');
+if (!check.ok) console.error(check.errors);
 ```
 
 `buildPack` returns the manifest, the built indexes and byte counts, so a build
-script can print a summary or fail on a threshold.
+script can print a summary or fail on a threshold. `mergePacks(inputs, out,
+options)` reindexes the merged tree exactly like `pack merge`, so its output can
+be served directly.
 
 ## Reproducibility
 
 - source order is explicit (mods sorted, packs in CLI order);
 - every index is written with sorted keys and `\n` newlines;
 - the only timestamp is `generatedAt`, which callers can strip before diffing;
+- filters are recorded in `pack.json` only when used, so an unfiltered build is
+  byte-identical to one built before filtering existed;
 - recipe and model ids are normalised through `@itemframe/core`, so two packs
   built from the same inputs produce identical ids.
 

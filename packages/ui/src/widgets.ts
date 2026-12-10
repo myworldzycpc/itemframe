@@ -340,6 +340,11 @@ export interface ModalOptions {
   readonly onClose?: () => void;
   /** Close when the backdrop is clicked. Defaults to `true`. */
   readonly dismissable?: boolean;
+  /**
+   * Scale the panel, so a dialog that shows a GUI matches that GUI's scale.
+   * The backdrop always covers the viewport regardless.
+   */
+  readonly scale?: number;
   readonly environment?: UiEnvironment;
 }
 
@@ -373,6 +378,10 @@ export class Modal implements Disposable {
       className: cls('modal'),
       attrs: { role: 'dialog', 'aria-modal': 'true' },
     });
+    const scale = options.scale ?? 1;
+    if (Number.isFinite(scale) && scale > 0 && scale !== 1) {
+      panel.style.transform = `scale(${scale})`;
+    }
     const title = h('div', { className: cls('modal-title') });
     title.append(
       textElement(options.title, { locale: options.environment?.locale, shadow: false, document: this.doc }),
@@ -383,7 +392,7 @@ export class Modal implements Disposable {
     panel.addEventListener('click', (event) => event.stopPropagation());
 
     this.el = h('div', {
-      className: cls('modal-backdrop'),
+      className: `${cls('root')} ${cls('modal-backdrop')}`,
       on: {
         click: () => {
           if (options.dismissable !== false) this.close();
@@ -406,7 +415,10 @@ export class Modal implements Disposable {
     this.closed = true;
     if (Modal.activeByDocument.get(this.doc) === this) Modal.activeByDocument.delete(this.doc);
     removeElement(this.el);
-    if (this.previousFocus instanceof HTMLElement) this.previousFocus.focus({ preventScroll: true });
+    // `HTMLElement` does not exist in a bare DOM shim (SSR-ish hosts, node:test);
+    // duck-typing the one method needed keeps the modal usable there.
+    const focusable = this.previousFocus as { focus?: (options?: { preventScroll?: boolean }) => void } | null;
+    if (focusable && typeof focusable.focus === 'function') focusable.focus({ preventScroll: true });
     this.onClose?.();
   }
 

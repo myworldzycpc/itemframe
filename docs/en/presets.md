@@ -3,14 +3,17 @@
 `@itemframe/presets` contains the vanilla screens, the furnace simulation, the
 creative inventory, the recipe book and the crafting calculator. Geometry lives
 in `src/definitions.ts` as plain `ScreenDefinition` data; behaviour lives in
-`screens.ts` and the four models.
+`screens.ts` and the four models. The creative inventory and recipe book also
+have complete DOM panels (`creative-inventory.ts`, `recipe-book-preset.ts`),
+documented in [presets-ui.md](presets-ui.md).
 
 Two rules shaped the package:
 
 - **Data first.** Every screen is a `ScreenDefinition` object, so a host can
   re-skin or extend a screen without subclassing anything.
-- **Models are DOM-free.** Only `createScreenPreset` and the three concrete
-  preset factories touch the DOM; screens can be clicked and ticked in Node.
+- **Models are DOM-free.** The data models and `createScreenModel` never touch
+  the DOM; `createScreenPreset` and the concrete preset factories add
+  `ScreenView` + `SlotBinding` on top of them.
 
 ## Built-in screens
 
@@ -21,7 +24,7 @@ Two rules shaped the package:
 |---|---|---|---|
 | `minecraft:inventory` | `minecraft:gui/container/inventory` | 46 | armour column, 2×2 grid + result, offhand; crafting provider |
 | `minecraft:crafting_table` | `minecraft:gui/container/crafting_table` | 46 | 3×3 grid + result; crafting provider |
-| `minecraft:furnace` | `minecraft:gui/container/furnace` | 39 | input/fuel/output; furnace simulation (`smelting`) |
+| `minecraft:furnace` | `minecraft:gui/container/furnace` | 39 | input/fuel/output; furnace simulation (`smelting`), flame/cook progress widgets |
 | `minecraft:blast_furnace` | `minecraft:gui/container/blast_furnace` | 39 | furnace simulation (`blasting`) |
 | `minecraft:smoker` | `minecraft:gui/container/smoker` | 39 | furnace simulation (`smoking`) |
 | `minecraft:stonecutter` | `minecraft:gui/container/stonecutter` | 38 | one input, one result; no provider |
@@ -38,10 +41,17 @@ Two rules shaped the package:
 
 The geometry is authored for the vanilla 176×166 GUI grid (`GUI_W`, `GUI_H`), at
 the vanilla 18 px slot pitch, and is what makes a preset slot line up with a real
-GUI texture pixel-for-pixel. **Result slots on screens without an engine are
-display-only**: `createScreenModel` installs a result provider only for crafting
-grids and furnace-family screens, so e.g. an anvil result slot stays empty unless
-you supply behaviour.
+GUI texture pixel-for-pixel. Screen titles and the in-GUI labels are `translate`
+components built from the vanilla `container.*` keys (with English fallbacks), so
+a `zh_cn` pack shows the translated title instead of a baked-in English string.
+Furnace-family definitions also declare two cropped-sprite widgets,
+`furnace.lit` (the flame, growing upwards) and `furnace.cook` (the arrow, growing
+rightwards); `createFurnacePreset` fills them from the simulation on every tick.
+
+**Result slots on screens without an engine are display-only**:
+`createScreenModel` installs a result provider only for crafting grids and
+furnace-family screens, so e.g. an anvil result slot stays empty unless you
+supply behaviour.
 
 Definitions also export `playerSlots()`, `buildGrid()`, `defaultQuickMove()`,
 `MAIN_SLOT_IDS`, `HOTBAR_SLOT_IDS`, `ARMOR_SLOT_IDS`, the sixteen screen
@@ -74,20 +84,83 @@ preset.dispose();                  // disposes binding, view and owned inventory
 
 | Option | Meaning |
 |---|---|
-| `inventory` | reuse an existing state instead of building one; allowed only when it has every slot the screen requires |
+| `inventory` | reuse an existing state instead of building one (see below) |
 | `items` | initial contents for a freshly built inventory |
 | `limits` | `StackLimitResolver` for a freshly built inventory |
 | `recipeIndex` | recipe data for crafting results and furnace smelting |
 | `fuel` / `smelt` / `furnaceStackLimit` / `fuelResidue` | override furnace lookups, output limit and fuel containers |
 | `environment` | `UiEnvironment` (document, icon factory, URL resolver, locale, scale) |
+| `getScale` | effective GUI scale for the floating layers; forwarded to the `SlotBinding` when a `GuiLayer` scales the screen |
+| `onInteraction` | called after every user interaction with `{ slotId?, kind }` |
 
 A screen is "engine-backed" when `readCraftingGrid(definition)` or
-`readFurnaceIo(definition)` finds a grid/slots. Engine-backed screens may borrow
-an inventory, but the provider is installed on it with `setResultProvider`; if
-slots are missing the constructor throws `ItemFrameError` code
-`core/invalid-argument`. `tick(ticks)` advances furnaces, syncs input/fuel stacks
-back into the inventory and returns `true` when something visible changed; the
-preset also refreshes the view when it does.
+`readFurnaceIo(definition)` finds a grid/slots. An engine-backed screen **may
+borrow an existing inventory**: `createScreenModel` checks that the state has
+every slot the definition declares (otherwise `ItemFrameError` code
+`core/invalid-argument` names the missing ids) and attaches its result provider
+with `setResultProvider` — the stacks stay where they are, no copying. A static
+screen also accepts a borrowed inventory, but only uses its stacks.
+
+Two consequences of borrowing are easy to miss:
+
+- **Shift-click routing is the host's job.** The borrowed state keeps its own
+  `quickMove` rules; the screen's rules are not applied automatically. Call
+  `inventory.setQuickMoveRules(preset.quickMoveRules)` when this screen becomes
+  the active container.
+- **The provider is installed, not pushed.** Opening a second engine screen over
+  the same state replaces the first one's provider. Restore it on close with
+  `inventory.setResultProvider(preset.resultProvider)`.
+
+Both are exposed on every `ScreenPreset` (and `ScreenModel`):
+
+| Member | Meaning |
+|---|---|
+| `quickMoveRules` | normalised, frozen copy of `definition.quickMove` (`[]` when none) |
+| `resultProvider` | the provider this screen installed, or `undefined` for a static screen |
+
+`tick(ticks)` advances furnaces, syncs input/fuel stacks back into the inventory
+and returns `true` when something visible changed; the preset then refreshes the
+view and the progress widgets even when only an output slot changed.
+
+## Sharing one inventory between screens
+
+`createSharedInventory(definitions, options?)` builds a single `InventoryState`
+whose slots are the **union** of several screens' slots, so a player inventory
+shared by a crafting table and a furnace overlay is one state — moving an item in
+one screen is immediately visible in the other.
+
+```ts
+import {
+  createFurnacePreset,
+  createCraftingTablePreset,
+  createSharedInventory,
+  craftingTableScreen,
+  furnaceScreen,
+} from '@itemframe/presets';
+
+const inventory = createSharedInventory([craftingTableScreen(), furnaceScreen('furnace')], {
+  items: { 'main.0': ['minecraft:oak_planks', 32] },
+});
+
+const crafting = createCraftingTablePreset({ inventory, recipeIndex });
+const furnace = createFurnacePreset('furnace', { inventory, recipeIndex });
+
+// Activate the furnace overlay: the active container decides shift-click routing
+// and which screen's result provider is installed on the shared state.
+inventory.setQuickMoveRules(furnace.quickMoveRules);
+inventory.setResultProvider(furnace.resultProvider);
+
+// On close, restore the crafting screen.
+inventory.setQuickMoveRules(crafting.quickMoveRules);
+inventory.setResultProvider(crafting.resultProvider);
+```
+
+Options: `items` (initial contents), `limits`, `hotbar` (slot ids; default is
+the union of the definitions' hotbar slots), `offhand` (default: the first
+definition that declares one). Duplicate slot ids keep their first occurrence's
+container/role. The shared state is built with no quick-move rules and no result
+provider: the host installs them per active screen, as above. See
+[inventory.md](inventory.md) for `setQuickMoveRules` and `setResultProvider`.
 
 ## Crafting result provider
 
@@ -145,12 +218,19 @@ campfire 600 ticks.
 `createFurnacePreset(kind, options)` builds a furnace screen and asserts its
 simulation; the smelt lookup is restricted with `cookingKindsFor(kind)`.
 
+Furnace definitions declare the two cropped-sprite `progress` widgets from
+[ui.md](ui.md#progress-widgets): `furnace.lit` (flame) and `furnace.cook`
+(arrow). The preset updates them on every `tick`, even when no stack changed —
+`furnace.lit` is `burnTime / burnTotal` (0 while idle) and `furnace.cook` is
+`cookProgress / cookTotal` — so the visual state always follows the simulation.
+
 ## Creative inventory
 
 `CreativeInventoryModel({ tabs, locale?, initialTab? })` is a tab strip plus a
 9×5 paginated, searchable catalogue. `CREATIVE_COLUMNS = 9`,
 `CREATIVE_ROWS = 5`, `CREATIVE_PAGE_SIZE = 45`; `tabs[i].items` may be ids or
-stacks and every entry is normalised to a single unit.
+stacks and every entry is normalised to a single unit. The matching DOM panel is
+`createCreativeInventoryPreset`, documented in [presets-ui.md](presets-ui.md).
 
 ```ts
 import { CreativeInventoryModel } from '@itemframe/presets';
@@ -176,13 +256,20 @@ and `itemCount`.
 ## Recipe book
 
 `RecipeBookModel({ index, station?, columns = 4, rows = 5, initialCategory?,
-initialQuery? })` is a filtered, paginated browser over a `RecipeIndex`.
+initialQuery?, filter? })` is a filtered, paginated browser over a `RecipeIndex`.
+The matching DOM panel is `createRecipeBookPreset`, documented in
+[presets-ui.md](presets-ui.md).
 
 - Categories derive from `categoryOfRecipe(recipe)`: `category` → `group` →
   station path. Labels are `categoryTitle(id)` (`itemframe.category.<id>`, falling
   back to a humanized path).
 - Search text contains the recipe id, group, category and output/byproduct ids —
   deliberately not ingredient ids.
+- `filter` is a caller-supplied predicate applied **before pagination**; the
+  model does not own an inventory, so "can the player craft this" belongs here.
+  `setFilter(predicate | null)` replaces it (clears the cache, rewinds to page 0)
+  and `invalidateFilters()` re-runs it without changing the page, clamping a
+  now-out-of-range page — use it after the host inventory changed.
 - `select(recipe | id | null)`, `setPage`/`nextPage`/`previousPage`,
   `setStation`, `setCategory`, `setQuery`; `grid`, `pageRecipes`, `recipeCount`,
   `categories` and `selected` are readable state.
@@ -192,8 +279,8 @@ initialQuery? })` is a filtered, paginated browser over a `RecipeIndex`.
   else one row). Items are taken only from storage slots — never from the grid
   itself and never from `result`/`output` slots.
 - `changed` carries `reason: 'station' | 'category' | 'query' | 'page' |
-  'select'`, filters, page, `recipeCount` and `selectedId`; `dispose()` drops
-  listeners and the model throws afterwards.
+  'select' | 'filter'`, filters, page, `recipeCount` and `selectedId`;
+  `dispose()` drops listeners and the model throws afterwards.
 
 ## Calculator model
 
@@ -238,7 +325,7 @@ interface ScreenDefinition {
   size?: readonly [number, number];   // authored pixels, default 176×166
   slotOrigin?: readonly [number, number];
   slots: readonly SlotPlacement[];    // { id, x, y, role?, container?, readOnly? }
-  widgets?: readonly WidgetDefinition[]; // label | image | button | custom
+  widgets?: readonly WidgetDefinition[]; // label | image | button | custom | progress
   quickMove?: readonly { sources: string[]; targets: string[][] }[];
   flags?: Readonly<Record<string, unknown>>; // crafting / furnace / host tags
 }
@@ -296,7 +383,10 @@ ids or construction throws.
 ## Disposal
 
 `ScreenModel.dispose()` disposes an inventory it created and leaves a
-host-supplied one alone. `ScreenPreset.dispose()` disposes binding, view and model
-in that order. `CreativeInventoryModel`, `RecipeBookModel` and `CalculatorModel`
-have `dispose()` for their emitters; every model throws after disposal instead of
-silently no-oping.
+host-supplied one alone; a result provider installed on a borrowed inventory
+stays installed, so restore the previous screen's provider before dropping the
+preset. `ScreenPreset.dispose()` disposes binding, view and model in that order.
+`CreativeInventoryModel`, `RecipeBookModel` and `CalculatorModel` have
+`dispose()` for their emitters; every model throws after disposal instead of
+silently no-oping. The DOM presets (`createCreativeInventoryPreset`,
+`createRecipeBookPreset`) also dispose their icons, timers and nested models.

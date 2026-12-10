@@ -56,6 +56,33 @@ Coordinates are authored GUI pixels on the vanilla 176×166 grid, so a slot over
 lines up with the GUI texture pixel for pixel regardless of the host's zoom: the
 whole grid is scaled as one unit.
 
+## Composing several screens
+
+`GuiLayer` / `createGuiLayer({ width, height, scale?, parts? })` positions several
+elements in authored GUI pixels and scales them as one unit. Screens placed inside
+it must be created at scale 1, and their `SlotBinding` gets
+`getScale: () => layer.scale` so the floating held item and tooltip follow the
+outer scale.
+
+```ts
+const layer = createGuiLayer({ width: 352, height: 166, scale: 2 });
+const screen = createCraftingTablePreset({ inventory, getScale: () => layer.scale });
+layer.add({ el: screen.view.el, x: 0, y: 0 });
+layer.fitTo(container);
+```
+
+`add/remove/setScale/fitTo/dispose` are the whole surface; `el` is the outer
+sized element, `layer` the authored box and `scale` the current unified scale.
+
+## Progress widgets
+
+`ScreenDefinition.widgets` includes `{ type: 'progress', id, x, y, width, height,
+texture, direction: 'right' | 'up' }`, a cropped-sprite bar like the furnace
+flame and cook arrow. Update it with `view.setProgress(id, 0..1)` (clamped,
+non-finite → 0) and read it with `view.progress(id)`; `view.widget(id)` returns
+the element. The authored box is never resized — only the visible slice is
+cropped, which is how vanilla draws these.
+
 ## Input binding
 
 `SlotBinding` is the only place that knows both about DOM events and inventory
@@ -82,8 +109,9 @@ inventories on one page do not make `Q` ambiguous.
 | `SearchBox` | debounced, `Escape` clears, `Enter` flushes |
 | `Pagination` | clamps instead of wrapping; exposes `page`/`maxPage` |
 | `TabBar` | supports a second row for the creative inventory |
-| `Modal` | one per document; restores focus on close |
-| `PonderPlayer` | step-through scenes with auto-advance in ticks |
+| `Modal` | one per document; `scale` scales the panel while the backdrop covers the viewport; restores focus on close |
+| `PonderPlayer` | step-through scenes with auto-advance in ticks; `start`/`step`/`complete`/`interrupt` events; `scale` forwarded to the modal |
+| `HoldPonder` | 1000 ms default hold, 40 segments, decays after release; `start`/`progress`/`complete`/`interrupt` |
 | `createButton` | the vanilla two-tone border |
 
 ## Tooltips
@@ -92,6 +120,16 @@ inventories on one page do not make `Q` ambiguous.
 one per slot: fast pointer movement otherwise creates DOM churn and orphan nodes
 when a screen unmounts. Content order mirrors vanilla: custom name or item name,
 then id/count, durability, lore, then host-provided extra lines.
+
+`setScale(scale)` matches the tooltip to the GUI's scale (vanilla draws tooltips
+in GUI space), and `setHold(segments | null)` paints the segmented hold-to-ponder
+bar under the content. Both the tooltip and the held item are appended to
+`document.body`, outside any screen root, so the palette is declared on `:root`
+as well as `.if-root` to keep their backgrounds painted.
+
+`SlotBinding` shows the held stack with its count in `if-held-count` and scales
+it with the effective GUI scale, and calls the tooltip's `setScale` on hover; pass
+`getScale` when an outer `GuiLayer` owns the scale.
 
 ## Styling
 

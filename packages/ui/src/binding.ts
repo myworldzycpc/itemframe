@@ -39,6 +39,15 @@ export interface SlotBindingOptions {
   readonly keyboard?: boolean;
   /** Called after any user-initiated change, e.g. to play a click sound. */
   readonly onInteraction?: (detail: { slotId?: string; kind: string }) => void;
+  /**
+   * Effective GUI scale, if the screen is scaled by an outer layer rather than by
+   * the view itself.
+   *
+   * The held item and the tooltip are viewport-fixed, so they have to be told the
+   * scale explicitly; when a `GuiLayer` scales several screens as one unit the
+   * view's own `currentScale` stays at 1 and would leave both far too small.
+   */
+  readonly getScale?: () => number;
 }
 
 /** Milliseconds within which two clicks on the same slot count as a double click. */
@@ -58,6 +67,9 @@ export class SlotBinding implements Disposable {
 
   private heldIcon: IconHandle | null = null;
   private heldEl: HTMLElement | null = null;
+  private heldCountEl: HTMLElement | null = null;
+  private lastPointer: { x: number; y: number } | null = null;
+  private readonly getScaleOption: () => number;
   private dragging = false;
   private dragButton: PointerButton = 'left';
   private lastClickSlot: string | null = null;
@@ -68,6 +80,7 @@ export class SlotBinding implements Disposable {
   constructor(options: SlotBindingOptions) {
     this.view = options.view;
     this.inventory = options.inventory;
+    this.getScaleOption = options.getScale ?? (() => this.view.currentScale);
     this.ownedTooltip = !options.tooltip;
     this.tooltip = options.tooltip ?? new TooltipController({ locale: this.view.environmentRef.locale });
 
@@ -163,8 +176,10 @@ export class SlotBinding implements Disposable {
       this.updateHeldPointer(event);
       if (this.hoverSlot) {
         const stack = this.inventory.get(this.hoverSlot);
-        if (stack) this.tooltip.show(stack, { x: event.clientX, y: event.clientY });
-        else if (this.tooltip.isVisible) this.tooltip.hide();
+        if (stack) {
+          this.tooltip.setScale(this.scale());
+          this.tooltip.show(stack, { x: event.clientX, y: event.clientY });
+        } else if (this.tooltip.isVisible) this.tooltip.hide();
       } else if (this.tooltip.isVisible) {
         this.tooltip.hide();
       }
@@ -260,9 +275,27 @@ export class SlotBinding implements Disposable {
 
   // -------------------------------------------------------------- held
 
+  /** Effective GUI scale, taking an outer layout layer into account. */
+  private scale(): number {
+    const scale = this.getScaleOption();
+    return Number.isFinite(scale) && scale > 0 ? scale : 1;
+  }
+
   private updateHeldPointer(event: PointerEvent): void {
-    if (!this.heldEl) return;
-    this.heldEl.style.transform = `translate(${event.clientX - 8}px, ${event.clientY - 8}px)`;
+    this.lastPointer = { x: event.clientX, y: event.clientY };
+    this.positionHeld();
+  }
+
+  private positionHeld(): void {
+    const el = this.heldEl;
+    const pointer = this.lastPointer;
+    if (!el || !pointer) return;
+    const scale = this.scale();
+    // Scale first, then translate in viewport pixels: the icon keeps its authored
+    // 16px box and the whole layer grows, so it matches the slot it came from.
+    el.style.transform =
+      `translate(${pointer.x - 8 * scale}px, ${pointer.y - 8 * scale}px)` +
+      (scale === 1 ? '' : ` scale(${scale})`);
   }
 
   private updateHeld(): void {
@@ -272,18 +305,29 @@ export class SlotBinding implements Disposable {
       this.heldIcon = null;
       this.heldEl?.remove();
       this.heldEl = null;
+      this.heldCountEl = null;
       return;
     }
     if (!this.heldEl) {
-      this.heldEl = h('div', { className: cls('held-layer') });
+      // `if-root` so the layer inherits the palette outside any screen root.
+      this.heldEl = h('div', { className: `${cls('root')} ${cls('held-layer')}` });
       document.body.append(this.heldEl);
       const factory =
         this.view.environmentRef.createIcon ?? ((stack, opts) => placeholderStack(stack, opts));
       this.heldIcon = factory(held, { size: 16, className: cls('slot-icon') });
       this.heldEl.append(this.heldIcon.el);
+      this.heldCountEl = h('div', { className: cls('held-count') });
+      this.heldEl.append(this.heldCountEl);
     } else {
       this.heldIcon?.setStack(held);
     }
+    if (this.heldCountEl) {
+      // Vanilla hides "1"; showing it on a drag cursor looks wrong.
+      const label = held.count > 1 ? String(held.count) : '';
+      this.heldCountEl.textContent = label;
+      this.heldCountEl.style.display = label ? '' : 'none';
+    }
+    this.positionHeld();
   }
 
   private afterChange(): void {

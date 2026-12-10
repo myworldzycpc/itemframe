@@ -20,7 +20,12 @@ import {
   type ItemStackInput,
   type StackLimitResolver,
 } from '@itemframe/core';
-import { InventoryState, type InventoryResultProvider, type SlotDefinition } from '@itemframe/inventory';
+import {
+  InventoryState,
+  type InventoryResultProvider,
+  type QuickMoveRule,
+  type SlotDefinition,
+} from '@itemframe/inventory';
 import { findRecipes, type RecipeGrid, type RecipeIndex } from '@itemframe/recipes';
 import { ScreenView, SlotBinding, type ScreenDefinition, type UiEnvironment } from '@itemframe/ui';
 import {
@@ -46,9 +51,10 @@ export interface ScreenPresetOptions {
   /**
    * Use an existing inventory instead of building one from the definition.
    *
-   * Only static screens (no crafting result, no furnace simulation) accept this:
-   * screens with an engine need to install their own result provider at
-   * construction time, so passing an inventory there is a configuration error.
+   * Screens with an engine (crafting, furnace) may borrow one too: the model
+   * installs its result provider on the borrowed state and checks that every slot
+   * it needs exists. Build the state with {@link createSharedInventory} when
+   * several screens must show the same player stacks.
    */
   readonly inventory?: InventoryState;
   /** Initial contents for a freshly built inventory. */
@@ -67,6 +73,18 @@ export interface ScreenPresetOptions {
   readonly fuelResidue?: Readonly<Record<string, ItemStackInput>>;
   /** DOM environment; ignored by {@link createScreenModel}, used by the view. */
   readonly environment?: UiEnvironment;
+  /**
+   * Effective GUI scale for the floating layers, when an outer `GuiLayer` scales
+   * this screen rather than the view itself. Forwarded to the `SlotBinding`.
+   */
+  readonly getScale?: () => number;
+  /**
+   * Called after every user interaction (click, quick-move, drop).
+   *
+   * Presets own their binding, so without this hook a host cannot play a click
+   * sound or update a status line without re-implementing the binding.
+   */
+  readonly onInteraction?: (detail: { slotId?: string; kind: string }) => void;
 }
 
 /** The DOM-free half of a preset: container state plus any simulation. */
@@ -77,6 +95,22 @@ export interface ScreenModel {
   readonly inventory: InventoryState;
   /** Furnace simulation for furnace-family screens, `undefined` for static screens. */
   readonly furnace: FurnaceSimulation | undefined;
+  /**
+   * Shift-click rules declared by this screen.
+   *
+   * Exposed because a shared inventory can only hold one rule set: a host that
+   * opens a second container over the same player inventory calls
+   * `inventory.setQuickMoveRules(preset.quickMoveRules)` for the active screen.
+   */
+  readonly quickMoveRules: readonly QuickMoveRule[];
+  /**
+   * The result provider this model installed on the inventory, if any.
+   *
+   * When two station screens borrow one inventory, opening the second overwrites
+   * the first's provider; the host restores it on close with
+   * `inventory.setResultProvider(preset.resultProvider)`.
+   */
+  readonly resultProvider: InventoryResultProvider | undefined;
   /**
    * Advance time-driven state by `ticks` (no-op for static screens).
    * Returns `true` when something visible changed.
@@ -438,12 +472,73 @@ export function createScreenModel(
     definition,
     inventory: state,
     furnace,
+    quickMoveRules: normalizeRules(definition.quickMove),
+    resultProvider,
     tick,
     dispose: () => {
       // A host-supplied inventory belongs to the host; dispose only our own.
       if (ownsInventory) state.dispose();
     },
   };
+}
+
+/**
+ * Normalise a definition's shift-click rules.
+ *
+ * Kept separate from `InventoryState` because a model built on a *shared*
+ * inventory still has to report its own rules: the state's copy belongs to
+ * whichever container constructed it.
+ */
+function normalizeRules(rules: ScreenDefinition['quickMove']): readonly QuickMoveRule[] {
+  if (!rules || rules.length === 0) return [];
+  return rules.map((rule) => ({
+    sources: Object.freeze([...rule.sources]),
+    targets: Object.freeze(rule.targets.map((target) => Object.freeze([...target]))),
+  }));
+}
+
+/**
+ * Build one inventory shared by several container screens.
+ *
+ * A page that shows a crafting table and opens a furnace overlay over it needs a
+ * single player inventory, not two copies of one: otherwise moving an item in one
+ * screen leaves the other stale. The union of every screen's slots is created
+ * here, and each preset borrows it through `options.inventory`.
+ *
+ * Shift-click rules are *not* merged (they contradict each other across screens);
+ * the host calls `inventory.setQuickMoveRules(preset.quickMoveRules)` when the
+ * active container changes.
+ */
+export function createSharedInventory(
+  definitions: readonly ScreenDefinition[],
+  options: {
+    readonly limits?: StackLimitResolver;
+    readonly hotbar?: readonly string[];
+    readonly offhand?: string;
+    readonly items?: Readonly<Record<string, ItemStackInput | ItemStack | null>>;
+  } = {},
+): InventoryState {
+  const slots: SlotDefinition[] = [];
+  const seen = new Set<string>();
+  const hotbar: string[] = [];
+  for (const definition of definitions) {
+    for (const slot of screenSlots(definition)) {
+      if (seen.has(slot.id)) continue;
+      seen.add(slot.id);
+      slots.push(slot);
+    }
+    if (options.hotbar === undefined) {
+      for (const slotId of hotbarSlots(definition)) if (!hotbar.includes(slotId)) hotbar.push(slotId);
+    }
+  }
+  const offhand = options.offhand ?? definitions.map(offhandSlot).find((slotId) => slotId !== undefined);
+  return new InventoryState({
+    slots,
+    items: options.items,
+    ...(options.limits ? { limits: options.limits } : {}),
+    ...(hotbar.length > 0 ? { hotbar } : {}),
+    ...(offhand !== undefined ? { offhand } : {}),
+  });
 }
 
 /**
@@ -462,7 +557,21 @@ export function createScreenPreset(
     environment: options.environment,
     getStack: (slotId) => model.inventory.get(slotId),
   });
-  const binding = new SlotBinding({ view, inventory: model.inventory });
+  const binding = new SlotBinding({
+    view,
+    inventory: model.inventory,
+    ...(options.getScale ? { getScale: options.getScale } : {}),
+    ...(options.onInteraction ? { onInteraction: options.onInteraction } : {}),
+  });
+
+  /** Push the simulation's burn/cook fractions into the definition's widgets. */
+  const syncProgress = (): void => {
+    const furnace = model.furnace;
+    if (!furnace) return;
+    view.setProgress('furnace.lit', furnace.burnTotal > 0 ? furnace.burnTime / furnace.burnTotal : 0);
+    view.setProgress('furnace.cook', furnace.cookTotal > 0 ? furnace.cookProgress / furnace.cookTotal : 0);
+  };
+  syncProgress();
 
   return {
     definition,
@@ -470,11 +579,15 @@ export function createScreenPreset(
     furnace: model.furnace,
     view,
     binding,
+    quickMoveRules: model.quickMoveRules,
+    resultProvider: model.resultProvider,
     tick: (ticks = 1): boolean => {
       const changed = model.tick(ticks);
       // Output slots are virtual: a simulation tick can change them without an
       // inventory event, so the view has to be refreshed explicitly.
       if (changed) view.refresh();
+      // The flame and arrow change every tick, independently of the stacks.
+      syncProgress();
       return changed;
     },
     dispose: () => {

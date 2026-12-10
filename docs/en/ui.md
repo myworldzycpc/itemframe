@@ -1,0 +1,439 @@
+# The GUI system
+
+`@itemframe/ui` renders a `ScreenDefinition` as DOM, binds pointer and keyboard
+input to an `InventoryState`, and owns everything that floats above a screen: the
+held item, tooltips, hold-to-ponder gestures, dialogs and ponder scenes. It does
+not render item icons or read packs itself — those arrive through a small
+`UiEnvironment` — so the same screen works with Canvas, CSS 3D, a static image
+or a test double.
+
+Screens are data; see [presets.md](presets.md) for the `ScreenDefinition`
+vocabulary and the vanilla screens. This page covers composition and interaction:
+one scaled unit for several screens, progress widgets, the shared floating
+layers, and the ponder/modal widgets.
+
+## UiEnvironment
+
+Every field has a safe default, so `new ScreenView({ definition })` works with
+nothing but a `document`.
+
+| Field | Meaning |
+|---|---|
+| `createIcon` | `IconFactory`, `(stack, { size?, context?, className? }) => IconHandle`; defaults to a text placeholder |
+| `resolveImageUrl` | async `textureId => url \| null` for GUI backgrounds and sprites; defaults to no background |
+| `locale` | translations for `translatable` components (titles, labels, tooltips) |
+| `document` | document to create nodes in; defaults to the global one |
+| `scale` | base GUI scale; multiplies every authored pixel, default `1` |
+| `onDiagnostic` | `{ code, message } => void` for non-fatal problems (`ui/missing-background`, `ui/background-error`) |
+
+## ScreenView
+
+`ScreenView` turns a definition into an `el` that is sized `width × scale`
+by `height × scale`, with the authored 176×166 grid in `gui` and every slot and
+widget positioned in GUI pixels. It never mutates inventory state: `getStack` is
+read on every `refresh()`.
+
+```ts
+import { ScreenView } from '@itemframe/ui';
+import { craftingTableScreen } from '@itemframe/presets';
+
+const view = new ScreenView({
+  definition: craftingTableScreen(),
+  environment: { createIcon, resolveImageUrl, locale },
+  getStack: (slotId) => inventory.get(slotId),
+  scale: 2,                                  // defaults to environment.scale ?? 1
+});
+document.body.append(view.el);
+view.setScale(3);
+view.fitTo(container);                       // returns the scale used
+```
+
+| Member | Meaning |
+|---|---|
+| `el` / `gui` | outer box (`width × scale`) and authored layer (`width × height`) |
+| `definition` | the definition this view was built from |
+| `slotElements` / `widgetElements` | `Map<id, HTMLElement>` for host-managed chrome |
+| `currentScale` | effective scale |
+| `setScale(scale)` | resize; ignores non-finite/non-positive values, keeps icons |
+| `fitTo(container, maxScale = 4)` | fit both axes, clamped to `0.5 … maxScale`; returns the current scale for a zero-width container |
+| `refresh()` | re-read every slot from `getStack` |
+| `setStack(id, stack)` / `setHighlight(id \| null)` | paint one slot / hover |
+| `slotFromEvent(event)` | slot id under an event target |
+| `placement(id)` / `widget(id)` | authored placement metadata / widget element |
+| `setProgress(id, value)` / `progress(id)` | see below |
+| `setIconFactory(factory)` | swap the icon backend without rebuilding the DOM |
+| `dispose()` | remove `el` and dispose every icon |
+
+### Progress widgets
+
+A `progress` widget is a cropped sprite bar — the furnace flame and cook arrow
+are the built-in users. Vanilla crops these sprites instead of stretching them,
+so the authored box stays fixed and only the visible slice changes.
+
+```ts
+import type { ScreenDefinition } from '@itemframe/ui';
+
+const definition: ScreenDefinition = {
+  id: 'mymod:kiln',
+  size: [176, 166],
+  slots: [],
+  widgets: [
+    { type: 'progress', id: 'kiln.lit', x: 56, y: 36, width: 14, height: 14,
+      texture: 'minecraft:gui/sprites/container/furnace/lit_progress', direction: 'up' },
+    { type: 'progress', id: 'kiln.cook', x: 79, y: 34, width: 24, height: 16,
+      texture: 'minecraft:gui/sprites/container/furnace/burn_progress', direction: 'right' },
+  ],
+};
+
+const view = new ScreenView({ definition, environment });
+view.setProgress('kiln.lit', 0.5);   // half a flame, anchored to the bottom
+view.progress('kiln.cook');          // 0 (initial value; null for an unknown id)
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | looks up the widget for `setProgress` / `progress` / `widget` |
+| `x`, `y`, `width`, `height` | authored box; the sprite is drawn at this size |
+| `texture` | sprite id resolved through `resolveImageUrl`; missing → `ui/missing-background` |
+| `direction` | `'up'` grows from the bottom (height shrinks, top moves down); `'right'` grows from the left (width shrinks) |
+
+`setProgress(id, value)` clamps: `value` is forced into `0…1` and a non-finite
+value becomes `0`, so a host whose frame delta jumps several ticks still shows
+full/empty rather than snapping back. An unknown id is a no-op. The value is
+re-applied after the sprite texture loads, so a progress set during the first
+frame is not lost. `progress(id)` returns the stored fraction, or `null` for an
+unknown id. `createFurnacePreset` drives `furnace.lit` from
+`burnTime / burnTotal` and `furnace.cook` from `cookProgress / cookTotal` on
+every `tick`.
+
+## Composing screens: GuiLayer
+
+A vanilla page is rarely one screen: the crafting page puts the recipe book next
+to the crafting table. Both have to share one scale so the textures line up and
+one "GUI scale" setting moves everything. `GuiLayer` is that shared coordinate
+system — several plain elements positioned in authored GUI pixels, scaled as a
+unit.
+
+```ts
+import { createGuiLayer } from '@itemframe/ui';
+import {
+  createCraftingTablePreset,
+  createFurnacePreset,
+  createSharedInventory,
+  craftingTableScreen,
+  furnaceScreen,
+} from '@itemframe/presets';
+
+// One inventory for both screens; the host switches shift-click rules per screen.
+const inventory = createSharedInventory([craftingTableScreen(), furnaceScreen('furnace')]);
+const layer = createGuiLayer({ width: 352, height: 166, scale: 2 });
+const environment = { createIcon, resolveImageUrl, locale };   // no `scale`!
+
+// Screens inside a layer must be created at scale 1 (no environment.scale), and
+// their bindings need to know the outer scale for the held item and tooltips.
+const crafting = createCraftingTablePreset({
+  inventory,
+  environment,
+  getScale: () => layer.scale,
+  onInteraction: playClickSound,
+});
+const furnace = createFurnacePreset('furnace', {
+  inventory,
+  environment,
+  getScale: () => layer.scale,
+});
+
+layer.add({ el: crafting.view.el, x: 0, y: 0 });
+layer.add({ el: furnace.view.el, x: 176, y: 0 });
+container.append(layer.el);
+layer.fitTo(container);                      // returns the scale used
+```
+
+| Option / member | Meaning |
+|---|---|
+| `width`, `height` | authored size in GUI pixels; clamped to at least 1 |
+| `scale` | initial scale, default `1` |
+| `parts` | initial `{ el, x, y }[]` |
+| `document` | document to create elements in |
+| `el` | outer element, sized `width × scale` by `height × scale` |
+| `layer` | inner authored layer, `width × height`, transformed by `scale` |
+| `scale` (getter) | current unified scale |
+| `add({ el, x, y })` | position absolutely; re-adding the same element moves it |
+| `remove(el)` | detach one part, keep the layer |
+| `setScale(scale)` | scale every part as one unit; invalid values are ignored |
+| `fitTo(container, maxScale = 4)` | fit the authored box, clamped to `0.25 … maxScale` |
+| `dispose()` | remove the outer element; parts are not disposed |
+
+Three rules make the composition behave like one GUI:
+
+1. **Authored pixels everywhere.** Parts keep 176×166-style coordinates. The
+   layer owns the only `scale()`, so adding a part never recomputes another.
+2. **Screens at scale 1.** A `ScreenView` created at scale 3 inside a 2× layer
+   would be 6×. Omit `scale` from the environment/preset options and let the
+   layer scale `view.el`.
+3. **Tell the binding the outer scale.** The held item and the tooltip are
+   viewport-fixed, so `SlotBindingOptions.getScale` (forwarded from
+   `ScreenPresetOptions.getScale`) feeds them `layer.scale`. Without it they
+   stay at the view's own (1×) scale and look tiny.
+
+Because a shared inventory can hold only one set of shift-click rules and one
+result provider, the host switches them when the active container changes:
+
+```ts
+inventory.setQuickMoveRules(furnace.quickMoveRules);
+inventory.setResultProvider(furnace.resultProvider);
+// closing the furnace: restore the crafting table's rules and provider
+inventory.setQuickMoveRules(crafting.quickMoveRules);
+inventory.setResultProvider(crafting.resultProvider);
+```
+
+See [presets.md](presets.md) for `createSharedInventory`, the borrowed-inventory
+rules and `ScreenPreset.quickMoveRules` / `.resultProvider`.
+
+## SlotBinding
+
+`SlotBinding` is the only module that knows both DOM events and inventory
+intents, and it keeps the rendered slots in sync.
+
+```ts
+import { SlotBinding } from '@itemframe/ui';
+
+const binding = new SlotBinding({
+  view,
+  inventory,
+  getScale: () => layer.scale,   // optional; defaults to view.currentScale
+  onInteraction: ({ slotId, kind }) => playClickSound(kind),
+});
+```
+
+| Option | Meaning |
+|---|---|
+| `view` / `inventory` | the screen to bind and the state to drive |
+| `tooltip` | shared `TooltipController`; created (and owned) when omitted |
+| `keyboard` | enable 1–9, F, Q shortcuts; default `true` |
+| `onInteraction` | called after every user interaction with `{ slotId?, kind }` |
+| `getScale` | effective GUI scale for the floating layers; default `() => view.currentScale` |
+
+| Input | Intent |
+|---|---|
+| left click | `click(slot, { button: 'left' })` |
+| right click | `click(slot, { button: 'right' })` |
+| shift + left click | `quickMove(slot)` |
+| double click (within 320 ms) | `click(slot, { doubleClick: true })` |
+| press + drag | `beginDrag` → `dragOver` → `endDrag` |
+| `1`–`9` over a slot | `swapWithHotbar(slot, n - 1)` |
+| `F` over a slot | `swapOffhand(slot)` |
+| `Q` / `Ctrl+Q` | drop one / the whole stack, or `dropHeld` when nothing is hovered |
+
+Keyboard handling is scoped to `view.el` while it has focus, so two inventories
+on one page do not make `Q` ambiguous. `bindSlots(options)` creates a binding and
+returns `{ binding, dispose }`.
+
+### The held item
+
+The held stack is a fixed-position layer appended to `document.body`, not to the
+screen, so it can follow the pointer past the GUI. With `getScale` (or the
+view's own scale) it:
+
+- is positioned at the pointer and scaled by the same factor as the GUI;
+- shows its count in `if-held-count` when `count > 1` (vanilla hides `1`);
+- carries the `if-root` class so it inherits the palette variables outside any
+  screen root;
+- is disposed and removed when the held stack becomes empty.
+
+## TooltipController
+
+One controller per document: a single element that is moved and refilled rather
+than one tooltip per slot. Content order mirrors vanilla: custom name or item
+name, id/count line, durability, lore, then host-provided extra lines.
+
+```ts
+import { TooltipController, HoldPonder } from '@itemframe/ui';
+
+const tooltip = new TooltipController({ locale, extraLines: (stack) => [{ text: stack.id }] });
+
+const hold = new HoldPonder(recipeButton, { holdMs: 1000, segments: 40 });
+hold.events.on('progress', ({ segments }) => tooltip.setHold(segments));
+hold.events.on('complete', () => openExplanation());
+hold.events.on('interrupt', () => tooltip.setHold(null));
+
+tooltip.show(stack, { x: event.clientX, y: event.clientY });
+tooltip.setScale(2);                 // match the GUI's scale
+tooltip.setHold(null);               // clear the bar
+tooltip.hide();
+```
+
+| Member | Meaning |
+|---|---|
+| `show(stack, { x, y })` | render and place; idempotent for the same stack, so `pointermove` stays cheap |
+| `showContent(title, lines, { x, y })` | arbitrary components (search results, ponder text) |
+| `move({ x, y })` / `hide()` / `isVisible` | reposition / hide / query |
+| `setScale(scale)` | scale the whole tooltip; non-finite/`<= 0` becomes `1` |
+| `setHold(segments \| null)` | draw one cell per segment under the content, or remove the bar |
+| `dispose()` | remove the element |
+
+`setScale` exists because vanilla draws tooltips in GUI space: at 4× the text
+really is four times bigger, and a fixed 10 px label next to 64 px slot icons
+reads as a bug. `SlotBinding` calls it on hover from the effective scale.
+
+`setHold` takes the `HoldPonderSegment[]` from a `HoldPonder` (or any
+`{ index, filled }[]`) and paints a flex row of cells; a filled segment gets the
+`filled` class. It is on the tooltip rather than a separate element because it
+has to follow the same anchor as the text; the host decides whether to show it
+at all.
+
+The tooltip and the held layer are appended to `document.body`, outside any
+screen root. Their palette variables therefore come from the `:root` copy of the
+`--if-*` set (and the `if-root` class they carry), which is why the tooltip has a
+background even when there is no `.if-screen` ancestor to inherit from.
+
+## HoldPonder
+
+`HoldPonder` is the press-and-hold gesture from Create's ponder overlay, made
+testable: rest the pointer on a target for one second, track a 40-segment bar
+filling, and let it decay if released early.
+
+```ts
+import { HoldPonder } from '@itemframe/ui';
+
+const hold = new HoldPonder(element, { holdMs: 1000, decayMs: 2000, segments: 40 });
+hold.events.on('start', ({ segments }) => console.log(segments, 'segments'));
+hold.events.on('progress', ({ value, segments }) => {});
+hold.events.on('complete', () => {});
+hold.events.on('interrupt', ({ value }) => {});
+
+hold.begin();      // programmatic press (touch long-press, tests)
+hold.release();    // start decaying from the current value
+hold.progress;     // 0..1
+hold.segments;     // [{ index: 1, filled: true }, ...]
+hold.dispose();
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `holdMs` | `1000` | resting time to fill the bar |
+| `decayMs` | `2000` | time for a released bar to drain |
+| `segments` | `40` | number of reported segments |
+| `onProgress` | none | shortcut for the `progress` event |
+| `document` | global | document whose `requestAnimationFrame`/`performance` drive the clock |
+
+Events: `start({ segments })`, `progress({ value, segments })`,
+`complete({})` once per full fill, and `interrupt({ value })` when released
+before it filled. A `pointerdown` with the primary button starts the gesture;
+`pointerup`, `pointerleave` and `pointercancel` release it. The class reports
+progress instead of drawing it — feed `segments` to a tooltip with `setHold`, or
+render your own bar. It does not capture the pointer, so a click listener on the
+same element still works (click = act, hold = explain). The loop keeps running
+after completion until the bar drains; `dispose()` cancels the pending frame.
+
+## PonderPlayer
+
+A ponder is a small modal that steps through an animated explanation. A scene is
+data: a title, an optional subtitle and ordered steps with text, item "actors"
+and an optional auto-advance delay.
+
+```ts
+import { createPonderScene, ponder } from '@itemframe/ui';
+
+const scene = createPonderScene({
+  id: 'mymod:kiln',
+  title: { text: 'Kiln' },
+  inputs: [{ id: 'minecraft:iron_ore', count: 1 }],
+  output: { id: 'minecraft:iron_ingot', count: 1 },
+  station: { id: 'mymod:kiln', count: 1 },
+});
+
+const player = ponder(scene, { environment, scale: 2 });
+player.events.on('complete', () => openStationScreen());
+player.events.on('interrupt', ({ index }) => {});
+```
+
+| Option | Meaning |
+|---|---|
+| `scene` | `PonderScene` (`id`, `title`, `subtitle?`, `steps`) |
+| `environment` | `UiEnvironment`, used for text, icons and the modal |
+| `onClose` | called after the modal closes |
+| `startStep` | first step, default `0` |
+| `scale` | scale the dialog panel; the backdrop still covers the viewport |
+
+| Method / member | Meaning |
+|---|---|
+| `open()` | open the modal (safe to call once) |
+| `next()` / `previous()` | advance/back, wrapping |
+| `setStep(index)` | jump, wrapping into range |
+| `close()` / `dispose()` | close / release timer, icons and modal |
+| `scene` | the scene being played |
+| `events` | typed emitter for the four events below (`PonderEventMap`) |
+
+| Event | Payload |
+|---|---|
+| `start` | `{ sceneId, stepCount }` |
+| `step` | `{ sceneId, index, count }`, emitted for every rendered step |
+| `complete` | `{ sceneId }` — the last step was reached |
+| `interrupt` | `{ sceneId, index }` — closed before the last step |
+
+Auto-advance uses `step.duration` in ticks (50 ms), and is disabled for
+single-step scenes and under `prefers-reduced-motion`; the player can always use
+the `<` / `>` / `Done` buttons. A scene counts as **complete** when the last step
+was visited, even if the player then clicks "Done" on it; closing earlier is an
+**interrupt** carrying the current step index. `createPonderScene` builds the
+standard collect → use at the workstation → result steps (with
+`itemframe.ponder.*` translation keys and fallbacks).
+
+## Modal
+
+`Modal` is the centred dialog behind ponder scenes and any host-owned detail
+view. Only one modal is tracked per document, so opening a second closes the
+first instead of stacking backdrops; a backdrop click closes it unless
+`dismissable: false` (Escape always closes it), and focus is restored to the
+previously active element.
+
+```ts
+import { Modal } from '@itemframe/ui';
+
+const modal = new Modal({
+  title: { text: 'Recipe' },
+  content: () => buildRecipePanel(),   // or an HTMLElement
+  scale: 2,                            // panel only; the backdrop covers the viewport
+  dismissable: true,
+  onClose: () => {},
+});
+modal.close();
+```
+
+| Option | Meaning |
+|---|---|
+| `title` | `TextComponent` shown in the modal header |
+| `content` | an element, or a factory called during construction |
+| `onClose` | called by `close()` |
+| `dismissable` | backdrop click closes; default `true` |
+| `scale` | `transform: scale()` on the panel, default `1`; the backdrop always covers the viewport |
+| `environment` | document and locale |
+
+`close()` is idempotent and does not depend on a global `HTMLElement`: focus is
+restored through a duck-typed `focus()` call, so closing a modal works in a DOM
+shim (and in tests) that defines elements but no `HTMLElement` constructor.
+
+## Styling and disposal
+
+`ensureStyles(document)` injects the stylesheet once per document into
+`@layer itemframe`; every class is prefixed with `if-` (`setClassPrefix` changes
+it before the first element is created) and every custom property is `--if-*`.
+The palette is declared on both `.if-root` and `:root`: the former lets a host
+theme one screen, the latter covers floating layers that live on `document.body`.
+
+| Object | `dispose()` effect |
+|---|---|
+| `ScreenView` | removes `el`, disposes every icon |
+| `GuiLayer` | removes the outer `el`; parts are the caller's |
+| `SlotBinding` | removes listeners, the held layer and an internally created tooltip |
+| `TooltipController` | removes the tooltip element |
+| `HoldPonder` | removes pointer listeners and cancels the pending frame |
+| `PonderPlayer` | clears the timer, disposes icons and the modal |
+| `Modal` | removes the backdrop, restores focus, calls `onClose` |
+
+## See also
+
+- [Presets](presets.md) — `ScreenDefinition`, vanilla screens, shared inventories
+- [UI presets](presets-ui.md) — the creative inventory and recipe book panels
+- [Inventory](inventory.md) — the click matrix the binding drives

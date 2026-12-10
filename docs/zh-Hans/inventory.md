@@ -94,6 +94,16 @@ const quickMove = [
 
 对于**结果**槽位，`quickMove` 会在整个结果仍放得下且材料还有剩余时反复合成，然后停止。返回的数量就是实际合成的次数。
 
+### 替换规则
+
+`state.quickMoveRules` 是当前规则的 getter，`state.setQuickMoveRules(rules)` 替换它们。这正是让同一个物品栏服务多个容器界面的关键：工作台和熔炉覆盖层共享的玩家物品栏只有一套堆叠，但必须按当前打开的容器决定 Shift 点击去向。
+
+```ts
+state.setQuickMoveRules(preset.quickMoveRules);   // 激活该界面时
+```
+
+规则会被复制并冻结，每个来源/目标槽位都必须已存在于该状态中（否则抛出 `ItemFrameError`，code 为 `inventory/unknown-slot`）。这个方法刻意不发出任何事件：路由不是槽位状态，因此绑定层不会重绘。`@itemframe/presets` 把每个模型的规则暴露为 `preset.quickMoveRules`，并用 `createSharedInventory` 构建共享状态（见 [presets.md](presets.md#在多个界面间共享一个物品栏)）。
+
 ## 结果提供者
 
 合成输出不存储在任何地方；它是计算出来的。这样接上：
@@ -112,7 +122,7 @@ const state = new InventoryState({
 });
 ```
 
-`@itemframe/presets` 为工作台（配方）和熔炉（熔炼）提供提供者。因为提供者是一个接口，`inventory` 永远不必依赖 `recipes`。
+`@itemframe/presets` 为工作台（配方）和熔炉（熔炼）提供提供者。因为提供者是一个接口，`inventory` 永远不必依赖 `recipes`。`state.setResultProvider(provider | undefined)` 可以在活动状态上替换提供者——这正是容器界面借用共享物品栏时使用的接缝——当前提供者可以通过 `state.resultProvider` 读取。
 
 ## 事件
 

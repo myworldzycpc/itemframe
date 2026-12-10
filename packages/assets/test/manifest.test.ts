@@ -92,6 +92,46 @@ test('validateManifest keeps cosmetic problems as warnings', () => {
   assert.ok(result.warnings.length >= 5);
 });
 
+test('validateManifest accepts build filters', () => {
+  const result = validateManifest({
+    schema: 1,
+    filters: {
+      includeNamespaces: ['minecraft', 'elements-plus'],
+      includePaths: ['assets/elements-plus/**/steel_pipe*', 'data/elements-plus/recipe/steel_pipe*.json'],
+      excludePaths: ['**/*.ogg'],
+      includeIds: ['elements-plus:steel_pipe'],
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.warnings, []);
+});
+
+test('validateManifest warns about malformed filters without failing the pack', () => {
+  const result = validateManifest({
+    schema: 1,
+    filters: {
+      includeNamespaces: ['Bad Namespace'],
+      includePaths: 'assets/**',
+      excludePaths: [''],
+      mystery: ['x'],
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.ok(result.warnings.length >= 4);
+});
+
+test('serializeManifest keeps filters in the stable field order', () => {
+  const manifest: PackManifest = {
+    schema: 1,
+    indexes: { items: 'index/items.json' },
+    filters: { includePaths: ['assets/minecraft/lang/**'] },
+  };
+  const text = serializeManifest(manifest);
+  assert.deepEqual(JSON.parse(text), manifest);
+  assert.equal(text.indexOf('"indexes"') < text.indexOf('"filters"'), true);
+});
+
 test('parseManifest accepts raw JSON text and parsed values', () => {
   const parsed = parseManifest(VALID);
   assert.equal(parsed.name, VALID.name);

@@ -85,6 +85,14 @@ export interface ItemFrameOptions {
   readonly screens?: readonly ScreenDefinition[];
   /** Freeze animated textures (also implied by `prefers-reduced-motion`). */
   readonly reducedMotion?: boolean;
+  /**
+   * Extra stack-limit entries, merged over `index/stack-limits.json`.
+   *
+   * Minecraft does not ship stack sizes as data — they live in the item
+   * components, which are code. A host that knows its game version can therefore
+   * supply the table itself; ids may be bare (`diamond_sword`) or namespaced.
+   */
+  readonly stackLimits?: Readonly<Record<string, number>>;
 }
 
 /** Options for {@link ItemFrameApp.openScreen}. */
@@ -250,7 +258,7 @@ export class ItemFrameApp implements Disposable {
 
     const [locale, limits, recipes] = await Promise.all([
       loadLocale(reader, options.locale ?? 'en_us'),
-      loadStackLimits(reader),
+      loadStackLimits(reader, options.stackLimits),
       options.recipes === false ? Promise.resolve(null) : loadRecipeIndex(reader),
     ]);
 
@@ -505,12 +513,37 @@ async function loadLocale(reader: PackReader, localeId: string): Promise<Locale>
   return locale;
 }
 
-/** Load stack limits from the prebuilt index. */
-async function loadStackLimits(reader: PackReader): Promise<StackLimitResolver> {
-  const limits = await reader.readJSON<Record<string, number>>('index/stack-limits.json');
+/**
+ * Load stack limits from the prebuilt index, then layer the host's table on top.
+ *
+ * Keys are normalised, because tables in the wild are written with bare ids
+ * (`diamond_sword`) while the runtime always asks with namespaced ones.
+ */
+async function loadStackLimits(
+  reader: PackReader,
+  override?: Readonly<Record<string, number>>,
+): Promise<StackLimitResolver> {
   const resolver = createStackLimitResolver();
-  if (limits) resolver.addLimits(limits);
+  const indexed = await reader.readJSON<Record<string, number>>('index/stack-limits.json');
+  if (indexed) resolver.addLimits(indexed);
+  if (override) resolver.addLimits(normalizeLimitKeys(override));
   return resolver;
+}
+
+/** Namespace every key of a stack-limit table. */
+export function normalizeLimitKeys(
+  limits: Readonly<Record<string, number>>,
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [id, value] of Object.entries(limits)) {
+    if (!Number.isFinite(value) || value <= 0) continue;
+    try {
+      out[normalizeId(id)] = Math.floor(value);
+    } catch {
+      // A malformed id in a user table must not break the whole app.
+    }
+  }
+  return out;
 }
 
 /** Normalise an id for display in diagnostics. */

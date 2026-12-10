@@ -126,16 +126,31 @@ Common options:
 
 pack build:
   --client <jar|dir>     client jar or an extracted version directory
+  --assets-root <dir>    .minecraft/assets directory (requires --asset-index)
+  --asset-index <id>     indexes/<id>.json under --assets-root (e.g. 36)
   --mods <dir|jar>       mod jars (repeatable; directory = every .jar inside)
   --resource-packs <p>   resource pack zip/dir (repeatable)
   --data-packs <p>       data pack zip/dir (repeatable)
   --version <string>     Minecraft version recorded in the manifest
   --locale <locale>      locale for the name index (default en_us)
-  --skip-recipes         do not build the recipe index
+  --stack-limits <json>  merge a JSON stack-size table into index/stack-limits.json
+  --skip-recipes         do not build the recipe index (build/merge)
   --clean                delete the output directory first
 
 pack validate:
   Prints errors and warnings; exits non-zero when the pack is invalid.
+
+pack merge:
+  Stacks the given packs (lowest priority first), copies the resolved
+  assets/data trees, then rebuilds index/ over the merged result so the output
+  is a valid prebuilt pack. --clean and --skip-recipes also apply.
+
+pack build filters (repeatable; a file must pass every active filter):
+  --include-namespace <ns>  keep only assets|data of this namespace (default: all)
+  --include-path <glob>     keep paths matching a glob; * stops at /, ** crosses it
+  --exclude-path <glob>     drop paths matching a glob
+  --include-id <ns:path>    keep files plausibly tied to an id; a path heuristic,
+                            not a dependency walk (no lang, no aliased textures)
 
 icons:
   --pack <dir|jar|zip>   input pack (repeatable; lowest priority first)
@@ -151,6 +166,10 @@ icons:
 
 Examples:
   itemframe-cli pack build --client 1.21.5.jar --mods ./mods --out ./packs/vanilla
+  itemframe-cli pack build --client 1.21.5.jar --assets-root ~/.minecraft/assets --asset-index 36 \
+    --include-namespace minecraft --include-path 'assets/minecraft/lang/*' --out ./packs/lang
+  itemframe-cli pack build --client 1.21.5.jar --include-namespace elements-plus --out ./packs/mod
+  itemframe-cli pack build --client 1.21.5.jar --include-id elements-plus:steel_pipe --out ./packs/pipe
   itemframe-cli pack merge ./packs/base ./packs/mod --out ./packs/merged
   itemframe-cli pack validate ./packs/merged
   itemframe-cli icons --pack ./packs/vanilla --all --size 64 --entity-models --out ./icons
@@ -179,13 +198,25 @@ export async function run(argv: readonly string[]): Promise<number> {
         case 'build': {
           const out = stringFlag(parsed.flags, 'out');
           if (!out) throw new Error('pack build: --out is required');
+          const includeNamespaces = listFlag(parsed.flags, 'include-namespace');
+          const includePaths = listFlag(parsed.flags, 'include-path');
+          const excludePaths = listFlag(parsed.flags, 'exclude-path');
+          const includeIds = listFlag(parsed.flags, 'include-id');
+          const hasFilters =
+            includeNamespaces.length + includePaths.length + excludePaths.length + includeIds.length > 0;
           const report = await buildPack({
             client: stringFlag(parsed.flags, 'client'),
+            assetsRoot: stringFlag(parsed.flags, 'assets-root'),
+            assetIndex: stringFlag(parsed.flags, 'asset-index'),
             mods: listFlag(parsed.flags, 'mods'),
             resourcePacks: listFlag(parsed.flags, 'resource-packs'),
             dataPacks: listFlag(parsed.flags, 'data-packs'),
+            ...(hasFilters
+              ? { filters: { includeNamespaces, includePaths, excludePaths, includeIds } }
+              : {}),
             version: stringFlag(parsed.flags, 'version'),
             locale: stringFlag(parsed.flags, 'locale'),
+            stackLimits: stringFlag(parsed.flags, 'stack-limits'),
             skipRecipes: boolFlag(parsed.flags, 'skip-recipes'),
             clean: boolFlag(parsed.flags, 'clean'),
             verbose,
@@ -205,6 +236,8 @@ export async function run(argv: readonly string[]): Promise<number> {
           if (parsed.positionals.length === 0) throw new Error('pack merge: pass at least one pack');
           const result = await mergePacks(parsed.positionals, out, {
             clean: boolFlag(parsed.flags, 'clean'),
+            skipRecipes: boolFlag(parsed.flags, 'skip-recipes'),
+            verbose,
             log,
           });
           log(`Merged ${result.files} files (${formatBytes(result.bytes)}) into ${out}`);

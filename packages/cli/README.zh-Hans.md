@@ -20,7 +20,7 @@ ItemFrame 不附带任何 Minecraft 资产。这个工具把*你的*客户端 ja
 | 命令 | 用途 |
 |---|---|
 | `pack build` | 按优先级堆叠输入，写出解析后的树和索引 |
-| `pack merge` | 廉价地合并已经构建好的包 |
+| `pack merge` | 合并包：复制合并后的树并重建 `index/` |
 | `pack validate` | 校验清单和每个索引；出错时以非零码退出 |
 | `icons` | 把物品图标渲染成 PNG，不需要浏览器 |
 
@@ -41,6 +41,81 @@ npx itemframe-cli icons --pack ./packs/vanilla --all --size 64 \
 靠后的来源**按文件**胜出。覆盖一张纹理的包只改那一张纹理；构建器为每个路径写出解析后的胜出者，因此输出永远不会包含同一个文件的两个版本、让加载顺序决定结果。
 
 模组 jar 按字母顺序排序，而不是目录顺序，因为目录顺序因机器而异，会让构建不可复现。
+
+## 过滤构建
+
+`pack build` 接受可重复的 glob 过滤器，因此一个包可以只携带某个模组的文件，而不是整个客户端：
+
+```bash
+# 只保留 elements-plus 命名空间，并排除它的音效。
+npx itemframe-cli pack build \
+  --client ~/.minecraft/versions/1.21.5/1.21.5.jar \
+  --resource-packs ./elements-plus.zip \
+  --include-namespace elements-plus \
+  --exclude-path 'assets/elements-plus/sounds/**' \
+  --out ./packs/elements-plus
+```
+
+| 参数 | 保留 |
+|---|---|
+| `--include-namespace <ns>` | `assets/<ns>/` 和 `data/<ns>/` 下的文件 |
+| `--include-path <glob>` | 匹配至少一个 glob 的路径 |
+| `--exclude-path <glob>` | 丢弃匹配任意 glob 的路径 |
+| `--include-id <ns:path>` | 路径与该 id 合理相关的文件 |
+
+一个文件被保留的条件是：通过命名空间过滤（若给出）、匹配至少一个 include 路径或 id（若给出）、且不匹配任何 exclude glob。过滤器在解析覆盖之前作用于**每一个**来源；复制步骤和索引构建看到的是同一个过滤后的视图，因此 `index/items.json` 不会列出模型已被过滤掉的物品。根元数据（`pack.mcmeta`、`pack.json`）永远不会被过滤。实际使用的过滤器会记录在 `pack.json` 的 `filters` 字段中，便于审计和复现构建。
+
+glob 语法：`*` 和 `?` 不跨越 `/`；`**` 会跨越，且 `**` 段也匹配零层目录（由 `assets/x/` + `**` + `/foo*` 构成的模式既能匹配 `assets/x/foo.json`，也能匹配 `assets/x/models/foo.json`）。模式区分大小写，且相对于包根。
+
+`--include-id` 是**有文档记录的路径启发式，而不是依赖遍历**：`ns:path` 展开为 `assets/<ns>/**/<path>*` 和 `data/<ns>/**/<path>*`，覆盖以该 id 命名的模型、物品定义、纹理、配方和标签。它不会保留名称翻译（位于共享的 `lang/*.json` 中）、文件名与 id 不同的纹理，也不会保留被保留文件间接引用的其他文件。
+
+## Minecraft 资产库（`.minecraft/assets`）
+
+音效、语言文件和字体通常不在客户端 jar 里；Minecraft 把它们放在 `.minecraft/assets` 下的内容寻址存储中。把构建器指向该目录和一个索引即可包含它们：
+
+| 参数 | 用途 |
+|---|---|
+| `--assets-root <dir>` | `.minecraft/assets` 目录（包含 `indexes/` 和 `objects/`） |
+| `--asset-index <id>` | 要读取的索引：`indexes/<id>.json`，例如 `36` |
+
+两个参数必须同时给出。资产库直接插在客户端 jar 之后——它属于原版层——因此对两者都有的路径会覆盖 jar，而模组和资源包仍然可以覆盖它。索引 id 故意要求显式指定：它是启动器的*资产*版本号（`36`、`17`……），必须与客户端 jar 匹配；猜测“最新”文件会悄悄混入不同游戏版本。
+
+```bash
+# 只保留原版语言文件，直接来自资产库。
+npx itemframe-cli pack build \
+  --client ~/.minecraft/versions/1.21.5/1.21.5.jar \
+  --assets-root ~/.minecraft/assets \
+  --asset-index 36 \
+  --include-namespace minecraft \
+  --include-path 'assets/minecraft/lang/*' \
+  --out ./packs/lang
+```
+
+过滤器同样作用于资产库，因此这条命令只复制 jar 缺少的语言文件——音效因为不匹配 include 路径而被留下。
+
+## 只过滤包的一部分（base + extras + merge）
+
+`pack build` 对所有来源应用同一套过滤器，因此无法表达“保留全部原版，但只保留这个模组的一个物品”。把两部分分别构建再合并——`pack merge` 会重建合并后树的索引，因此结果始终自洽：
+
+```bash
+# 1. base：完整的、未过滤的原版，加上资产库里的语言和音效。
+npx itemframe-cli pack build \
+  --client ~/.minecraft/versions/1.21.5/1.21.5.jar \
+  --assets-root ~/.minecraft/assets --asset-index 36 \
+  --out ./packs/base
+
+# 2. extras：只保留模组的 steel_pipe（路径启发式）以及模组自己的语言文件。
+npx itemframe-cli pack build \
+  --mods ~/.minecraft/versions/1.21.5/mods/elements-plus-1.0.0-dev.jar \
+  --include-id elements-plus:steel_pipe \
+  --include-path 'assets/elements-plus/lang/*' \
+  --out ./packs/extras
+
+# 3. merge：此时 index/items.json 同时列出所有原版物品和 elements-plus:steel_pipe。
+npx itemframe-cli pack merge ./packs/base ./packs/extras --out ./packs/site
+```
+
+`--include-id elements-plus:steel_pipe` 会匹配 `steel_pipe*`，但不会匹配 `rust_steel_pipe` / `waxed_steel_pipe` 这些相邻文件；按命名空间的语言文件需要单独的 `--include-path`，因为 id 启发式只看以该 id 命名的路径。合并会从合并后的 `assets/` + `data/` 树重建全部索引（items、models、names、tags、stack limits、creative tabs、recipes），而不是复制某个输入的索引，因此把过滤后的 extras 合并进完整 base 不会丢掉 base 的物品。
 
 ## 输出
 
@@ -84,6 +159,14 @@ const report = await buildPack({
   out: './packs/site',
   locale: 'zh_cn',
   version: '1.21.5',
+  // 语言文件和音效来自资产库，而不是 jar。
+  assetsRoot: '~/.minecraft/assets',
+  assetIndex: '36',
+  // 只保留一个命名空间并丢掉音效块；索引与复制使用同一个过滤后的视图。
+  filters: {
+    includeNamespaces: ['elements-plus'],
+    excludePaths: ['assets/elements-plus/sounds/**'],
+  },
 });
 
 console.log(report.indexes.items.length, 'items');
@@ -92,6 +175,8 @@ console.log(report.files, 'files');
 const check = await validatePack('./packs/site');
 if (!check.ok) console.error(check.errors);
 ```
+
+`sources` 接受没有路径输入的额外 `PackSource`（例如生成的覆盖包）。它们最后入栈，因此会覆盖路径输入。`mergePacks` 也会重建合并包的索引，因此其输出可以直接提供服务。
 
 ## Node 版本
 

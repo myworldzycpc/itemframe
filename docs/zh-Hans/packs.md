@@ -31,7 +31,9 @@ interface PackSource {
 | `MemorySource` / `createMemorySource` | `@itemframe/assets` | 测试、生成的叠加层、CLI 的内存构建 |
 | `ZipSource` / `createZipSource` | `@itemframe/assets` | 已经抓取或读取过的 `.zip` |
 | `FetchSource` / `createFetchSource` | `@itemframe/assets` | 通过 HTTP(S) 提供的包 |
+| `HasherSource` / `createHasherSource` | `@itemframe/assets` | 由索引描述的内容寻址对象存储 |
 | `DirectorySource` / `createDirectorySource` | `@itemframe/assets/node` | Node：解包的客户端、预构建包、CLI、测试 |
+| `createAssetIndexSource` | `@itemframe/assets/node` | Node：磁盘上的 `.minecraft/assets` 存储 |
 
 `MemorySource(files, { name?, manifest? })` 接受一个 record，或 `[path, string | Uint8Array]` 的可迭代对象；字符串按 UTF-8 存储，读取返回副本，省略 `manifest` 时会自动解析 `pack.json` 条目。
 
@@ -40,6 +42,17 @@ interface PackSource {
 `FetchSource({ baseUrl, name?, indexFiles?, manifest?, fetch? })` 用 `fetch` 读取；`HEAD` 被拒时 `has` 会退而重试 `GET`。`list` 需要索引文件（默认 `index.json` 或 `files.txt`），因为 HTTP 没有目录列表。
 
 `DirectorySource(root, { name?, manifest? })` 是实时的目录视图；`DirectorySource.open()` / `await createDirectorySource(root)` 会立即解析 `pack.json`。构造函数不做 I/O。该来源仅限 Node，藏在子路径后面，因此浏览器打包产物永远不会引入 `node:fs`。
+
+### Minecraft 资源存储
+
+Minecraft 把语言文件、音效、字体和部分纹理放在客户端 jar **之外**的内容寻址存储里：
+
+```
+.minecraft/assets/indexes/36.json     {"objects": {"minecraft/lang/zh_cn.json": {"hash": "de1ae4…", "size": …}}}
+.minecraft/assets/objects/de/de1ae4…
+```
+
+`HasherSource` 把该索引转换成一棵普通的包树：索引键 `minecraft/lang/zh_cn.json` 变成包路径 `assets/minecraft/lang/zh_cn.json`，对象按需惰性读取，缺失的对象会被报告并视为不存在（下载不完整的存储会退化为“文件更少”，而不是让构建失败）。`createAssetIndexSource({ assetsRoot, indexId })` 把磁盘上的存储接到它上面——这正是 `itemframe-cli pack build --assets-root/--asset-index` 背后的来源，见 [cli.md](cli.md)。`assetObjectPath(hash)` 和 `assetIndexPath(key)` 暴露两个映射，`createHasherSource(store, index)` 接受任意 `{ read, has? }` 对象存储。
 
 ## 覆盖顺序
 
@@ -106,13 +119,14 @@ dataPath('recipe', 'minecraft:oak_planks', 'json');
 | `packFormat` | 正整数 | 从 `pack.mcmeta` 复制的原版 `pack_format` |
 | `generatedAt` | ISO-8601 字符串 | 构建时间戳；非 ISO 值只警告 |
 | `generator` | 字符串 | 生成器名称，`itemframe-cli` |
-| `sources` | 数组 | 按优先级从低到高排列的贡献者：`{ name, kind?, sha256?, minecraft? }` |
+| `sources` | 数组 | 按优先级从低到高排列的贡献者：`{ name, kind?, sha256?, minecraft? }`；`kind` 为 `directory`、`zip`、`memory`、`http` 或 `asset-index` |
 | `namespaces` | 字符串数组 | 包中存在的命名空间 |
 | `features` | 字符串数组 | 可用的功能组；未知名称警告，格式错误报错 |
 | `indexes` | 对象 | 索引名 → 相对 `.json` 路径；绝对路径 / `..` / 反斜杠路径都会报错 |
+| `filters` | 对象 | 构建时的 `{ includeNamespaces?, includePaths?, excludePaths?, includeIds? }`，只有使用过滤器时才记录 |
 | `hashes` | 对象 | 包路径 → sha256 十六进制摘要（`--no-hash` 构建时省略） |
 
-已知功能名：`models`、`items`、`blockstates`、`textures`、`lang`、`fonts`、`sounds`、`atlases`、`shaders`、`recipes`、`advancements`、`functions`、`loot_tables`、`tags`、`damage_types`、`enchantments`、`worldgen`。
+已知功能名：`models`、`items`、`blockstates`、`textures`、`lang`、`fonts`、`sounds`、`atlases`、`shaders`、`recipes`、`advancements`、`loot_tables`、`tags`、`damage_types`、`enchantments`、`worldgen`。`filters` 记录只用于追溯：运行时加载的包在构建时就已经过滤过，因此格式错误的过滤器条目只会警告，不会拒绝该包。
 
 校验是刻意拆开的：
 
@@ -137,6 +151,8 @@ dataPath('recipe', 'minecraft:oak_planks', 'json');
 `index/recipes.json` 存的是**原始**配方 JSON，而非规范化后的配方：运行时用 `buildRecipeIndex` 重新解析，因此该文件永远不会冻结解析器的输出模型。
 
 当前运行时的消费情况应当直说：`createItemFrame` 会读取 `index/names.<locale>.json`（回退到按命名空间的 lang 文件）、`index/stack-limits.json` 和 `index/recipes.json`。`items`、`models`、`tags`、`creative-tabs` 索引会被生成和校验，但捆绑的运行时尚未读取；把它们当作构建产物/工具输入，如果你需要，就自己把 `items` 传给预设模型。
+
+Minecraft 不以数据形式提供堆叠上限（它们在物品组件里，也就是代码里），因此包可能没有有用的 `stack-limits` 索引。`createItemFrame` 接受一张宿主表叠加在索引之上：`createItemFrame({ stackLimits: { diamond_sword: 1, snowball: 16 } })` —— 键可以是裸 id，会补全为 `minecraft:<path>`，非正/非有限值被丢弃，同一 id 上宿主值覆盖索引值。`itemframe-cli pack build --stack-limits <json>` 则把同样的表写进索引。
 
 ## 缓存与诊断
 

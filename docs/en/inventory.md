@@ -114,6 +114,25 @@ For a **result** slot, `quickMove` crafts repeatedly while the whole result stil
 fits and ingredients remain, then stops. The count reported is how many crafts
 happened.
 
+### Replacing the rules
+
+`state.quickMoveRules` is a getter over the current rules, and
+`state.setQuickMoveRules(rules)` replaces them. That is what makes one inventory
+usable behind several container screens: a player inventory shared by a crafting
+table and a furnace overlay has one set of stacks but must shift-click into
+whichever container is active.
+
+```ts
+state.setQuickMoveRules(preset.quickMoveRules);   // on activating that screen
+```
+
+Rules are copied and frozen, and every source/target slot must already exist in
+the state (otherwise `ItemFrameError` code `inventory/unknown-slot` is thrown).
+The method deliberately emits no events: routing is not slot state, so bindings
+do not repaint. `@itemframe/presets` exposes each model's rules as
+`preset.quickMoveRules` and builds shared states with `createSharedInventory`
+(see [presets.md](presets.md#sharing-one-inventory-between-screens)).
+
 ## Result providers
 
 A crafting output is not stored anywhere; it is computed. Wire it up with:
@@ -134,7 +153,9 @@ const state = new InventoryState({
 
 `@itemframe/presets` supplies providers for the crafting table (recipes) and the
 furnace (smelting). Because the provider is an interface, `inventory` never has to
-depend on `recipes`.
+depend on `recipes`. `state.setResultProvider(provider | undefined)` swaps the
+provider on a live state — the seam a container screen uses when it borrows a
+shared inventory — and the current one is readable as `state.resultProvider`.
 
 ## Events
 

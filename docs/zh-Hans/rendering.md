@@ -155,7 +155,7 @@ if (await renderer.renderTo(surface, { id: 'minecraft:grass_block', count: 1 }))
 renderer.dispose();
 ```
 
-`SoftwareSurface(width, height)` 持有一个普通 RGBA `Uint8ClampedArray`；它还提供 `toRgba()`（一份分离的副本）、`getPixel(x, y)` 和 `clear()`。光栅化器基于逆仿射、最近邻和裁剪多边形——刻意不做过滤，因为 Minecraft 纹理是像素画。`decodePng(bytes)` 和 `encodePng(image)` 也从 `@itemframe/render/png` 导出。范围：8 位、非隔行，颜色类型 0、2、3、4、6，包括 `tRNS`；隔行或 16 位图像会被拒绝并给出描述性错误。两个方向在 Node 18+ 和当前浏览器中都使用 `DecompressionStream`/`CompressionStream`（`deflate-raw`）；CSS 3D 在 Node 中抛出 `render/no-surface`。
+`SoftwareSurface(width, height)` 持有一个普通 RGBA `Uint8ClampedArray`；它还提供 `toRgba()`（一份分离的副本）、`getPixel(x, y)` 和 `clear()`。光栅化器基于逆仿射、最近邻和裁剪多边形——刻意不做过滤，因为 Minecraft 纹理是像素画。`decodePng(bytes)` 和 `encodePng(image)` 也从 `@itemframe/render/png` 导出。范围：位深 1、2、4、8，非隔行，颜色类型 0、2、3、4、6，包括 `tRNS`。亚字节位深很重要：原版 GUI 贴图就是 4 位调色板 PNG。隔行与 16 位图像会被拒绝并给出描述性错误。两个方向在 Node 18+ 和当前浏览器中都使用 `DecompressionStream`/`CompressionStream`，采用 PNG 在 `IDAT` 中要求的 **zlib**（`deflate`）封装；CSS 3D 在 Node 中抛出 `render/no-surface`。
 
 ## 自定义后端配方
 

@@ -4,14 +4,15 @@
  * Exports the whole pack stack except the Node filesystem source:
  *
  * - contracts: {@link PackSource}, {@link ResourcePack}, {@link PackReader}, ...
- * - sources: memory, zip (bytes), HTTP
+ * - sources: memory, zip (bytes), HTTP, content-addressed asset indexes
  * - composition: {@link createResourcePack}, {@link createPackReader}
  * - metadata: `pack.json` validation/serialisation and `pack.mcmeta`
  * - path helpers plus JSON parsing with stable error codes
  *
- * `DirectorySource` lives in `@itemframe/assets/node` because it imports
- * `node:fs/promises`; nothing reachable from this module touches Node built-ins,
- * which keeps browser bundlers happy without configuration.
+ * `DirectorySource` and `createAssetIndexSource` live in
+ * `@itemframe/assets/node` because they import `node:fs/promises`; nothing
+ * reachable from this module touches Node built-ins, which keeps browser
+ * bundlers happy without configuration.
  */
 
 export {
@@ -20,6 +21,7 @@ export {
   type DiagnosticSeverity,
   type DiagnosticSink,
   type PackDiagnostic,
+  type PackFilters,
   type PackManifest,
   type PackMcmeta,
   type PackReader,
@@ -69,6 +71,17 @@ export {
 } from './sources/fetch.ts';
 
 export { ZipSource, createZipSource, type ZipSourceOptions } from './sources/zip.ts';
+
+export {
+  HasherSource,
+  assetIndexPath,
+  assetObjectPath,
+  createHasherSource,
+  type AssetIndex,
+  type AssetIndexObject,
+  type HashedObjectStore,
+  type HashedSourceOptions,
+} from './sources/hashed.ts';
 
 export { createResourcePack } from './pack.ts';
 

@@ -115,6 +115,23 @@ describe('createItemFrame', () => {
     }
   });
 
+  it('lets the host supply stack sizes that the pack cannot carry', async () => {
+    const app = await createItemFrame({
+      packs: [{ type: 'memory', files: await makePack(), name: 'fixture' }],
+      locale: 'en_us',
+      recipes: false,
+      renderer: 'css3d',
+      // Bare ids, as tables in the wild are written.
+      stackLimits: { diamond_sword: 1, snowball: 16 },
+    });
+    try {
+      assert.equal(app.limits.forId('minecraft:diamond_sword'), 1);
+      assert.equal(app.limits.forId('minecraft:snowball'), 16);
+      assert.equal(app.limits.forId('minecraft:stone'), 64);
+    } finally {
+      app.dispose();
+    }
+  });
   it('creates an icon element for a stack', async () => {
     const app = await makeApp();
     try {

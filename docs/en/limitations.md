@@ -31,7 +31,7 @@ If a limitation blocks you, the workaround column is the intended path.
 
 | Limitation | Impact | Workaround / plan |
 |---|---|---|
-| A shared inventory must contain every slot the screen declares | Opening a crafting table over a player inventory is rejected: the 3×3 grid does not exist there | Build one inventory per screen layout, or share at the *container* level by declaring a superset of slots |
+| A shared inventory must contain every slot the screen declares | Borrowing a state that lacks one of the screen's slots is rejected with `ItemFrameError` (`core/invalid-argument`); a static screen borrowed without a provider also has no result slot | Build the union with `createSharedInventory(definitions)`, then pass it to every screen's `inventory` option (see [presets.md](presets.md#sharing-one-inventory-between-screens)) |
 | Armour slots accept any item | No equipment-slot component predicates yet | Use `SlotDefinition.canPlace` |
 | No experience, durability repair, anvil naming or enchanting mechanics | Those screens are layout + inventory only | Implement the mechanic in the host and write results through `set()` |
 | Touch long-press and gamepad input are not implemented | Desktop pointer + keyboard only | Feed `click()`/`quickMove()` from your own input layer |

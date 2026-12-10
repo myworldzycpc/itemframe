@@ -197,10 +197,25 @@ export function classifyCreativeTabs(items: readonly string[], tags: Readonly<Re
     if (list) list.push(id);
     else grouped.set(tab, [id]);
   }
+  // The internal tab ids are heuristic buckets, but the labels must be the
+  // vanilla translation keys or every creative menu shows "itemGroup.misc".
+  // 26.4 has no misc tab (its contents were redistributed), so leftovers borrow
+  // the crafting-goods label rather than showing a raw key.
+  const TAB_LABELS: Readonly<Record<string, string>> = {
+    building_blocks: 'itemGroup.buildingBlocks',
+    natural: 'itemGroup.natural',
+    combat: 'itemGroup.combat',
+    food: 'itemGroup.foodAndDrink',
+    ingredients: 'itemGroup.ingredients',
+    redstone: 'itemGroup.redstone',
+    tools: 'itemGroup.tools',
+    misc: 'itemGroup.crafting',
+  };
+
   const out: CreativeTab[] = [];
   for (const id of order) {
     const list = grouped.get(id);
-    if (list && list.length) out.push({ id, name: `itemGroup.${id}`, items: list.sort() });
+    if (list && list.length) out.push({ id, name: TAB_LABELS[id] ?? `itemGroup.${id}`, items: list.sort() });
   }
   return out;
 }

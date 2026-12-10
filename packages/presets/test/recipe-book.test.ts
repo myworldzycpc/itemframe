@@ -168,6 +168,34 @@ test('paging honours the configured 4×5 window', () => {
   assert.equal(book.pageRecipes.length, 20);
 });
 
+test('applies a caller filter before pagination', () => {
+  const index = createTestIndex();
+  const model = new RecipeBookModel({ index, columns: 2, rows: 2 });
+  const total = model.recipeCount;
+  assert.ok(total > 4, 'fixture needs more recipes than one page');
+
+  model.setFilter((recipe) => recipe.outputs[0]?.id === 'minecraft:stick');
+  assert.equal(model.recipeCount, 1);
+  assert.equal(model.maxPage, 0);
+  assert.equal(model.pageRecipes.length, 1);
+
+  model.setFilter(null);
+  assert.equal(model.recipeCount, total);
+});
+
+test('re-runs the caller filter without changing the page', () => {
+  const index = createTestIndex();
+  const model = new RecipeBookModel({ index, columns: 2, rows: 2 });
+  let allowed = new Set(index.recipes.slice(0, 3).map((recipe) => recipe.id));
+  model.setFilter((recipe) => allowed.has(recipe.id));
+  assert.equal(model.recipeCount, 3);
+
+  // Shrink the underlying set, as an inventory change would, and re-run.
+  allowed = new Set(index.recipes.slice(0, 1).map((recipe) => recipe.id));
+  model.invalidateFilters();
+  assert.equal(model.recipeCount, 1);
+});
+
 test('select accepts a recipe, an id and null', () => {
   const index = createTestIndex();
   const book = new RecipeBookModel({ index });

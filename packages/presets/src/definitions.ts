@@ -81,9 +81,63 @@ export function defaultQuickMove(
   ];
 }
 
-/** Title labels drawn above the GUI, matching the vanilla positions. */
+/**
+ * Translation keys for the labels every container draws.
+ *
+ * Labels are emitted as `translate` components rather than baked strings: the
+ * vanilla keys already exist in every language file, so a Chinese pack shows 合成
+ * where an English one shows Crafting. Hard-coded English here was a bug the
+ * rewrite surfaced — the labels looked right only in English.
+ */
+const LABEL_KEYS: Readonly<Record<string, string>> = Object.freeze({
+  Crafting: 'container.crafting',
+  Inventory: 'container.inventory',
+  Furnace: 'container.furnace',
+  'Blast Furnace': 'container.blast_furnace',
+  Smoker: 'container.smoker',
+  Stonecutter: 'container.stonecutter',
+  'Upgrade Gear': 'container.upgrade',
+  'Repair & Name': 'container.repair',
+  'Repair & Disenchant': 'container.grindstone_title',
+  Loom: 'container.loom',
+  'Cartography Table': 'container.cartography_table',
+  'Brewing Stand': 'container.brewing',
+  Dispenser: 'container.dispenser',
+  Dropper: 'container.dropper',
+  'Shulker Box': 'container.shulkerBox',
+  'Item Hopper': 'container.hopper',
+  Chest: 'container.chest',
+});
+
+/**
+ * A cropped-sprite progress bar.
+ *
+ * The furnace flame and cook arrow are sprites that vanilla crops rather than
+ * stretches; authoring them as widgets keeps the definition data-only and lets the
+ * preset update them from the simulation each tick.
+ */
+function progressWidget(
+  id: string,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  texture: string,
+  direction: 'right' | 'up',
+): WidgetDefinition {
+  return { type: 'progress', id, x, y, width, height, texture, direction };
+}
+
+/** Title labels drawn above the GUI, at the vanilla positions. */
 function titleWidget(text: string, x: number, y: number): WidgetDefinition {
-  return { type: 'label', x, y, text, color: '#404040' };
+  const key = LABEL_KEYS[text];
+  return {
+    type: 'label',
+    x,
+    y,
+    text: key ? { translate: key, fallback: text } : text,
+    color: '#404040',
+  };
 }
 
 // ---------------------------------------------------------------- screens
@@ -161,11 +215,19 @@ export function furnaceScreen(kind: 'furnace' | 'blast_furnace' | 'smoker' = 'fu
   ];
   return {
     id: `minecraft:${kind}`,
-    title: { text: titles[kind] ?? 'Furnace' },
+    // Same key as the in-GUI label: a screen opened with a zh_cn pack must not
+    // show an English window title above a Chinese panel.
+    title: { translate: 'container.furnace', fallback: titles[kind] ?? 'Furnace' },
     texture: `minecraft:gui/container/${kind}`,
     size: [GUI_W, GUI_H],
     slots,
-    widgets: [titleWidget(titles[kind] ?? 'Furnace', 60, 4), titleWidget('Inventory', 8, 72)],
+    widgets: [
+      titleWidget(titles[kind] ?? 'Furnace', 60, 4),
+      titleWidget('Inventory', 8, 72),
+      // Vanilla crops the flame from the bottom up and the arrow from the left.
+      progressWidget('furnace.lit', 56, 36, 14, 14, `minecraft:gui/sprites/container/${kind}/lit_progress`, 'up'),
+      progressWidget('furnace.cook', 79, 34, 24, 16, `minecraft:gui/sprites/container/${kind}/burn_progress`, 'right'),
+    ],
     quickMove: [
       { sources: MAIN_SLOT_IDS, targets: [['furnace.input'], HOTBAR_SLOT_IDS] },
       { sources: HOTBAR_SLOT_IDS, targets: [['furnace.input'], MAIN_SLOT_IDS] },
@@ -312,7 +374,10 @@ export function dispenserScreen(texture: 'dispenser' | 'dropper' = 'dispenser'):
   const slots = grid('dispenser', 3, 3, 62, 17, { container: 'station' });
   return {
     id: `minecraft:${texture}`,
-    title: { text: texture === 'dropper' ? 'Dropper' : 'Dispenser' },
+    title: {
+      translate: texture === 'dropper' ? 'container.dropper' : 'container.dispenser',
+      fallback: texture === 'dropper' ? 'Dropper' : 'Dispenser',
+    },
     texture: `minecraft:gui/container/${texture === 'dropper' ? 'dispenser' : texture}`,
     size: [GUI_W, GUI_H],
     slots: [...slots, ...playerSlots()],

@@ -44,6 +44,13 @@ export {
 } from './text.ts';
 
 export {
+  GuiLayer,
+  createGuiLayer,
+  type GuiLayerOptions,
+  type GuiPart,
+} from './layout.ts';
+
+export {
   ScreenView,
   mergePlacements,
   type ScreenViewOptions,
@@ -73,6 +80,13 @@ export {
   type TabBarOptions,
   type TabDefinition,
 } from './widgets.ts';
+
+export {
+  HoldPonder,
+  type HoldPonderEventMap,
+  type HoldPonderOptions,
+  type HoldPonderSegment,
+} from './hold.ts';
 
 export {
   PonderPlayer,

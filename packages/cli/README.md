@@ -23,7 +23,7 @@ resource packs into a directory the library can serve: trimmed `assets/` and
 | Command | Purpose |
 |---|---|
 | `pack build` | stack inputs by priority, write the resolved tree and indexes |
-| `pack merge` | combine already-built packs cheaply |
+| `pack merge` | combine packs, copying the merged tree and rebuilding `index/` |
 | `pack validate` | check the manifest and every index; exits non-zero on error |
 | `icons` | render item icons to PNG files, no browser needed |
 
@@ -49,6 +49,113 @@ never contains two versions of a file whose load order decides the result.
 
 Mod jars are sorted alphabetically rather than in directory order, because
 directory order differs between machines and would make builds irreproducible.
+
+## Filtering a build
+
+`pack build` accepts repeatable glob filters, so a pack can carry one mod's files
+instead of a whole client:
+
+```bash
+# Only the elements-plus namespace, minus its sounds.
+npx itemframe-cli pack build \
+  --client ~/.minecraft/versions/1.21.5/1.21.5.jar \
+  --resource-packs ./elements-plus.zip \
+  --include-namespace elements-plus \
+  --exclude-path 'assets/elements-plus/sounds/**' \
+  --out ./packs/elements-plus
+```
+
+| Flag | Keeps |
+|---|---|
+| `--include-namespace <ns>` | files under `assets/<ns>/` and `data/<ns>/` |
+| `--include-path <glob>` | paths matching at least one glob |
+| `--exclude-path <glob>` | drops paths matching any glob |
+| `--include-id <ns:path>` | files whose path is plausibly tied to that id |
+
+A file is kept when it passes the namespace filter (if any), matches at least one
+include path or id (when any are given), and matches no exclude glob. Filters
+apply to *every* source in the stack before overrides are resolved, and the same
+filtered view feeds both the copy step and the index builders, so
+`index/items.json` never lists an item whose model was filtered away. Root
+metadata (`pack.mcmeta`, `pack.json`) is never filtered. The filters used are
+recorded in `pack.json` under `filters`, so a build can be audited and reproduced.
+
+Glob dialect: `*` and `?` never cross `/`; `**` does, and a `**` segment also
+matches zero directories (a pattern built from `assets/x/` + `**` + `/foo*`
+matches `assets/x/foo.json` as well as `assets/x/models/foo.json`). Patterns are
+case-sensitive and pack-relative.
+
+`--include-id` is a documented **path heuristic, not a dependency walk**:
+`ns:path` expands to `assets/<ns>/**/<path>*` and `data/<ns>/**/<path>*`, which
+covers models, item definitions, textures, recipes and tags named after the id.
+It does not keep name translations (those live in shared `lang/*.json`), textures
+whose file name differs from the id, or anything a kept file references
+indirectly.
+
+## Minecraft asset store (`.minecraft/assets`)
+
+Sounds, language files and fonts are often not inside the client jar; Minecraft
+keeps them in a content-addressed store under `.minecraft/assets`. Point the
+builder at the store and one index to include them:
+
+| Flag | Purpose |
+|---|---|
+| `--assets-root <dir>` | the `.minecraft/assets` directory (containing `indexes/` and `objects/`) |
+| `--asset-index <id>` | index to read: `indexes/<id>.json`, e.g. `36` |
+
+Both flags are required together. The asset store is inserted directly after the
+client jar — it is the other half of vanilla — so it wins over the jar for paths
+both contain, while mods and resource packs still override it. The index id is
+explicit on purpose: it is the launcher's *asset* version (`36`, `17`, …), which
+must match the client jar; guessing the newest file would silently mix game
+versions.
+
+```bash
+# Only the vanilla language files, straight from the asset store.
+npx itemframe-cli pack build \
+  --client ~/.minecraft/versions/1.21.5/1.21.5.jar \
+  --assets-root ~/.minecraft/assets \
+  --asset-index 36 \
+  --include-namespace minecraft \
+  --include-path 'assets/minecraft/lang/*' \
+  --out ./packs/lang
+```
+
+Filters apply to the asset store too, so this copies exactly the language files
+the jar lacks — sounds stay out because the include path does not match them.
+
+## Filtering part of a pack (base + extras + merge)
+
+`pack build` applies one filter set to *every* source, so it cannot express "keep
+all of vanilla, but only one item from this mod". Build the two parts separately
+and merge them — `pack merge` reindexes the merged tree, so the result stays
+self-consistent:
+
+```bash
+# 1. Base: complete vanilla, unfiltered, plus language/sounds from the asset store.
+npx itemframe-cli pack build \
+  --client ~/.minecraft/versions/1.21.5/1.21.5.jar \
+  --assets-root ~/.minecraft/assets --asset-index 36 \
+  --out ./packs/base
+
+# 2. Extras: only steel_pipe from the mod (path heuristic) + the mod's lang files.
+npx itemframe-cli pack build \
+  --mods ~/.minecraft/versions/1.21.5/mods/elements-plus-1.0.0-dev.jar \
+  --include-id elements-plus:steel_pipe \
+  --include-path 'assets/elements-plus/lang/*' \
+  --out ./packs/extras
+
+# 3. Merge: index/items.json then lists every vanilla item AND elements-plus:steel_pipe.
+npx itemframe-cli pack merge ./packs/base ./packs/extras --out ./packs/site
+```
+
+`--include-id elements-plus:steel_pipe` matches `steel_pipe*` but not the
+`rust_steel_pipe` / `waxed_steel_pipe` neighbours; per-namespace lang files need
+their own `--include-path` because the id heuristic only looks at paths named
+after the id. Merge rebuilds every index (items, models, names, tags, stack
+limits, creative tabs, recipes) from the merged `assets/` + `data/` tree instead
+of copying one input's index, so merging filtered extras into a full base cannot
+drop the base's items.
 
 ## Output
 
@@ -97,6 +204,15 @@ const report = await buildPack({
   out: './packs/site',
   locale: 'zh_cn',
   version: '1.21.5',
+  // Language files and sounds come from the asset store, not the jar.
+  assetsRoot: '~/.minecraft/assets',
+  assetIndex: '36',
+  // Keep one namespace and drop sound blobs; the indexes are built from the
+  // same filtered view that is copied.
+  filters: {
+    includeNamespaces: ['elements-plus'],
+    excludePaths: ['assets/elements-plus/sounds/**'],
+  },
 });
 
 console.log(report.indexes.items.length, 'items');
@@ -105,6 +221,10 @@ console.log(report.files, 'files');
 const check = await validatePack('./packs/site');
 if (!check.ok) console.error(check.errors);
 ```
+
+`sources` accepts extra `PackSource`s that have no path input (e.g. a generated
+overlay). They are stacked last, so they override the path inputs. `mergePacks`
+rebuilds the merged pack's indexes as well, so its output can be served directly.
 
 ## Node version
 

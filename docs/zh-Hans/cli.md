@@ -22,26 +22,58 @@ npx itemframe-cli pack build --client 1.21.5.jar --out ./packs/vanilla
 itemframe-cli pack build [options]
 
   --client <jar|dir>      客户端 jar，或一个已提取的版本目录
+  --assets-root <dir>     .minecraft/assets 目录（需要 --asset-index）
+  --asset-index <id>      --assets-root 下的 indexes/<id>.json（例如 36）
   --mods <dir|jar>        模组 jars; 一个目录表示所有 .jar 在里面
   --resource-packs <p>    资源包 zip 或目录（可重复）
   --data-packs <p>        数据包 zip 或目录（可重复）
   --out <dir>             输出目录（必需）
   --version <string>      在 manifest 中的 Minecraft 版本记录
   --locale <locale>       名称索引的语言（默认 en_us）
-  --skip-recipes          不要构建配方索引
+  --stack-limits <json>   把 JSON 堆叠上限表合并进 index/stack-limits.json
+  --skip-recipes          不要构建配方索引（build 和 merge 都适用）
   --clean                 先删除输出目录
   --verbose               打印逐步计数
 ```
+
+过滤选项可重复，按文件检查：一个路径必须通过命名空间过滤（若给出）、匹配至少一个 include 路径或 id（若给出），并且不匹配任何 exclude glob。
+
+```
+  --include-namespace <ns>   只保留 assets/<ns>/ 和 data/<ns>/
+  --include-path <glob>      保留匹配 glob 的路径；`*` 不跨 `/`，`**` 可以跨
+  --exclude-path <glob>      丢弃匹配 glob 的路径
+  --include-id <ns:path>     保留与某个 id 可能相关的文件；这是路径启发式，
+                             不是依赖遍历（不包含 lang，也不包含改名的纹理）
+```
+
+复制步骤和索引构建器看到的是**同一份过滤后视图**，因此 `index/items.json` 永远不会列出一个模型已被过滤掉的物品。根元数据（`pack.mcmeta`、`pack.json`）永远不会被过滤，所用过滤器会记录在 `pack.json` 的 `filters` 下以便追溯。`--include-id` 把 `ns:path` 展开为 `assets/<ns>/**/<path>*` 和 `data/<ns>/**/<path>*`：它覆盖以该 id 命名的模型、物品定义、纹理、配方和标签，但不覆盖共享的 `lang/*.json`，也不覆盖文件名与 id 不同的纹理。
+
+### Minecraft 资源存储（asset store）
+
+语言文件、音效和字体通常**不在**客户端 jar 里；Minecraft 把它们放在 `.minecraft/assets` 的内容寻址存储中。`--assets-root` 加 `--asset-index` 会把该存储直接插在客户端 jar 之后——它是原版的另一半——因此对两者都包含的路径它会覆盖 jar，而模组和资源包仍然覆盖它。
+
+```bash
+# 只取原版语言文件，直接从 asset store 来。
+itemframe-cli pack build \
+  --client ~/.minecraft/versions/1.21.5/1.21.5.jar \
+  --assets-root ~/.minecraft/assets \
+  --asset-index 36 \
+  --include-namespace minecraft \
+  --include-path 'assets/minecraft/lang/*' \
+  --out ./packs/lang
+```
+
+两个参数必须同时给出，并且 index id 必须显式指定：它是启动器的*资源*版本（`36`、`17` 等），必须与客户端 jar 匹配；猜测最新索引会悄悄混合游戏版本。过滤器同样作用于 asset store。
 
 ### 覆盖顺序
 
 输入按优先级从低到高堆叠，与游戏一致：
 
 ```
-client jar → mods（字母序）→ resource packs → data packs
+client jar → .minecraft/assets（可选）→ mods（字母序）→ resource packs → data packs
 ```
 
-靠后的来源**按文件**胜出。覆盖一张纹理的资源包只改那一张纹理；其余文件仍来自客户端 jar。构建器为每个路径写出*解析后*的胜出者，因此输出没有重复，也没有加载顺序的歧义。
+请求 asset store 时，它紧跟在客户端 jar 之后——它是原版的另一半，因此对两者都包含的路径覆盖 jar，而模组和资源包仍然覆盖它。靠后的来源**按文件**胜出。覆盖一张纹理的资源包只改那一张纹理；其余文件仍来自客户端 jar。构建器为每个路径写出*解析后*的胜出者，因此输出没有重复，也没有加载顺序的歧义。
 
 模组 jar 按字母顺序排序，而不是目录顺序，因为目录顺序因机器而异，会让构建不可复现。
 
@@ -60,10 +92,10 @@ packs/vanilla-1.21.5/
     ├── tags.json             # 标签 ID -> 成员
     ├── stack-limits.json     # 物品 ID -> 最大堆叠
     ├── creative-tabs.json    # 展示组
-    └── recipes.json          # 归一化配方索引
+    └── recipes.json          # 原始配方 JSON + 标签
 ```
 
-`pack.json`：
+`pack.json`（索引与 features 由构建推导；只有用过过滤器时才会出现 `filters`，因此未过滤的构建保持字节可比）：
 
 ```json
 {
@@ -73,16 +105,22 @@ packs/vanilla-1.21.5/
   "packFormat": 55,
   "generatedAt": "2026-01-01T00:00:00.000Z",
   "generator": "itemframe-cli",
-  "sources": [{ "name": "1.21.5.jar", "kind": "zip" }],
+  "sources": [
+    { "name": "1.21.5.jar", "kind": "zip" },
+    { "name": "assets-36", "kind": "asset-index" }
+  ],
   "namespaces": ["minecraft", "elements_plus"],
-  "features": ["models", "items", "labels", "tags", "stack-limits", "recipes"],
+  "features": ["models", "items", "textures", "lang", "tags", "recipes"],
   "indexes": {
     "items": "index/items.json",
     "models": "index/models.json",
     "names": "index/names.en_us.json",
     "tags": "index/tags.json",
+    "stackLimits": "index/stack-limits.json",
+    "creativeTabs": "index/creative-tabs.json",
     "recipes": "index/recipes.json"
-  }
+  },
+  "filters": { "includeNamespaces": ["minecraft"], "includePaths": ["assets/minecraft/lang/*"] }
 }
 ```
 
@@ -98,15 +136,36 @@ packs/vanilla-1.21.5/
 | `creative-tabs` | 创造模式物品栏 | 原版标签页在代码里，不在数据里 |
 | `recipes` | 配方书、规划器 | 加载时解析 1,400 个文件要好几秒 |
 
+`index/recipes.json` 存储的是**原始**配方 JSON（外加标签），而不是规范化后的配方：运行时用 CLI 用过的同一个解析器重新解析它，因此“配方是什么”只有一个定义。
+
 ## `pack merge`
 
 ```
 itemframe-cli pack merge <pack...> --out <dir>
 ```
 
-合并已经构建好的包。当基础包在多个站点间共享、每个站点再叠加自己的覆盖层时很有用：构建一次，廉价合并。
+合并已经构建好的包。当基础包在多个站点间共享、每个站点再叠加自己的覆盖层时很有用：构建一次，廉价合并。合并后的清单记录每个贡献者，并保留优先级最高的 `minecraft` 版本和 `packFormat`；`--clean` 和 `--skip-recipes` 同样适用于 merge。
 
-合并后的清单记录每个贡献者，并保留优先级最高的 `minecraft` 版本和 `packFormat`。
+与单纯复制不同，**merge 会对合并后的树重新建索引**：它复制解析后的 `assets/` 和 `data/`，删除继承来的 `index/`，然后从结果重建全部索引。这正是“基础包 + 过滤后的额外包”工作流正确的原因——合并后的 `index/items.json` 同时列出基础包和额外包的物品，而不是继承某个清单的优先级结果。
+
+```bash
+# 1. 基础包：完整原版，不做过滤，外加 asset store 里的语言/音效。
+npx itemframe-cli pack build \
+  --client 1.21.5.jar --assets-root ~/.minecraft/assets --asset-index 36 \
+  --out ./packs/base
+
+# 2. 额外包：只取某个模组的物品（路径启发式）加该模组的语言文件。
+npx itemframe-cli pack build \
+  --mods ./mods/elements-plus-1.0.0.jar \
+  --include-id elements-plus:steel_pipe \
+  --include-path 'assets/elements-plus/lang/*' \
+  --out ./packs/extras
+
+# 3. 合并：index/items.json 现在同时列出全部原版物品和 elements-plus:steel_pipe。
+npx itemframe-cli pack merge ./packs/base ./packs/extras --out ./packs/site
+```
+
+`--include-id elements-plus:steel_pipe` 会匹配 `steel_pipe*`，但不会匹配 `rust_steel_pipe`/`waxed_steel_pipe`；模组的语言文件需要单独的 `--include-path`，因为 id 启发式只看以该 id 命名的路径。
 
 ## `pack validate`
 
@@ -131,7 +190,7 @@ itemframe-cli pack validate <pack>
 ## 编程使用
 
 ```ts
-import { buildPack, validatePack } from 'itemframe-cli';
+import { buildPack, mergePacks, validatePack } from 'itemframe-cli';
 
 const report = await buildPack({
   client: '1.21.5.jar',
@@ -139,18 +198,35 @@ const report = await buildPack({
   out: './packs/site',
   locale: 'zh_cn',
   version: '1.21.5',
+  // 语言文件和音效来自 asset store，而不是 jar。
+  assetsRoot: '~/.minecraft/assets',
+  assetIndex: '36',
+  // 复制步骤和索引构建共用同一份过滤视图。
+  filters: {
+    includeNamespaces: ['elements-plus'],
+    excludePaths: ['assets/elements-plus/sounds/**'],
+  },
+  // Minecraft 没有堆叠上限的数据文件；传入一个 JSON 表。
+  stackLimits: './stack-limits.json',
+  // 没有路径输入的额外来源（例如生成的覆盖层）；最后堆叠。
+  sources: [generatedOverlay],
 });
 
 console.log(report.indexes.items.length, 'items');
+
+await mergePacks(['./packs/base', './packs/extras'], './packs/site', { skipRecipes: false });
+const check = await validatePack('./packs/site');
+if (!check.ok) console.error(check.errors);
 ```
 
-`buildPack` 返回清单、构建出的索引和字节数，因此构建脚本可以打印摘要，或在达到某个阈值时失败。
+`buildPack` 返回清单、构建出的索引和字节数，因此构建脚本可以打印摘要，或在达到某个阈值时失败。`mergePacks(inputs, out, options)` 像 `pack merge` 一样对合并后的树重新建索引，因此其输出可以直接被服务。
 
 ## 可复现性
 
 - 来源顺序是显式的（模组排序，包按 CLI 顺序）；
 - 每个索引都以排序键和 `\n` 换行写出；
 - 唯一的时间戳是 `generatedAt`，调用方可以在 diff 前去掉它；
+- 只有用过过滤器时才会把过滤器记录进 `pack.json`，因此未过滤的构建与引入过滤功能之前字节一致；
 - 配方和模型 id 通过 `@itemframe/core` 规范化，因此用相同输入构建的两个包产生相同的 id。
 
 验证方法：构建两次到不同目录，忽略 `generatedAt` 后比较。

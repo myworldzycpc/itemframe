@@ -18,6 +18,8 @@ screen factories. Runtime dependencies: `@itemframe/core`,
 | `recipe-book.ts` | `RecipeBookModel`: categories, search, paging, `placeInto` | no |
 | `calculator.ts` | `CalculatorModel`: targets + stock → plan, summary, rows | no |
 | `screens.ts` | `createScreenModel` (state) and `createScreenPreset` (state + view) | preset only |
+| `creative-inventory.ts` | `createCreativeInventoryPreset`: the 195×216 creative menu | yes |
+| `recipe-book-preset.ts` | `createRecipeBookPreset`: the 147×166 recipe book | yes |
 
 ## Usage
 
@@ -52,9 +54,33 @@ empty bucket in the fuel slot; pass `fuelResidue` to change that.
 `flags.crafting`: the result slot is computed by `findRecipes` from the grid
 contents and taking it consumes one item from every non-empty grid cell (the
 vanilla shaped-recipe rule). Furnace definitions get a live `FurnaceSimulation`
-whose input/fuel slots are synchronised with the inventory on every `tick()`.
-`createPlayerInventoryPreset`, `createCraftingTablePreset` and
+whose input/fuel slots are synchronised with the inventory on every `tick()`,
+and whose burn/cook fractions fill the `furnace.lit` / `furnace.cook` progress
+widgets. `createPlayerInventoryPreset`, `createCraftingTablePreset` and
 `createFurnacePreset` are thin wrappers around `createScreenPreset`.
+
+A screen with an engine may **borrow** an inventory instead of building one: the
+model checks the state has every slot the definition declares and installs its
+result provider with `setResultProvider`. Build the shared state with
+`createSharedInventory(definitions)` — the union of several screens' slots — and
+switch `inventory.setQuickMoveRules(preset.quickMoveRules)` /
+`inventory.setResultProvider(preset.resultProvider)` when the active container
+changes. Both are exposed on every preset, so a closed overlay can restore the
+previous screen's shift-click rules and result provider. `getScale` and
+`onInteraction` are forwarded to the `SlotBinding` (use
+`getScale: () => layer.scale` when a `GuiLayer` scales the screen).
+
+## Creative inventory and recipe book presets
+
+`createCreativeInventoryPreset({ tabs, environment, onPick, ... })` and
+`createRecipeBookPreset({ index, environment, canCraft, onFill, onPonder, ... })`
+are self-contained DOM panels built on the models above. Neither imports the
+inventory package: a pick or a recipe click is reported through a callback and
+the host decides what it means. The creative menu reconstructs the original
+site's 195×216 layout (paged tab strip, scrollbar, persistent tabs, empty
+survival/hotbar rows, no tooltips); the recipe book reconstructs the 147×166
+book (five category tabs, 5×4 grid, craftable toggle, alternatives popup, fill
+on click, ponder on hold). Full docs: `docs/en/presets-ui.md`.
 
 ## Recipe book and calculator
 
@@ -79,4 +105,9 @@ plan until `run()` is called again.
 - Recipe `duration` is trusted; defaults are 200 / 100 / 100 / 600 ticks.
 - Shapeless `count > 1` ingredients are not modelled by the per-cell consume rule.
 - Armor/offhand slots accept any item; equipment predicates need item data.
-- Engine-backed screens must build their own inventory; passing `inventory` throws.
+- An engine-backed screen may borrow an inventory, but it must contain every slot
+  the definition declares, or construction throws `ItemFrameError`
+  (`core/invalid-argument`). Use `createSharedInventory` to build the union.
+- The creative inventory preset's survival/hotbar rows are empty placeholders and
+  it draws no hover tooltips or held item; the host owns the inventory and the
+  cursor (see `docs/en/presets-ui.md`).

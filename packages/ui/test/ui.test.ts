@@ -3,9 +3,12 @@ import assert from 'node:assert/strict';
 
 import { installDom, type FakeDocument } from './dom-shim.ts';
 import {
+  HoldPonder,
+  Modal,
   Pagination,
   ScreenView,
   SearchBox,
+  SlotBinding,
   TooltipController,
   cls,
   clsx,

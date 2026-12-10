@@ -128,7 +128,25 @@ export type WidgetDefinition =
   | { readonly type: 'label'; readonly id?: string; readonly x: number; readonly y: number; readonly text: TextComponent; readonly color?: string }
   | { readonly type: 'image'; readonly id?: string; readonly x: number; readonly y: number; readonly texture: string; readonly width?: number; readonly height?: number; readonly uv?: readonly [number, number, number, number] }
   | { readonly type: 'button'; readonly id: string; readonly x: number; readonly y: number; readonly width: number; readonly height: number; readonly label: TextComponent; readonly icon?: ItemStack }
-  | { readonly type: 'custom'; readonly id: string; readonly x: number; readonly y: number; readonly create: (environment: UiEnvironment) => HTMLElement };
+  | { readonly type: 'custom'; readonly id: string; readonly x: number; readonly y: number; readonly create: (environment: UiEnvironment) => HTMLElement }
+  /**
+   * A partially filled sprite, e.g. the furnace's flame or cook arrow.
+   *
+   * Vanilla draws these by cropping the sprite to the progress fraction rather
+   * than scaling it, so the widget keeps the authored box and only changes how
+   * much of the background is visible. `direction` is the axis the fill grows
+   * along; `up` anchors at the bottom because the flame burns upwards.
+   */
+  | {
+      readonly type: 'progress';
+      readonly id: string;
+      readonly x: number;
+      readonly y: number;
+      readonly width: number;
+      readonly height: number;
+      readonly texture: string;
+      readonly direction: 'right' | 'up';
+    };
 
 /**
  * Declarative description of a Minecraft-style container screen.

@@ -19,10 +19,11 @@ import {
   type Locale,
   type TextComponent,
 } from '@itemframe/core';
-import { cls, h, removeElement } from './dom.ts';
+import { cls, clsx, h, removeElement } from './dom.ts';
 import { ensureStyles } from './styles.ts';
 import { textElement } from './text.ts';
 import type { TooltipOptions } from './types.ts';
+import type { HoldPonderSegment } from './hold.ts';
 
 /** Where to place a tooltip, in viewport pixels. */
 export interface TooltipAnchor {
@@ -40,6 +41,10 @@ export class TooltipController {
   private el: HTMLElement | null = null;
   private currentKey: string | null = null;
   private visible = false;
+  private scale = 1;
+  /** Hold-to-ponder bar, drawn under the content. */
+  private holdEl: HTMLElement | null = null;
+  private holdSegments: readonly HoldPonderSegment[] | null = null;
 
   constructor(options: TooltipOptions & { doc?: Document } = {}) {
     this.doc = options.doc ?? document;
@@ -61,6 +66,19 @@ export class TooltipController {
     }
     this.move(anchor);
     this.setVisible(true);
+  }
+
+  /**
+   * Match the tooltip to the GUI's scale.
+   *
+   * Vanilla draws tooltips in GUI space, so at 4× the text really is four times
+   * bigger. A fixed 10px label next to 64px slot icons reads as a bug.
+   */
+  setScale(scale: number): void {
+    const next = Number.isFinite(scale) && scale > 0 ? scale : 1;
+    if (next === this.scale) return;
+    this.scale = next;
+    if (this.el) this.el.style.transform = next === 1 ? '' : `scale(${next})`;
   }
 
   /** Show an arbitrary component (used by search results and ponder text). */
@@ -99,6 +117,17 @@ export class TooltipController {
     el.style.top = `${y}px`;
   }
 
+  /**
+   * Draw (or clear) the hold-to-ponder bar under the tooltip content.
+   *
+   * Kept on the tooltip rather than a separate element because it has to follow
+   * the same anchor as the text; the host feeds it from a {@link HoldPonder}.
+   */
+  setHold(segments: readonly HoldPonderSegment[] | null): void {
+    this.holdSegments = segments;
+    this.paintHold();
+  }
+
   /** Hide the tooltip. */
   hide(): void {
     this.setVisible(false);
@@ -122,7 +151,12 @@ export class TooltipController {
 
   private ensureElement(): HTMLElement {
     if (!this.el) {
-      this.el = h('div', { className: cls('tooltip'), style: { display: 'none' } });
+      // `if-root` matters: the tooltip lives on `document.body`, outside every
+      // screen root, and needs the palette variables to paint its background.
+      this.el = h('div', {
+        className: `${cls('root')} ${cls('tooltip')}`,
+        style: { display: 'none', transform: this.scale === 1 ? undefined : `scale(${this.scale})` },
+      });
       this.doc.body.append(this.el);
     }
     return this.el;
@@ -156,6 +190,31 @@ export class TooltipController {
       lineEl.append(textElement(line, { locale, document: this.doc }));
       el.append(lineEl);
     }
+    this.paintHold();
+  }
+
+  /** Rebuild the hold bar; no-op while there is none. */
+  private paintHold(): void {
+    const el = this.el;
+    const segments = this.holdSegments;
+    if (!el) return;
+    if (!segments || segments.length === 0) {
+      this.holdEl?.remove();
+      this.holdEl = null;
+      return;
+    }
+    if (!this.holdEl) {
+      this.holdEl = h('div', { className: cls('tooltip-hold') });
+      el.append(this.holdEl);
+    }
+    if (this.holdEl.parentElement !== el) el.append(this.holdEl);
+    this.holdEl.replaceChildren(
+      ...segments.map((segment) =>
+        h('span', {
+          className: clsx('tooltip-hold-cell', segment.filled && 'filled'),
+        }),
+      ),
+    );
   }
 }
 

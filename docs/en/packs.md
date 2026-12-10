@@ -36,7 +36,9 @@ leading slash, no `.`/`..`, e.g. `assets/minecraft/models/item/diamond.json`.
 | `MemorySource` / `createMemorySource` | `@itemframe/assets` | tests, generated overlays, CLI in-memory builds |
 | `ZipSource` / `createZipSource` | `@itemframe/assets` | a `.zip` you already fetched or read |
 | `FetchSource` / `createFetchSource` | `@itemframe/assets` | a pack served over HTTP(S) |
+| `HasherSource` / `createHasherSource` | `@itemframe/assets` | a content-addressed object store described by an index |
 | `DirectorySource` / `createDirectorySource` | `@itemframe/assets/node` | Node: extracted client, prebuilt pack, CLI, tests |
+| `createAssetIndexSource` | `@itemframe/assets/node` | Node: the on-disk `.minecraft/assets` store |
 
 `MemorySource(files, { name?, manifest? })` takes a record or iterable of
 `[path, string | Uint8Array]`; strings are stored as UTF-8, reads return copies,
@@ -55,6 +57,26 @@ listing.
 `DirectorySource.open()` / `await createDirectorySource(root)` parse `pack.json`
 eagerly. The constructor skips I/O. This source is Node-only and lives behind the
 subpath so browser bundles never pull in `node:fs`.
+
+### The Minecraft asset store
+
+Minecraft keeps language files, sounds, fonts and some textures **outside** the
+client jar, in a content-addressed store:
+
+```
+.minecraft/assets/indexes/36.json     {"objects": {"minecraft/lang/zh_cn.json": {"hash": "de1ae4…", "size": …}}}
+.minecraft/assets/objects/de/de1ae4…
+```
+
+`HasherSource` turns that index into a normal pack tree: an index key
+`minecraft/lang/zh_cn.json` becomes the pack path
+`assets/minecraft/lang/zh_cn.json`, objects are read lazily, and a missing object
+is reported and treated as absent (a partially downloaded store degrades to fewer
+files instead of a failed build). `createAssetIndexSource({ assetsRoot, indexId })`
+wires the on-disk store to it — the source behind
+`itemframe-cli pack build --assets-root/--asset-index`; see [cli.md](cli.md).
+`assetObjectPath(hash)` and `assetIndexPath(key)` expose the two mappings, and
+`createHasherSource(store, index)` takes any `{ read, has? }` object store.
 
 ## Override order
 
@@ -141,15 +163,18 @@ Only `schema` is required; it must be the integer `1`.
 | `packFormat` | positive integer | vanilla `pack_format` copied from `pack.mcmeta` |
 | `generatedAt` | ISO-8601 string | build timestamp; a non-ISO value only warns |
 | `generator` | string | generator name, `itemframe-cli` |
-| `sources` | array | contributors in priority order, lowest first: `{ name, kind?, sha256?, minecraft? }` |
+| `sources` | array | contributors in priority order, lowest first: `{ name, kind?, sha256?, minecraft? }`; `kind` is `directory`, `zip`, `memory`, `http` or `asset-index` |
 | `namespaces` | string[] | namespaces present in the pack |
 | `features` | string[] | usable feature groups; unknown names warn, malformed names error |
 | `indexes` | object | index name → relative `.json` path; absolute/`..`/backslash paths are errors |
+| `filters` | object | build-time `{ includeNamespaces?, includePaths?, excludePaths?, includeIds? }`, recorded only when the build used filters |
 | `hashes` | object | pack path → sha256 hex digest (omitted in `--no-hash` builds) |
 
 Known feature names: `models`, `items`, `blockstates`, `textures`, `lang`,
-`fonts`, `sounds`, `atlases`, `shaders`, `recipes`, `advancements`, `functions`,
-`loot_tables`, `tags`, `damage_types`, `enchantments`, `worldgen`.
+`fonts`, `sounds`, `atlases`, `shaders`, `recipes`, `advancements`,
+`loot_tables`, `tags`, `damage_types`, `enchantments`, `worldgen`. The `filters`
+record is provenance only: the runtime loads a pack that was already filtered at
+build time, so a malformed filter entry warns instead of rejecting the pack.
 
 Validation is split deliberately:
 
@@ -187,6 +212,14 @@ Current runtime consumption should be stated plainly: `createItemFrame` reads
 `tags` and `creative-tabs` indexes are produced and validated but not yet read by
 the bundled runtime; treat them as build artifacts/tooling inputs, and pass
 `items` into the preset models yourself if you want them.
+
+Minecraft does not ship stack sizes as data (they live in item components, which
+are code), so a pack may have no useful `stack-limits` index. `createItemFrame`
+accepts a host table to layer over the index: `createItemFrame({ stackLimits: {
+diamond_sword: 1, snowball: 16 } })` — keys may be bare and are namespaced to
+`minecraft:<path>`, non-positive/non-finite values are dropped, and the host
+values win over the index for the same id. `itemframe-cli pack build
+--stack-limits <json>` writes the same table into the index instead.
 
 ## Cache and diagnostics
 

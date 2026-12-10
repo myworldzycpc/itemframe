@@ -144,19 +144,62 @@ describe('png colour types', () => {
     assert.deepEqual(pixel(image, 1, 0), [50, 50, 50, 200]);
   });
 
-  it('rejects sub-byte bit depths with a clear message', async () => {
-    // Minecraft textures are 8-bit, so the decoder only implements that. What
-    // matters is failing loudly instead of returning silently wrong pixels.
-    for (const bitDepth of [1, 2, 4]) {
-      const png = await buildPng({
-        width: 8,
-        height: 1,
-        bitDepth,
-        colorType: 0,
-        scanlines: new Uint8Array([0, 0b10101010]),
-      });
-      await assert.rejects(() => decodePng(png), new RegExp(`bit depth ${bitDepth}`));
-    }
+  it('decodes 1-bit greyscale', async () => {
+    // One row of 8 pixels, packed MSB-first into a single byte: 10101010.
+    const png = await buildPng({
+      width: 8,
+      height: 1,
+      bitDepth: 1,
+      colorType: 0,
+      scanlines: new Uint8Array([0, 0b10101010]),
+    });
+    const image = await decodePng(png);
+    assert.equal(image.width, 8);
+    assert.deepEqual(pixel(image, 0, 0), [255, 255, 255, 255]);
+    assert.deepEqual(pixel(image, 1, 0), [0, 0, 0, 255]);
+  });
+
+  it('decodes 4-bit indexed colour', async () => {
+    // Two samples per byte; the palette has two entries.
+    const png = await buildPng({
+      width: 2,
+      height: 1,
+      bitDepth: 4,
+      colorType: 3,
+      palette: new Uint8Array([1, 2, 3, 4, 5, 6]),
+      scanlines: new Uint8Array([0, 0x01]),
+    });
+    const image = await decodePng(png);
+    assert.deepEqual(pixel(image, 0, 0), [1, 2, 3, 255]);
+    assert.deepEqual(pixel(image, 1, 0), [4, 5, 6, 255]);
+  });
+
+  it('decodes 4-bit indexed colour with tRNS, like vanilla GUI textures', async () => {
+    // Minecraft's GUI sheets are 4-bit palette PNGs with a transparent index;
+    // this is the case that used to make every real GUI background fail.
+    const png = await buildPng({
+      width: 2,
+      height: 1,
+      bitDepth: 4,
+      colorType: 3,
+      palette: new Uint8Array([10, 20, 30, 40, 50, 60]),
+      trns: new Uint8Array([0, 255]),
+      scanlines: new Uint8Array([0, 0x01]),
+    });
+    const image = await decodePng(png);
+    assert.deepEqual(pixel(image, 0, 0), [10, 20, 30, 0]);
+    assert.deepEqual(pixel(image, 1, 0), [40, 50, 60, 255]);
+  });
+
+  it('rejects 16-bit images with a clear message', async () => {
+    const png = await buildPng({
+      width: 1,
+      height: 1,
+      bitDepth: 16,
+      colorType: 0,
+      scanlines: new Uint8Array([0, 0, 0]),
+    });
+    await assert.rejects(() => decodePng(png), /bit depth 16/);
   });
 
   it('rejects an unknown colour type', async () => {

@@ -1,0 +1,266 @@
+/**
+ * Floating-layer tests: tooltip, held item, modal, progress widget, hold gesture.
+ *
+ * These are the pieces that live *outside* a scaled screen, which is exactly the
+ * reason they used to be wrong: they are appended to `document.body`, inherit no
+ * palette variables and no GUI scale from the screen they belong to. Each test
+ * here pins one of those contracts down.
+ */
+
+import { after, before, describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { Emitter, type ItemStack } from '@itemframe/core';
+import type { InventoryEventMap, InventoryState } from '@itemframe/inventory';
+
+import { installDom, type FakeDocument, type FakeElement } from './dom-shim.ts';
+import { HoldPonder, Modal, ScreenView, SlotBinding, TooltipController, cls } from '../src/index.ts';
+import type { ScreenDefinition } from '../src/types.ts';
+
+let dom: FakeDocument;
+let restore: () => void;
+
+before(() => {
+  const installed = installDom();
+  dom = installed.document;
+  restore = installed.restore;
+});
+
+after(() => restore());
+
+/** Depth-first search for the first element whose class list contains `name`. */
+function findByClass(root: FakeElement, name: string): FakeElement | null {
+  if (root.className?.split(/\s+/).includes(name)) return root;
+  for (const child of root.children ?? []) {
+    const found = findByClass(child as FakeElement, name);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** The shim is structurally DOM-like but not nominally `Document`. */
+function asDocument(value: unknown): Document {
+  return value as Document;
+}
+
+/** Minimal inventory double: the binding only needs `held`, `get` and events. */
+function fakeInventory(held: ItemStack | null): InventoryState {
+  return {
+    held,
+    events: new Emitter<InventoryEventMap>(),
+    get: () => null,
+    quickMove: () => 0,
+    click: () => ({ changed: false, slots: [] }),
+    beginDrag: () => {},
+    endDrag: () => {},
+    dragOver: () => {},
+    swapWithHotbar: () => ({ changed: false, slots: [] }),
+    swapOffhand: () => ({ changed: false, slots: [] }),
+    drop: () => ({ changed: false, slots: [] }),
+    dropHeld: () => ({ changed: false, slots: [] }),
+  } as unknown as InventoryState;
+}
+
+function simpleScreen(extra: Partial<ScreenDefinition> = {}): ScreenDefinition {
+  return {
+    id: 'test:floating',
+    title: { text: 'Floating' },
+    size: [176, 166],
+    slots: [{ id: 'main.0', x: 8, y: 8 }],
+    ...extra,
+  };
+}
+
+describe('floating layers', () => {
+  test('the tooltip is themed and scaled outside a screen root', () => {
+    const tooltip = new TooltipController({ doc: asDocument(dom) });
+    tooltip.show({ id: 'minecraft:stone', count: 4 }, { x: 10, y: 10 });
+    const el = findByClass(dom.body, cls('tooltip'));
+    assert.ok(el, 'tooltip element exists');
+    // Without `if-root` the palette variables are undefined on body and the
+    // background declaration is dropped entirely — the original bug.
+    assert.ok(el!.className.includes(cls('root')), 'tooltip carries the palette root class');
+
+    tooltip.setScale(3);
+    assert.equal(el!.style.transform, 'scale(3)');
+    tooltip.dispose();
+  });
+
+  test('the tooltip draws a hold-to-ponder bar', () => {
+    const tooltip = new TooltipController({ doc: asDocument(dom) });
+    tooltip.show({ id: 'minecraft:stone', count: 1 }, { x: 10, y: 10 });
+    tooltip.setHold([
+      { index: 1, filled: true },
+      { index: 2, filled: false },
+    ]);
+    const row = findByClass(dom.body, cls('tooltip-hold'));
+    assert.ok(row, 'hold row exists');
+    assert.equal(row!.children.length, 2);
+    assert.ok((row!.children[0] as FakeElement).className.includes('filled'));
+    assert.ok(!(row!.children[1] as FakeElement).className.includes('filled'));
+
+    tooltip.setHold(null);
+    assert.equal(row!.parentNode, null, 'hold row detached');
+    tooltip.dispose();
+  });
+
+  test('the held item carries its count and the screen scale', () => {
+    const view = new ScreenView({ definition: simpleScreen() });
+    const inventory = fakeInventory({ id: 'minecraft:stone', count: 7 });
+    const binding = new SlotBinding({
+      view,
+      inventory,
+      keyboard: false,
+      getScale: () => 2,
+      tooltip: new TooltipController({ doc: asDocument(dom) }),
+    });
+
+    const layer = findByClass(dom.body, cls('held-layer'));
+    assert.ok(layer, 'held layer exists');
+    assert.ok(layer!.className.includes(cls('root')));
+    const count = findByClass(layer!, cls('held-count'));
+    assert.equal(count!.textContent, '7');
+
+    binding.dispose();
+    view.dispose();
+  });
+});
+
+describe('progress widgets', () => {
+  test('crop the sprite and clamp out-of-range values', () => {
+    const definition = simpleScreen({
+      slots: [],
+      widgets: [
+        {
+          type: 'progress',
+          id: 'test.flame',
+          x: 56,
+          y: 36,
+          width: 14,
+          height: 14,
+          texture: 'minecraft:gui/sprites/container/furnace/lit_progress',
+          direction: 'up',
+        },
+        {
+          type: 'progress',
+          id: 'test.arrow',
+          x: 79,
+          y: 34,
+          width: 24,
+          height: 16,
+          texture: 'minecraft:gui/sprites/container/furnace/burn_progress',
+          direction: 'right',
+        },
+      ],
+    });
+    const view = new ScreenView({ definition });
+
+    view.setProgress('test.flame', 0.5);
+    const flame = view.widget('test.flame')!;
+    // Half of 14 is 7, anchored to the bottom of the authored box.
+    assert.equal(flame.style.height, '7px');
+    assert.equal(flame.style.top, '43px');
+
+    view.setProgress('test.arrow', 2);
+    assert.equal(view.progress('test.arrow'), 1);
+    assert.equal(view.widget('test.arrow')!.style.width, '24px');
+
+    view.setProgress('test.arrow', -3);
+    assert.equal(view.progress('test.arrow'), 0);
+    view.dispose();
+  });
+});
+
+describe('modal scaling', () => {
+  test('the panel is scaled while the backdrop covers the viewport', () => {
+    const modal = new Modal({
+      title: { text: 'Furnace' },
+      content: () => dom.createElement('div') as unknown as HTMLElement,
+      scale: 2,
+    });
+    const backdrop = findByClass(dom.body, cls('modal-backdrop'));
+    assert.ok(backdrop!.className.includes(cls('root')));
+
+    const panel = findByClass(backdrop!, cls('modal'));
+    assert.equal(panel!.style.transform, 'scale(2)');
+    modal.close();
+  });
+});
+
+describe('hold-to-ponder gesture', () => {
+  test('emits start, then complete when the bar fills', () => {
+    let time = 0;
+    let frame: (() => void) | null = null;
+    const clock = {
+      defaultView: {
+        performance: { now: () => time },
+        requestAnimationFrame: (callback: () => void) => {
+          frame = callback;
+          return 1;
+        },
+        cancelAnimationFrame: () => {
+          frame = null;
+        },
+      },
+    } as unknown as Document;
+
+    const target = dom.createElement('div') as unknown as HTMLElement;
+    const hold = new HoldPonder(target, {
+      document: clock,
+      holdMs: 100,
+      decayMs: 200,
+      segments: 4,
+    });
+    const seen: string[] = [];
+    hold.events.on('start', () => seen.push('start'));
+    hold.events.on('complete', () => seen.push('complete'));
+    hold.events.on('interrupt', () => seen.push('interrupt'));
+
+    hold.begin();
+    assert.deepEqual(seen, ['start']);
+    time = 60;
+    frame!();
+    assert.ok(Math.abs(hold.progress - 0.6) < 1e-9, `progress ${hold.progress}`);
+    assert.equal(hold.segments.filter((segment) => segment.filled).length, 2);
+
+    time = 120;
+    frame!();
+    assert.deepEqual(seen, ['start', 'complete']);
+    hold.dispose();
+  });
+
+  test('emits interrupt when released early and decays', () => {
+    let time = 0;
+    let frame: (() => void) | null = null;
+    const clock = {
+      defaultView: {
+        performance: { now: () => time },
+        requestAnimationFrame: (callback: () => void) => {
+          frame = callback;
+          return 1;
+        },
+        cancelAnimationFrame: () => {
+          frame = null;
+        },
+      },
+    } as unknown as Document;
+
+    const target = dom.createElement('div') as unknown as HTMLElement;
+    const hold = new HoldPonder(target, { document: clock, holdMs: 100, decayMs: 100, segments: 10 });
+    const seen: string[] = [];
+    hold.events.on('start', () => seen.push('start'));
+    hold.events.on('complete', () => seen.push('complete'));
+    hold.events.on('interrupt', () => seen.push('interrupt'));
+
+    hold.begin();
+    time = 40;
+    frame!();
+    hold.release();
+    assert.deepEqual(seen, ['start', 'interrupt']);
+
+    time = 140;
+    frame!();
+    assert.ok(hold.progress < 0.4, `decayed to ${hold.progress}`);
+    hold.dispose();
+  });
+});

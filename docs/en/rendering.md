@@ -240,10 +240,13 @@ offers `toRgba()` (a detached copy), `getPixel(x, y)` and `clear()`. The
 rasteriser is inverse-affine, nearest-neighbour and clip-polygon based —
 deliberately unfiltered, because Minecraft textures are pixel art.
 `decodePng(bytes)` and `encodePng(image)` are also exported from
-`@itemframe/render/png`. Scope: 8-bit, non-interlaced, colour types 0, 2, 3, 4 and
-6, including `tRNS`; interlaced or 16-bit images are rejected with a descriptive
-error. Both directions use `DecompressionStream`/`CompressionStream`
-(`deflate-raw`) in Node 18+ and current browsers; CSS 3D throws
+`@itemframe/render/png`. Scope: bit depths 1, 2, 4 and 8, non-interlaced, colour
+types 0, 2, 3, 4 and 6, including `tRNS`. Sub-byte depths are not an edge case:
+vanilla GUI sheets are 4-bit palette PNGs, so a decoder that only handles 8-bit
+silently blanks every container background. Interlaced and 16-bit images are
+rejected with a descriptive error. Both directions use
+`DecompressionStream`/`CompressionStream` with the **zlib** (`deflate`) framing
+PNG requires in `IDAT`, in Node 18+ and current browsers; CSS 3D throws
 `render/no-surface` in Node.
 
 ## Custom backend recipe

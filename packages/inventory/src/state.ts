@@ -141,9 +141,15 @@ export class InventoryState {
    * Quick-move rules, first match wins.
    *
    * Named differently from `InventoryStateOptions.quickMove` because
-   * {@link quickMove} is the Shift-click operation itself.
+   * {@link quickMove} is the Shift-click operation itself. Replaceable through
+   * {@link setQuickMoveRules} so several container screens can share one
+   * inventory and still shift-click like the container the player is looking at.
    */
-  readonly quickMoveRules: readonly QuickMoveRule[];
+  get quickMoveRules(): readonly QuickMoveRule[] {
+    return this.rules;
+  }
+
+  private rules: readonly QuickMoveRule[] = [];
   /** Stack limit resolver used for held stacks and slots without `maxStack`. */
   readonly limits: StackLimitResolver;
   /**
@@ -234,7 +240,7 @@ export class InventoryState {
       this.offhand = undefined;
     }
 
-    this.quickMoveRules = Object.freeze(
+    this.rules = Object.freeze(
       (options.quickMove ?? []).map((rule) => {
         for (const slotId of rule.sources) this.requireRecord(slotId);
         const targets = rule.targets.map((target) => {
@@ -430,6 +436,27 @@ export class InventoryState {
     const record = this.requireRecord(slotId);
     const { value } = this.transaction('quick-move', () => this.quickMoveInternal(record));
     return value;
+  }
+
+  /**
+   * Replace the shift-click rules.
+   *
+   * A player inventory shared by a crafting table and a furnace overlay keeps one
+   * set of stacks but has to shift-click differently depending on which container
+   * is open; this is the hook for that switch.
+   */
+  setQuickMoveRules(rules: readonly QuickMoveRule[]): void {
+    this.assertActive();
+    this.rules = Object.freeze(
+      [...rules].map((rule) => {
+        for (const slotId of rule.sources) this.requireRecord(slotId);
+        const targets = rule.targets.map((target) => {
+          for (const slotId of target) this.requireRecord(slotId);
+          return Object.freeze([...target]);
+        });
+        return Object.freeze({ sources: Object.freeze([...rule.sources]), targets: Object.freeze(targets) });
+      }),
+    );
   }
 
   /** Swap a slot with `hotbar[hotbarIndex]` (0-based, i.e. number key minus 1). */

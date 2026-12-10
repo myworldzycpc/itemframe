@@ -98,6 +98,27 @@ export {
   type RecipeBookOptions,
 } from './recipe-book.ts';
 
+// Creative inventory preset ---------------------------------------------------
+export {
+  DEFAULT_PERSISTENT_TABS,
+  LAYOUT as CREATIVE_LAYOUT,
+  createCreativeInventoryPreset,
+  type CreativeInventoryPreset,
+  type CreativeInventoryPresetOptions,
+  type CreativePersistentKind,
+  type CreativePersistentTab,
+  type CreativePickAction,
+} from './creative-inventory.ts';
+
+// Recipe book preset ----------------------------------------------------------
+export {
+  DEFAULT_RECIPE_BOOK_TABS,
+  createRecipeBookPreset,
+  type RecipeBookPreset,
+  type RecipeBookPresetOptions,
+  type RecipeBookTab,
+} from './recipe-book-preset.ts';
+
 // Crafting calculator ---------------------------------------------------------
 export {
   CalculatorModel,
@@ -119,6 +140,7 @@ export {
   createPlayerInventoryPreset,
   createScreenModel,
   createScreenPreset,
+  createSharedInventory,
   readCraftingGrid,
   readFurnaceIo,
   screenSlots,

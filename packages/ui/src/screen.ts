@@ -59,6 +59,11 @@ export class ScreenView {
   private readonly icons = new Map<string, IconHandle>();
   private readonly counts = new Map<string, HTMLElement>();
   private readonly placements = new Map<string, SlotPlacement>();
+  /** Progress widgets, for screens whose state advances over time (furnace). */
+  private readonly progressWidgets = new Map<
+    string,
+    { el: HTMLElement; widget: Extract<WidgetDefinition, { type: 'progress' }>; value: number }
+  >();
   private iconFactory: IconFactory;
   private scale: number;
   private backgroundEl: HTMLElement | null = null;
@@ -163,8 +168,7 @@ export class ScreenView {
   }
 
   /** Highlight a slot (hover); `null` clears. */
-  setHighlight(slotId: string | null): void {
-    if (this.highlighted === slotId) return;
+  setHighlight(slotId: string | null): void {    if (this.highlighted === slotId) return;
     if (this.highlighted) {
       this.slotElements.get(this.highlighted)?.classList.remove(cls('slot-hover'));
     }
@@ -187,6 +191,36 @@ export class ScreenView {
   /** The element for a widget id, for presets that need to update it. */
   widget(id: string): HTMLElement | undefined {
     return this.widgetElements.get(id);
+  }
+
+  /**
+   * Set how much of a `progress` widget is filled, from 0 to 1.
+   *
+   * Values are clamped rather than thrown away: a host's variable frame delta can
+   * overshoot the ends when it jumps several ticks at once, and the furnace should
+   * show full/empty rather than snap back to the last in-range value.
+   */
+  setProgress(widgetId: string, value: number): void {
+    const entry = this.progressWidgets.get(widgetId);
+    if (!entry) return;
+    const fraction = Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
+    entry.value = fraction;
+    const { el, widget } = entry;
+    if (widget.direction === 'up') {
+      const height = Math.round(widget.height * fraction);
+      el.style.height = `${height}px`;
+      el.style.top = `${widget.y + (widget.height - height)}px`;
+      // Anchor the sprite to the bottom so the visible part is the lit tip.
+      el.style.backgroundPosition = '0 100%';
+    } else {
+      el.style.width = `${Math.round(widget.width * fraction)}px`;
+      el.style.backgroundPosition = '0 0';
+    }
+  }
+
+  /** Fill fraction of a progress widget, for tests and hosts that mirror it. */
+  progress(widgetId: string): number | null {
+    return this.progressWidgets.get(widgetId)?.value ?? null;
   }
 
   /** Swap the icon factory (e.g. when switching Canvas ↔ CSS 3D). */
@@ -359,6 +393,33 @@ export class ScreenView {
         el.dataset.widget = widget.id;
         this.gui.append(el);
         this.widgetElements.set(widget.id, el);
+        break;
+      }
+      case 'progress': {
+        // Authored box stays fixed; only the visible slice of the sprite changes,
+        // which is exactly how vanilla renders these.
+        const el = h('div', {
+          className: cls('progress'),
+          style: {
+            left: `${widget.x}px`,
+            top: `${widget.y}px`,
+            width: `${widget.width}px`,
+            height: `${widget.height}px`,
+          },
+        });
+        this.gui.append(el);
+        this.widgetElements.set(widget.id, el);
+        this.progressWidgets.set(widget.id, { el, widget, value: 0 });
+        this.environment.resolveImageUrl?.(widget.texture).then((url) => {
+          if (!url) {
+            this.environment.onDiagnostic?.({ code: 'ui/missing-background', message: widget.texture });
+            return;
+          }
+          el.style.backgroundImage = `url("${url}")`;
+          el.style.backgroundSize = `${widget.width}px ${widget.height}px`;
+          // Re-apply whatever value was set while the sprite was loading.
+          this.setProgress(widget.id, this.progressWidgets.get(widget.id)?.value ?? 0);
+        });
         break;
       }
     }
