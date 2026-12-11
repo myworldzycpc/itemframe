@@ -99,6 +99,8 @@ export class ModelResolver {
   private readonly reader: PackReader;
   private readonly maxDepth: number;
   private readonly onDiagnostic: (diagnostic: ModelDiagnostic) => void;
+  /** Depth of fallback probing; diagnostics are suppressed while > 0. */
+  private probeDepth = 0;
   private readonly isAnimated: (textureId: string) => boolean;
   private readonly cacheEnabled: boolean;
 
@@ -141,6 +143,22 @@ export class ModelResolver {
    */
   resolveDrawable(modelRef: string): Promise<ResolvedModelResult | null> {
     return this.resolveCached(modelRef, true);
+  }
+
+  /**
+   * Resolve a fallback candidate.
+   *
+   * The item resolution chain tries a list of plausible ids (modern item model,
+   * blockstate variant, naming conventions); most of them do not exist for any given
+   * item, so a miss here is not a diagnostic. Only the final failure is reported.
+   */
+  private async probe(modelRef: string): Promise<ResolvedModelResult | null> {
+    this.probeDepth += 1;
+    try {
+      return await this.resolveCached(modelRef, true);
+    } finally {
+      this.probeDepth -= 1;
+    }
   }
 
   private resolveCached(modelRef: string, requireDrawable: boolean) {
@@ -298,7 +316,7 @@ export class ModelResolver {
     }
 
     // 2. Legacy item model, including `overrides`.
-    const legacy = await this.resolveDrawable(`item/${path}`);
+    const legacy = await this.probe(`item/${path}`);
     if (legacy) {
       let chosenId = legacy.model.id;
       if (legacy.model.overrides.length > 0) {
@@ -331,7 +349,7 @@ export class ModelResolver {
     // 3. Block default variant.
     const blockstate = (await this.reader.blockstate(id)) as RawBlockstate | null;
     for (const candidate of blockstateModels(blockstate)) {
-      const resolved = await this.resolveDrawable(candidate);
+      const resolved = await this.probe(candidate);
       if (resolved) {
         return {
           itemId: id,
@@ -346,7 +364,7 @@ export class ModelResolver {
 
     // 4. Naming conventions for block items.
     for (const candidate of blockModelFallbacks(path)) {
-      const resolved = await this.resolveDrawable(`${namespace}:${candidate}`);
+      const resolved = await this.probe(`${namespace}:${candidate}`);
       if (resolved) {
         return {
           itemId: id,
@@ -487,6 +505,10 @@ export class ModelResolver {
   }
 
   private report(diagnostic: ModelDiagnostic): void {
+    // Candidate misses during fallback probing are expected: only a chain that runs
+    // out of candidates is worth telling the host about, and the caller reports that
+    // itself.
+    if (this.probeDepth > 0 && diagnostic.code === 'model/not-found') return;
     this.onDiagnostic(diagnostic);
   }
 }

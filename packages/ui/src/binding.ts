@@ -33,6 +33,7 @@ import { cls } from './dom.ts';
 import { CursorLayer } from './cursor-layer.ts';
 import type { ScreenView } from './screen.ts';
 import { TooltipManager } from './tooltip-manager.ts';
+import type { PonderPrompt } from './ponder.ts';
 import type { IconHandle } from './types.ts';
 
 /** Options for {@link SlotBinding}. */
@@ -46,6 +47,14 @@ export interface SlotBindingOptions {
   readonly keyboard?: boolean;
   /** Called after any user action, e.g. to play a click sound. */
   readonly onInteraction?: (detail: { slotId?: string; kind: string }) => void;
+  /**
+   * Ponder prompt shared by the screen.
+   *
+   * When present, hovering a ponderable slot whose item has a registered scene shows
+   * "hold W to ponder", and holding the key fills the bar. Completion emits on the
+   * shared registry so the host can react however it likes.
+   */
+  readonly ponder?: PonderPrompt;
   /**
    * Effective GUI scale, if the screen is scaled by an outer layer rather than by
    * the view itself.
@@ -77,6 +86,8 @@ export class SlotBinding implements Disposable {
   private lastClickSlot: string | null = null;
   private lastClickTime = 0;
   private hoverSlot: string | null = null;
+  private readonly ponder: PonderPrompt | undefined;
+  private readonly ponderSubscriptions: Disposable[] = [];
   private disposed = false;
 
   constructor(options: SlotBindingOptions) {
@@ -85,11 +96,8 @@ export class SlotBinding implements Disposable {
     this.menu = options.menu ?? menuOverInventory(options.inventory, options.view);
 
     const doc = this.view.environmentRef.document ?? document;
-    this.tooltips = TooltipManager.for(
-      doc,
-      this.view.environmentRef.locale,
-      this.view.environmentRef.fonts,
-    );
+    this.ponder = options.ponder;
+    this.tooltips = TooltipManager.for(doc, this.view.environmentRef.locale, this.view.environmentRef);
     this.cursorLayer = CursorLayer.for(doc);
     this.cursorAttachment = this.cursorLayer.attach(
       this.menu.cursor,
@@ -99,6 +107,24 @@ export class SlotBinding implements Disposable {
     for (const [slotId, el] of this.view.slotElements) {
       this.tooltipRegistrations.push(this.tooltips.register(el, () => this.menu.describe(slotId)));
     }
+
+    // The prompt line and the ponder bar share the single tooltip: the binding owns
+    // the key state, the shared PonderPrompt owns the timing and the registry.
+    if (this.ponder) {
+      this.ponderSubscriptions.push(
+        this.ponder.events.on('start', () => this.tooltips.setPrompt(null)),
+        this.ponder.events.on('progress', ({ segments }) => this.tooltips.setHold(segments, true)),
+        this.ponder.events.on('cancel', () => {
+          this.tooltips.setHold(null);
+          this.syncPonderPrompt();
+        }),
+        this.ponder.registry.events.on('complete', () => {
+          this.tooltips.setHold(null);
+          this.tooltips.setPrompt(null);
+        }),
+      );
+    }
+    this.tooltips.setCarrying(this.menu.cursor.stack !== null);
 
     this.bindPointer(options);
     if (options.keyboard !== false) this.bindKeyboard(options);
@@ -116,6 +142,8 @@ export class SlotBinding implements Disposable {
     for (const registration of this.tooltipRegistrations) registration.dispose();
     this.tooltipRegistrations.length = 0;
     this.tooltips.hide();
+    for (const subscription of this.ponderSubscriptions) subscription.dispose();
+    this.ponderSubscriptions.length = 0;
     for (const disposable of this.disposables) disposable.dispose();
     this.disposables.length = 0;
     this.cursorAttachment.dispose();
@@ -169,6 +197,7 @@ export class SlotBinding implements Disposable {
       if (slotId === this.hoverSlot) return;
       this.hoverSlot = slotId;
       this.view.setHighlight(slotId);
+      this.syncPonderPrompt();
       if (slotId && this.dragging) {
         this.menu.dragOver(slotId);
         this.afterChange();
@@ -178,6 +207,8 @@ export class SlotBinding implements Disposable {
     const onPointerLeave = () => {
       this.hoverSlot = null;
       this.view.setHighlight(null);
+      this.ponder?.stop();
+      this.tooltips.setPrompt(null);
       this.tooltips.hide();
     };
 
@@ -244,15 +275,33 @@ export class SlotBinding implements Disposable {
           else this.menu.dropCursor(ctrl);
           this.afterChange();
           return;
+        case 'w': {
+          if (event.repeat || !this.ponder || !slotId) return;
+          const item = this.menu.get(slotId);
+          const widget = this.view.widgetFor(slotId);
+          if (!item || !widget?.ponderable()) return;
+          event.preventDefault();
+          if (this.ponder.start(item.id, slotId)) this.tooltips.setPrompt(null);
+          return;
+        }
         case 'escape':
+          this.ponder?.stop();
           this.tooltips.hide();
           return;
         default:
       }
     };
 
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() === 'w') this.ponder?.stop();
+    };
+
     el.addEventListener('keydown', onKeyDown);
-    this.listeners.push(() => el.removeEventListener('keydown', onKeyDown));
+    el.addEventListener('keyup', onKeyUp);
+    this.listeners.push(
+      () => el.removeEventListener('keydown', onKeyDown),
+      () => el.removeEventListener('keyup', onKeyUp),
+    );
   }
 
   // --------------------------------------------------------------- state
@@ -269,12 +318,30 @@ export class SlotBinding implements Disposable {
       }),
     );
 
+    this.disposables.push(
+      this.menu.cursor.events.on('change', ({ stack }) => {
+        this.tooltips.setCarrying(stack !== null);
+        if (stack) this.tooltips.setPrompt(null);
+        else this.syncPonderPrompt();
+      }),
+    );
+
     const inventory = this.menu.inventory;
     if (!inventory) return;
     this.disposables.push(
       inventory.events.on('slot:change', ({ slotId, stack }) => this.view.setStack(slotId, stack)),
       inventory.events.on('changed', () => this.view.refresh()),
     );
+  }
+
+  /** Publish the ponder prompt for the hovered slot, or clear it. */
+  private syncPonderPrompt(): void {
+    if (!this.ponder) return;
+    const slotId = this.hoverSlot;
+    const item = slotId ? this.menu.get(slotId) : null;
+    const widget = slotId ? this.view.widgetFor(slotId) : undefined;
+    const line = item && widget?.ponderable() ? this.ponder.lineFor(item.id) : null;
+    this.tooltips.setPrompt(line);
   }
 
   private afterChange(): void {

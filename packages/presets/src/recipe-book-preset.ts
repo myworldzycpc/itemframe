@@ -3,20 +3,22 @@
  *
  * `recipe-book.ts` owns the data half (categories, search, paging, placement);
  * this module is the other half: the 147×166 panel, its tabs, the 5×4 grid, the
- * pager, the craftable filter, the recipe-alternatives popup and the two
- * gestures (click to fill, hold to ponder).
+ * pager, the craftable filter, the recipe-alternatives popup and one gesture
+ * (click a recipe to fill the grid).
  *
- * Four decisions shaped the code:
+ * Six decisions shaped the code:
  *
- * 1. **Placement is a policy the preset can own.** The default
- *    `placement: 'host'` keeps the old contract: the book selects the recipe and
- *    calls `onFill(recipe)`, and the host decides what "fill" means.
- *    `placement: 'preset'` moves the original page's crafting-grid policy into
- *    the preset: clicking the recipe already in the grid adds *another set* on
- *    top of it, clicking a different recipe first returns the grid to storage,
- *    and `onFill` fires once per successful cycle. The policy lives here because
- *    it is the same for every host and was previously re-derived (and subtly
- *    mis-derived) by each one.
+ * 1. **Placement is a policy the preset can own, and it is the default.** When
+ *    the caller passes an `inventory` and `gridSlots`, `placement` defaults to
+ *    `'preset'`: the book applies the original page's crafting-grid policy —
+ *    clicking the recipe already in the grid adds *another set* on top of it,
+ *    clicking a different recipe first returns the grid to storage, and a cycle
+ *    that cannot place everything is refused without consuming materials.
+ *    `placement: 'host'` keeps the older contract where the book only selects
+ *    the recipe and calls `onFill(recipe)`, leaving "fill" to the host. Without
+ *    an inventory there is nothing to place into, so `'host'` is the default.
+ *    The policy lives here because it is the same for every host and was
+ *    previously re-derived (and subtly mis-derived) by each one.
  * 2. **Pixels come from the original stylesheet, not from this file.** Every
  *    authored coordinate lives in {@link LAYOUT} with the selector it came from.
  *    The legacy page guessed several of these (a 24×24 filter box around a 26×16
@@ -31,30 +33,36 @@
  *    `TooltipManager`, so the book draws the same box as an item slot. A private
  *    tooltip element would be a second, differently styled tooltip on screen.
  * 5. **CSS owns every visual rule.** All static chrome lives in
- *    `recipe-book-styles.ts`; this file only writes custom properties
+ *    `presets.css`; this file only writes custom properties
  *    (`--if-x`, `--if-w`, `--if-texture`, ...) and `data-*` state, so a host page
  *    can restyle or re-skin the book from a class selector instead of fighting
  *    inline styles.
+ * 6. **Text is translated, never hard-coded.** Filter and pager labels come from
+ *    the library's `UI_TEXT` table, the book's own copy (title, search field,
+ *    tab names) from a `UiTextSpec` table in this file, and `uiText(locale, …)`
+ *    picks the English or Chinese fallback for the active locale. The count
+ *    badge is opt-in: the original book shows only the result icon, and a host
+ *    that wants the number passes `showCounts: true`.
  *
  * ```ts
+ * // The original behaviour is the default once a grid is supplied:
+ * const gridSlots = ['craft.0', 'craft.1', 'craft.2', 'craft.3', 'craft.4',
+ *   'craft.5', 'craft.6', 'craft.7', 'craft.8'];
  * const book = createRecipeBookPreset({
  *   index: app.recipes.index,
  *   environment: { createIcon, resolveImageUrl, locale: app.locale },
- *   canCraft: (recipe) => canCraftFromInventory(recipe),
- *   // Default host placement: the preset selects the recipe before this runs.
- *   onFill: (recipe) => book.model.placeInto(inventory, gridSlots),
- *   onPonder: (recipe) => ponder.open(recipe),
- * });
- *
- * // Or let the preset apply the original placement policy itself:
- * const gridSlots = ['craft.0', 'craft.1', 'craft.2', 'craft.3', 'craft.4',
- *   'craft.5', 'craft.6', 'craft.7', 'craft.8'];
- * const selfPlacing = createRecipeBookPreset({
- *   index: app.recipes.index,
- *   environment,
- *   placement: 'preset',
  *   inventory,
  *   gridSlots,
+ *   canCraft: (recipe) => canCraftFromInventory(recipe),
+ *   onFill: (recipe) => playClick(recipe), // optional: placement already ran
+ * });
+ *
+ * // Or leave placement to the host:
+ * const hostPlaced = createRecipeBookPreset({
+ *   index: app.recipes.index,
+ *   environment,
+ *   placement: 'host',
+ *   onFill: (recipe) => hostPlaced.model.placeInto(inventory, gridSlots),
  * });
  * ```
  */
@@ -72,9 +80,13 @@ import {
 } from '@itemframe/recipes';
 import {
   TooltipManager,
+  UI_TEXT,
   cls,
+  plainTextOf,
+  uiText,
   type IconHandle,
   type UiEnvironment,
+  type UiTextSpec,
 } from '@itemframe/ui';
 
 import { RecipeBookModel, inferRecipeGrid } from './recipe-book.ts';
@@ -86,10 +98,9 @@ import { RecipeBookModel, inferRecipeGrid } from './recipe-book.ts';
  *
  * Numbers that JavaScript has to compute with (the grid pitch, the pager x
  * positions, the popup pitch) live here; numbers that only CSS consumes (static
- * paddings, the 27px tab pitch, the 4px overlay border) live in
- * `recipe-book-styles.ts` next to the rule they style. That split means each
- * authored pixel has exactly one source, so the table and the stylesheet cannot
- * drift apart.
+ * paddings, the 27px tab pitch, the 4px overlay border) live in `presets.css`
+ * next to the rule they style. That split means each authored pixel has exactly
+ * one source, so the table and the stylesheet cannot drift apart.
  *
  * Every group names the original selector so a future reader can diff it against
  * the source page instead of trusting the port.
@@ -109,9 +120,12 @@ const LAYOUT = {
   /**
    * `.recipe-tab-icon` plus `.recipe-tab-icon.single` / `.left` / `.right`.
    * The original draws one icon centred, or two side by side (equipment and
-   * misc tabs in the legacy page).
+   * misc tabs in the legacy page): one 16×16 sprite centred in the 35×27 tab
+   * (`(35 - 16) / 2 = 9`), two flanking it with a 3px outer margin each
+   * (`3` and `35 - 16 - 5 = 14`), both 5px down so they sit on the sprite's
+   * icon row.
    */
-  tabIcon: { singleX: 0, leftX: 3, rightX: -4, y: 0, size: 16 },
+  tabIcon: { singleX: 9, leftX: 3, rightX: 14, y: 5, size: 16 },
 
   /**
    * `.recipe-search` — the real 81×14 box at 25,13. The legacy rewrite used a
@@ -134,8 +148,8 @@ const LAYOUT = {
    */
   grid: { x: 11, y: 31, pitch: 25, size: 25 },
 
-  /** `.recipe-icon.front` — the 16×16 output icon inside a recipe button. */
-  recipeIcon: { x: 0, y: 0, size: 16 },
+  /** `.recipe-icon.front` — the 16×16 output icon centred in a 25×25 button. */
+  recipeIcon: { x: 4, y: 4, size: 16 },
 
   /**
    * `.recipe-page-button` / `.recipe-page-button.previous` / `.next` and
@@ -181,9 +195,6 @@ const LAYOUT = {
 // the pager at y=137 stops colliding with the grid.
 const DEFAULT_COLUMNS = 5;
 const DEFAULT_ROWS = 4;
-
-/** How long the pointer must rest on a recipe before `onPonder` fires (ms). */
-const PONDER_HOLD_MS = 900;
 
 /**
  * The recipe-book sheet is 256×256 in 26.4; the 147×166 panel occupies its
@@ -242,6 +253,70 @@ const COOKING_KINDS: ReadonlySet<string> = new Set([
   'campfire_cooking',
 ]);
 
+// -------------------------------------------------------------------- text
+
+/**
+ * Book-chrome strings the library does not own.
+ *
+ * `UI_TEXT` covers the strings the library shares with other widgets (the pager
+ * and the filter); the book's own copy — its title, search field and
+ * alternatives hint — lives here. Every entry is an ordinary `UiTextSpec`, so a
+ * host can translate the whole panel by shipping the same keys in its language
+ * pack, and `uiText()` falls back to English or Chinese for the active locale.
+ * `%s` placeholders are replaced left to right.
+ */
+const BOOK_TEXT = {
+  /** Dialog label announced by assistive technology. */
+  title: { key: 'itemframe.recipe_book.title', en: 'Recipe Book', zh: '配方书' },
+  /** Placeholder of the filter/search field. */
+  searchPlaceholder: {
+    key: 'itemframe.recipe_book.search_placeholder',
+    en: 'Search...',
+    zh: '搜索...',
+  },
+  /** Accessible name for the search field. */
+  searchLabel: {
+    key: 'itemframe.recipe_book.search_label',
+    en: 'Search recipes',
+    zh: '搜索配方',
+  },
+  /** Recipe-cell hint when the result has more than one recipe. */
+  alternativesHint: {
+    key: 'itemframe.recipe_book.alternatives_hint',
+    en: '%s recipes, right-click to see them',
+    zh: '共 %s 个配方，右键查看',
+  },
+} satisfies Record<string, UiTextSpec>;
+
+/**
+ * Default tab labels.
+ *
+ * Tab names are part of the book's own chrome, so they get their own table
+ * instead of a library entry: the keys follow the `category.<id>` form and
+ * {@link DEFAULT_RECIPE_BOOK_TABS} attaches each spec to its tab. A host that
+ * replaces the strip can keep using plain `label` strings (see
+ * {@link RecipeBookTab.text}).
+ */
+const TAB_TEXT = {
+  search: { key: 'itemframe.recipe_book.category.search', en: 'Search', zh: '搜索' },
+  equipment: {
+    key: 'itemframe.recipe_book.category.equipment',
+    en: 'Equipment',
+    zh: '装备',
+  },
+  building: {
+    key: 'itemframe.recipe_book.category.building',
+    en: 'Building Blocks',
+    zh: '建筑方块',
+  },
+  misc: { key: 'itemframe.recipe_book.category.misc', en: 'Miscellaneous', zh: '杂项' },
+  redstone: {
+    key: 'itemframe.recipe_book.category.redstone',
+    en: 'Redstone',
+    zh: '红石',
+  },
+} satisfies Record<string, UiTextSpec>;
+
 // ------------------------------------------------------------------- tabs
 
 /**
@@ -255,8 +330,21 @@ const COOKING_KINDS: ReadonlySet<string> = new Set([
 export interface RecipeBookTab {
   /** Stable id used as `data-tab` and as the `tabs` option key. */
   readonly id: string;
-  /** Accessible label; also used as the button tooltip. */
+  /**
+   * Accessible label; also used as the button tooltip.
+   *
+   * Used verbatim for host-supplied tabs. The default tabs additionally carry
+   * {@link RecipeBookTab.text}, in which case this is only the English fallback.
+   */
   readonly label: string;
+  /**
+   * Translation spec for {@link RecipeBookTab.label}.
+   *
+   * Optional: a host passing its own strip can omit it and keep `label` as
+   * literal text, while the preset resolves the default tabs for the active
+   * locale through `uiText()`.
+   */
+  readonly text?: UiTextSpec;
   /** Item ids drawn inside the tab (one or two; extra entries are ignored). */
   readonly icons: readonly string[];
   /** Model category id, or `null` for the all-recipes tab. */
@@ -264,18 +352,44 @@ export interface RecipeBookTab {
 }
 
 /**
- * The original page's tabs, in its order: 搜索 / 装备 / 建筑方块 / 杂项 / 红石.
+ * The original page's tabs, in its order: search / equipment / building /
+ * misc / redstone.
  *
- * The labels stay Chinese because the legacy site is the reference and the
- * library has no translation for tab names; pass `tabs` to relabel them. Icons
- * are the original item choices (including the two-icon tabs).
+ * Labels are English fallbacks with a {@link TAB_TEXT} spec attached, so the
+ * preset can render them in the active locale (the legacy site hard-coded the
+ * Chinese ones). Icons are the original item choices, including the two-icon
+ * tabs.
  */
 export const DEFAULT_RECIPE_BOOK_TABS: readonly RecipeBookTab[] = [
-  { id: 'search', label: '搜索', icons: ['minecraft:compass'], category: null },
-  { id: 'equipment', label: '装备', icons: ['minecraft:iron_axe', 'minecraft:golden_sword'], category: 'equipment' },
-  { id: 'building', label: '建筑方块', icons: ['minecraft:bricks'], category: 'building' },
-  { id: 'misc', label: '杂项', icons: ['minecraft:lava_bucket', 'minecraft:apple'], category: 'misc' },
-  { id: 'redstone', label: '红石', icons: ['minecraft:redstone'], category: 'redstone' },
+  { id: 'search', label: TAB_TEXT.search.en, text: TAB_TEXT.search, icons: ['minecraft:compass'], category: null },
+  {
+    id: 'equipment',
+    label: TAB_TEXT.equipment.en,
+    text: TAB_TEXT.equipment,
+    icons: ['minecraft:iron_axe', 'minecraft:golden_sword'],
+    category: 'equipment',
+  },
+  {
+    id: 'building',
+    label: TAB_TEXT.building.en,
+    text: TAB_TEXT.building,
+    icons: ['minecraft:bricks'],
+    category: 'building',
+  },
+  {
+    id: 'misc',
+    label: TAB_TEXT.misc.en,
+    text: TAB_TEXT.misc,
+    icons: ['minecraft:lava_bucket', 'minecraft:apple'],
+    category: 'misc',
+  },
+  {
+    id: 'redstone',
+    label: TAB_TEXT.redstone.en,
+    text: TAB_TEXT.redstone,
+    icons: ['minecraft:redstone'],
+    category: 'redstone',
+  },
 ];
 
 // ---------------------------------------------------------------- options
@@ -320,36 +434,55 @@ export interface RecipeBookPresetOptions {
    * not once per internal step.
    */
   onFill?(recipe: Recipe): void;
-  /** Called after the pointer rests on a recipe for `ponderHoldMs`. */
-  onPonder?(recipe: Recipe): void;
+  /**
+   * Draw the output count as a badge on recipe icons.
+   *
+   * Defaults to `false` because the original book shows only the result icon:
+   * a count badge is information the vanilla page deliberately leaves to the
+   * tooltip, so a host that wants it opts in. With the option off the preset
+   * creates no badge element at all, so neither the class nor a stray number
+   * ends up in the DOM; the cell tooltip still reports the stack count.
+   */
+  readonly showCounts?: boolean;
   /**
    * Who applies the placement policy.
    *
-   * `'host'` (the default) preserves the preset's original contract: the book
-   * selects the recipe and calls {@link RecipeBookPresetOptions.onFill}, and the
-   * host fills its own grid (usually `model.placeInto`).
+   * **Defaults to `'preset'` when both {@link RecipeBookPresetOptions.inventory}
+   * and {@link RecipeBookPresetOptions.gridSlots} are supplied**, reproducing the
+   * original page out of the box; otherwise it defaults to `'host'`. This is why
+   * the site passes both options and gets the preset's own placement without
+   * naming it.
    *
    * `'preset'` moves the original page's crafting-grid policy into the book:
    *
    * - clicking the recipe already in the grid adds **one more set** on top of it,
    *   so clicking twice prepares two crafts per cell;
    * - clicking a recipe that does not match the grid first returns the grid
-   *   contents to storage, then fills the new recipe;
+   *   contents to the player inventory, then fills the new recipe;
    * - if storage cannot take the returned items, the cycle fails and nothing is
-   *   lost or placed;
+   *   lost or placed; a recipe whose materials are short leaves the grid empty
+   *   and storage untouched (all-or-nothing, like the original);
    * - {@link RecipeBookPresetOptions.onFill} fires once per successful cycle.
    *
    * This requires {@link RecipeBookPresetOptions.inventory} and
-   * {@link RecipeBookPresetOptions.gridSlots}; the preset never guesses a grid.
+   * {@link RecipeBookPresetOptions.gridSlots}; the preset never guesses a grid,
+   * so naming `'preset'` without them throws at construction.
+   *
+   * `'host'` preserves the preset's original contract: the book selects the
+   * recipe and calls {@link RecipeBookPresetOptions.onFill}, and the host fills
+   * its own grid (usually `model.placeInto`). Pass it explicitly to keep that
+   * behaviour while still handing the book an inventory for `canCraft`.
    */
   readonly placement?: 'host' | 'preset';
   /**
    * Inventory the `'preset'` placement policy reads and writes.
    *
-   * Only read when `placement: 'preset'`. The preset does not bind the inventory
-   * to a screen or own its lifecycle: the host still creates the `SlotBinding`,
-   * paints the slots and calls {@link RecipeBookPreset.refresh} after external
-   * changes. This option exists so the *policy* can be shared, not the binding.
+   * Supplying this **together with {@link RecipeBookPresetOptions.gridSlots}**
+   * selects `placement: 'preset'` by default; pass `placement: 'host'` to keep
+   * the host-owned contract. The preset does not bind the inventory to a screen
+   * or own its lifecycle: the host still creates the `SlotBinding`, paints the
+   * slots and calls {@link RecipeBookPreset.refresh} after external changes.
+   * This option exists so the *policy* can be shared, not the binding.
    */
   readonly inventory?: InventoryState;
   /**
@@ -357,7 +490,9 @@ export interface RecipeBookPresetOptions {
    *
    * Its length decides the grid shape (see `inferRecipeGrid`: 4 → 2×2, 9 → 3×3),
    * so it must match the screen the book is attached to. The result slot is not
-   * part of this list. Only read when `placement: 'preset'`.
+   * part of this list. Supplying this together with
+   * {@link RecipeBookPresetOptions.inventory} selects `placement: 'preset'` by
+   * default.
    */
   readonly gridSlots?: readonly SlotId[];
   /**
@@ -397,11 +532,6 @@ export interface RecipeBookPresetOptions {
    * the pager, so hosts that customise the strip should keep it at five.
    */
   readonly tabs?: readonly RecipeBookTab[];
-  /**
-   * Hold deadline for {@link RecipeBookPresetOptions.onPonder}, in ms.
-   * Defaults to 900; tests use a small value or fake timers.
-   */
-  readonly ponderHoldMs?: number;
 }
 
 /** The mounted recipe book. */
@@ -424,7 +554,7 @@ export interface RecipeBookPreset {
   readonly craftableOnly: boolean;
   /** Re-run the craftable predicate (after the host inventory changed) and repaint. */
   refresh(): void;
-  /** Drop every listener, tooltip registration, icon, timer and the root element. */
+  /** Drop every listener, tooltip registration, icon and the root element. */
   dispose(): void;
 }
 
@@ -472,7 +602,8 @@ function isInside(node: Node | null, container: HTMLElement): boolean {
 interface RecipeCell {
   readonly button: HTMLButtonElement;
   readonly icon: IconHandle;
-  readonly count: HTMLSpanElement;
+  /** Badge element, or `null` when the book was created without `showCounts`. */
+  readonly count: HTMLSpanElement | null;
   readonly left: number;
   readonly top: number;
 }
@@ -497,18 +628,23 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
   const station = options.station ?? 'minecraft:crafting_table';
   const columns = Math.max(1, Math.floor(options.columns ?? DEFAULT_COLUMNS));
   const rows = Math.max(1, Math.floor(options.rows ?? DEFAULT_ROWS));
-  const holdMs = Math.max(0, Math.floor(options.ponderHoldMs ?? PONDER_HOLD_MS));
   const tabs = options.tabs && options.tabs.length > 0 ? options.tabs : DEFAULT_RECIPE_BOOK_TABS;
   const canCraft = options.canCraft ?? ALWAYS_CRAFTABLE;
   const baseFilter = options.filter ?? null;
   const onFill = options.onFill;
-  const onPonder = options.onPonder;
+  const showCounts = options.showCounts === true;
   // 26.4 ships station-specific filter icons; the legacy page only ever showed
   // the crafting variant because it only ever opened a crafting book.
   const furnaceStation = /furnace|smoker/.test(idPath(station));
 
-  // Placement is opt-in: the default preserves "the preset asks, the host fills".
-  const placementMode = options.placement ?? 'host';
+  // The original page's placement beats the old "ask the host" contract, so a
+  // caller that hands the book both halves of a grid gets the preset policy by
+  // default. Naming `'host'` opts out; naming `'preset'` without a grid throws
+  // below instead of silently doing nothing on the first click.
+  const hasPlacementTargets = Boolean(
+    options.inventory && options.gridSlots && options.gridSlots.length > 0,
+  );
+  const placementMode = options.placement ?? (hasPlacementTargets ? 'preset' : 'host');
   if (placementMode !== 'host' && placementMode !== 'preset') {
     throw new Error(`recipe-book placement must be "host" or "preset", got "${String(placementMode)}"`);
   }
@@ -528,10 +664,31 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
 
   // Every tooltip in the book comes from the document's single manager, so the
   // hover box is the same one item slots use.
-  const tooltips = TooltipManager.for(doc, environment.locale, environment.fonts);
+  const tooltips = TooltipManager.for(doc, environment.locale, environment);
   const tooltipRegistrations: { dispose(): void }[] = [];
   function registerTooltip(el: HTMLElement, provider: () => RecipeTooltip | null): void {
     tooltipRegistrations.push(tooltips.register(el, provider));
+  }
+
+  /**
+   * Resolve one of the book's strings for the active locale.
+   *
+   * `uiText` supplies the component and the English/Chinese fallback, then
+   * `plainTextOf` resolves its `translate` key against the host's locale first.
+   * That order matters: a pack that defines the key wins, and a pack that does
+   * not falls back to the language the fallback was chosen for, never to the
+   * bare key.
+   */
+  function bookText(spec: UiTextSpec, values: readonly string[] = []): string {
+    return plainTextOf(uiText(environment.locale, spec, values), environment.locale);
+  }
+
+  /**
+   * Label for one tab: the translation spec when the tab has one (the default
+   * strip always does), else the host's literal `label`.
+   */
+  function tabLabel(definition: RecipeBookTab): string {
+    return definition.text ? bookText(definition.text) : definition.label;
   }
 
   let craftableOnly = true;
@@ -968,8 +1125,8 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
 
   // ------------------------------------------------------------ root chrome
 
-  // Inject the preset's stylesheet before anything is created: every class the
-  // book emits below is defined there, and nothing is styled inline.
+  // The preset's visual rules ship in `presets.css`; nothing is injected here
+  // and nothing is styled inline, so two books cost two roots and no `<style>`.
 
   const root = doc.createElement('div');
   // `.if-preset` is the marker class every preset root carries (the shared
@@ -977,7 +1134,7 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
   // targets this preset's chrome.
   root.className = `${cls('preset')} ${cls('preset-recipe-book')}`;
   root.setAttribute('role', 'dialog');
-  root.setAttribute('aria-label', '配方书');
+  root.setAttribute('aria-label', bookText(BOOK_TEXT.title));
   root.dataset.preset = 'recipe-book';
 
   /**
@@ -1066,11 +1223,12 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
     // The stylesheet turns this into `top: calc(3px + index * 27px)`.
     setVar(button, '--if-tab-index', String(indexInStrip));
     setPx(button, '--if-x', LAYOUT.tab.x);
-    button.setAttribute('aria-label', definition.label);
+    button.setAttribute('aria-label', tabLabel(definition));
     // The tooltip is the document's shared one, not a `title` attribute, so the
-    // label gets the same box as an item slot. The provider is re-read on hover,
-    // which is what lets a future tab relabel itself without re-registering.
-    registerTooltip(button, () => ({ stack: null, description: definition.label }));
+    // label gets the same box as an item slot. The provider re-reads the label on
+    // hover, which is what lets a locale change relabel the strip without
+    // re-registering anything.
+    registerTooltip(button, () => ({ stack: null, description: tabLabel(definition) }));
     button.addEventListener('click', () => selectTab(definition));
 
     // One centred icon, or two side by side (the equipment/misc tabs).
@@ -1094,11 +1252,11 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
   setPx(search, '--if-w', LAYOUT.search.width);
   setPx(search, '--if-h', LAYOUT.search.height);
   search.type = 'search';
-  search.placeholder = '搜索...';
+  search.placeholder = bookText(BOOK_TEXT.searchPlaceholder);
   search.autocomplete = 'off';
   search.spellcheck = false;
   search.maxLength = 50;
-  search.setAttribute('aria-label', '搜索配方');
+  search.setAttribute('aria-label', bookText(BOOK_TEXT.searchLabel));
   search.addEventListener('input', () => {
     closeAlternatives();
     model.setQuery(search.value);
@@ -1169,7 +1327,7 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
   });
   registerTooltip(filterButton, () => ({
     stack: null,
-    description: craftableOnly ? '只显示可合成' : '显示全部配方',
+    description: bookText(craftableOnly ? UI_TEXT.recipeBookFilterOn : UI_TEXT.recipeBookFilterOff),
   }));
   book.append(filterButton);
 
@@ -1189,14 +1347,17 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
     // background-image declarations. Custom properties inherit, so a host page
     // can override `--if-filter-texture` / `--if-filter-texture-highlighted` on
     // `.if-preset-recipe-book__filter` and win over the inherited default — the
-    // "分别覆盖过滤器按钮图片" hook for station-themed art.
+    // documented hook for per-station filter art.
     setVar(root, '--if-filter-texture', base ? `url("${base}")` : 'none');
     if (highlighted) setVar(root, '--if-filter-texture-highlighted', `url("${highlighted}")`);
     // Packs without the `_highlighted` sprite get the original brightness hover.
     filterButton.dataset.highlight = highlighted ? 'sprite' : 'brightness';
     filterButton.dataset.selected = String(craftableOnly);
     filterButton.setAttribute('aria-pressed', String(craftableOnly));
-    filterButton.setAttribute('aria-label', craftableOnly ? '只显示可合成' : '显示全部配方');
+    filterButton.setAttribute(
+      'aria-label',
+      bookText(craftableOnly ? UI_TEXT.recipeBookFilterOn : UI_TEXT.recipeBookFilterOff),
+    );
   }
 
   // ----------------------------------------------------------------- grid
@@ -1204,7 +1365,6 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
   const cellCount = columns * rows;
   const cells: RecipeCell[] = [];
   const cellRecipes: (Recipe | null)[] = new Array(cellCount).fill(null);
-  const cellTimers = new Set<ReturnType<typeof setTimeout>>();
   /** Output id → number of recipes producing it; repainted with the page. */
   const variantCounts = new Map<string, number>();
 
@@ -1222,7 +1382,9 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
     const variants = variantCounts.get(output.id) ?? 1;
     return {
       stack: { id: output.id, count: output.count },
-      ...(variants > 1 ? { description: `共 ${variants} 个配方，右键查看` } : {}),
+      ...(variants > 1
+        ? { description: bookText(BOOK_TEXT.alternativesHint, [String(variants)]) }
+        : {}),
     };
   }
 
@@ -1255,8 +1417,13 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
     const icon = createIcon('minecraft:stone', LAYOUT.recipeIcon.size, presetClass('recipe-icon'));
     icon.setStack(null);
     placeIcon(icon, button, LAYOUT.recipeIcon.x, LAYOUT.recipeIcon.y);
-    const count = element('span', presetClass('recipe-count'));
-    button.append(count);
+    // The badge is opt-in: with `showCounts` off the book carries no count node
+    // at all, matching the original page, which only draws the result icon.
+    let count: HTMLSpanElement | null = null;
+    if (showCounts) {
+      count = element('span', presetClass('recipe-count'));
+      button.append(count);
+    }
     bindRecipeCell(button, index);
     registerTooltip(button, () => cellTooltip(index));
     grid.append(button);
@@ -1272,52 +1439,15 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
   }
 
   /**
-   * Bind click-to-fill and hold-to-ponder to one cell.
+   * Bind the click that fills the grid and the right-click that opens the
+   * alternatives popup.
    *
-   * Fill happens on `click` (so keyboard activation works too); a hold that
-   * reaches `holdMs` fires `onPonder` and suppresses the click that follows the
-   * release. Right-click opens the alternatives popup.
+   * Fill happens on `click`, so keyboard activation works too. There is no
+   * long-press gesture: holding the pointer down does nothing (the instruction
+   * overlay lives in `@itemframe/ui` and is the host's feature, not the book's).
    */
   function bindRecipeCell(button: HTMLButtonElement, index: number): void {
-    let ponderTimer: ReturnType<typeof setTimeout> | null = null;
-    let ponderFired = false;
-
-    const clearPonder = (): void => {
-      if (ponderTimer === null) return;
-      clearTimeout(ponderTimer);
-      cellTimers.delete(ponderTimer);
-      ponderTimer = null;
-    };
-
-    button.addEventListener('pointerdown', (event) => {
-      if ((event as PointerEvent).button !== 0) return;
-      ponderFired = false;
-      // No callback means no gesture to wait for; skip the timer entirely.
-      if (holdMs <= 0 || !onPonder) return;
-      clearPonder();
-      let timer: ReturnType<typeof setTimeout> | null = null;
-      timer = setTimeout(() => {
-        if (timer !== null) cellTimers.delete(timer);
-        ponderTimer = null;
-        const recipe = cellRecipes[index];
-        if (!recipe) return;
-        ponderFired = true;
-        onPonder?.(recipe);
-      }, holdMs);
-      ponderTimer = timer;
-      cellTimers.add(timer);
-    });
-    button.addEventListener('pointerup', clearPonder);
-    button.addEventListener('pointerleave', clearPonder);
-    button.addEventListener('pointercancel', () => {
-      clearPonder();
-      ponderFired = false;
-    });
     button.addEventListener('click', () => {
-      if (ponderFired) {
-        ponderFired = false;
-        return;
-      }
       const recipe = cellRecipes[index];
       if (!recipe) return;
       activateRecipe(recipe);
@@ -1371,8 +1501,14 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
     nextButton.dataset.highlight = pager.nextHighlightedUrl ? 'sprite' : 'brightness';
   }
 
-  /** Create one arrow button; the two differ only in x, tooltip and click handler. */
-  function pagerButton(action: 'previous' | 'next', label: string, x: number): HTMLButtonElement {
+  /**
+   * Create one arrow button; the two differ only in x, label spec and handler.
+   *
+   * The label is a `UiTextSpec` rather than a string so the aria-label and the
+   * hover text are resolved in the active locale; both are re-read on demand so
+   * a locale switch needs no rebuild.
+   */
+  function pagerButton(action: 'previous' | 'next', spec: UiTextSpec, x: number): HTMLButtonElement {
     const button = element('button', presetClass('page-button'));
     button.type = 'button';
     button.dataset.action = action;
@@ -1383,7 +1519,7 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
     setPx(button, '--if-x', x);
     setPx(button, '--if-w', LAYOUT.pager.width);
     setPx(button, '--if-h', LAYOUT.pager.height);
-    button.setAttribute('aria-label', label);
+    button.setAttribute('aria-label', bookText(spec));
     button.hidden = true;
     button.addEventListener('mouseenter', () => {
       button.dataset.hovered = 'true';
@@ -1391,13 +1527,13 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
     button.addEventListener('mouseleave', () => {
       button.dataset.hovered = 'false';
     });
-    registerTooltip(button, () => ({ stack: null, description: label }));
+    registerTooltip(button, () => ({ stack: null, description: bookText(spec) }));
     pagerEl.append(button);
     return button;
   }
 
-  const previousButton = pagerButton('previous', '上一页', LAYOUT.pager.previousX);
-  const nextButton = pagerButton('next', '下一页', LAYOUT.pager.nextX);
+  const previousButton = pagerButton('previous', UI_TEXT.recipeBookPrevious, LAYOUT.pager.previousX);
+  const nextButton = pagerButton('next', UI_TEXT.recipeBookNext, LAYOUT.pager.nextX);
   previousButton.addEventListener('click', () => {
     closeAlternatives();
     model.previousPage();
@@ -1676,7 +1812,7 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
         if (!recipe) {
           cell.button.hidden = true;
           cell.icon.setStack(null);
-          cell.count.textContent = '';
+          if (cell.count) cell.count.textContent = '';
           cell.button.removeAttribute('data-recipe');
           continue;
         }
@@ -1698,7 +1834,11 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
         cell.button.dataset.craftable = String(craftable);
         cell.button.dataset.many = String(many);
         cell.icon.setStack(output ? { id: output.id, count: output.count } : null);
-        cell.count.textContent = output && output.count > 1 ? String(output.count) : '';
+        // Only a `showCounts` book has the badge; there is no element to write
+        // into (and no number in the DOM) when the option is off.
+        if (cell.count) {
+          cell.count.textContent = output && output.count > 1 ? String(output.count) : '';
+        }
         const title = recipeTitle(recipe, environment);
         cell.button.setAttribute('aria-label', title);
         cell.button.dataset.recipe = recipe.id;
@@ -1886,8 +2026,6 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
     dispose(): void {
       if (disposed) return;
       disposed = true;
-      for (const timer of cellTimers) clearTimeout(timer);
-      cellTimers.clear();
       closeAlternatives();
       subscription.dispose();
       // Only the registrations are ours; the document's shared manager is the

@@ -184,6 +184,14 @@ export interface ScreenDefinition {
   readonly id: string;
   /** Window title drawn above the slots. */
   readonly title?: TextComponent;
+  /**
+   * Skip the automatic window title.
+   *
+   * Vanilla puts the station name *inside* the GUI (the "Crafting" label above the
+   * grid), so a definition that already declares a label widget must not also have a
+   * title drawn above the panel — that is how "合成" ended up on screen twice.
+   */
+  readonly titleHidden?: boolean;
   /** GUI background texture id; omitted for a bare grid. */
   readonly texture?: string;
   /** GUI size in authored pixels. Defaults to 176×166. */

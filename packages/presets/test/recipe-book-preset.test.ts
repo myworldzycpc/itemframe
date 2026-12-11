@@ -5,21 +5,21 @@
  * `packages/ui/test/dom-shim.ts` (no jsdom). They cover the parts a stylesheet
  * cannot express: the authored geometry handed over as custom properties, the
  * model wiring behind tabs/search/paging/filter, the 26.4 hover sprites, hover
- * text through the shared `TooltipManager`, both pointer gestures, the placement
- * policy (`placement: 'preset'`) around a real `InventoryState`, the
- * alternatives popup grid previews and disposal.
+ * text through the shared `TooltipManager`, click-to-fill, the placement policy
+ * (which defaults to `'preset'` once a grid is supplied), the opt-in count
+ * badge, the alternatives popup grid previews and disposal.
  *
  * The preset no longer writes inline styles, so geometry assertions read the
- * custom properties (`style.getPropertyValue('--if-x')`) or the injected
- * stylesheet (`recipe-book-styles.ts`) instead of `element.style.left`. Literal
- * numbers stay literal (`'25px'`, not a re-exported constant): a test that
- * imports the numbers it verifies cannot catch an accidental change.
+ * custom properties (`style.getPropertyValue('--if-x')`) or the shipped
+ * stylesheet (`presets.css`) instead of `element.style.left`. Literal numbers
+ * stay literal (`'25px'`, not a re-exported constant): a test that imports the
+ * numbers it verifies cannot catch an accidental change.
  */
 
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 
-import type { ItemStack } from '@itemframe/core';
+import { Locale, type ItemStack } from '@itemframe/core';
 import { InventoryState, playerInventoryWithHotbar } from '@itemframe/inventory';
 import type { Recipe } from '@itemframe/recipes';
 import { TOOLTIP_CLASS, type UiEnvironment } from '@itemframe/ui';
@@ -53,7 +53,7 @@ function flush(): Promise<void> {
 }
 
 /** A host environment with deterministic icons and URLs. */
-function testEnvironment(): UiEnvironment {
+function testEnvironment(locale?: Locale): UiEnvironment {
   return {
     createIcon: (stack, options) => {
       const size = options?.size ?? 16;
@@ -76,6 +76,7 @@ function testEnvironment(): UiEnvironment {
       };
     },
     resolveImageUrl: async (id) => `blob:${id}`,
+    ...(locale ? { locale } : {}),
   };
 }
 
@@ -170,13 +171,48 @@ function property(el: { style: unknown }, name: string): string {
 /** The preset's BEM block name, spelled out so a class rename breaks the tests. */
 const BLOCK = 'if-preset-recipe-book';
 
-test('the default tabs are the legacy page tabs in order', () => {
+test('the default tabs are the legacy page tabs in order with translatable labels', () => {
+  assert.deepEqual(
+    DEFAULT_RECIPE_BOOK_TABS.map((tab) => tab.id),
+    ['search', 'equipment', 'building', 'misc', 'redstone'],
+  );
+  // `label` is the English fallback; the attached spec is what the preset
+  // resolves against the locale, so neither language is hard-coded in the DOM.
   assert.deepEqual(
     DEFAULT_RECIPE_BOOK_TABS.map((tab) => tab.label),
-    ['搜索', '装备', '建筑方块', '杂项', '红石'],
+    ['Search', 'Equipment', 'Building Blocks', 'Miscellaneous', 'Redstone'],
+  );
+  assert.deepEqual(
+    DEFAULT_RECIPE_BOOK_TABS.map((tab) => tab.text?.key),
+    [
+      'itemframe.recipe_book.category.search',
+      'itemframe.recipe_book.category.equipment',
+      'itemframe.recipe_book.category.building',
+      'itemframe.recipe_book.category.misc',
+      'itemframe.recipe_book.category.redstone',
+    ],
   );
   assert.equal(DEFAULT_RECIPE_BOOK_TABS[0].category, null, 'the first tab is the all-recipes/search tab');
   assert.equal(DEFAULT_RECIPE_BOOK_TABS[1].icons.length, 2, 'equipment keeps its two-icon look');
+});
+
+test('default tab labels are English without a locale and Chinese for zh_cn', async () => {
+  // No locale: `uiText` falls back to English, so the book is usable out of the box.
+  const english = create();
+  await flush();
+  assert.equal(
+    find(english.el, '[data-tab="equipment"]').getAttribute('aria-label'),
+    'Equipment',
+  );
+  assert.equal(find(english.el, '[data-tab="search"]').getAttribute('aria-label'), 'Search');
+  english.dispose();
+
+  // A zh_cn host gets the same table's Chinese fallback; nothing is hard-coded.
+  const chinese = create({ environment: testEnvironment(new Locale({ locale: 'zh_cn' })) });
+  await flush();
+  assert.equal(find(chinese.el, '[data-tab="equipment"]').getAttribute('aria-label'), '装备');
+  assert.equal(find(chinese.el, '[data-tab="search"]').getAttribute('aria-label'), '搜索');
+  chinese.dispose();
 });
 
 test('every tab draws its icons inside its own button, never on the root', async () => {
@@ -529,7 +565,8 @@ test('tabs, pager and filter show their hover text through the shared TooltipMan
   next.dispatchEvent({ type: 'pointerover', clientX: 10, clientY: 10 });
   const shown = tooltipElement();
   assert.ok(shown, 'a shared tooltip element appeared');
-  assert.match(shown.textContent, /下一页/);
+  // No locale is supplied, so translated copy falls back to English.
+  assert.match(shown.textContent, /Next page/);
   // The book registers many widgets but the document owns exactly one tooltip.
   assert.equal(doc.body.querySelectorAll(`.${TOOLTIP_CLASS}`).length, 1, 'one shared tooltip');
   next.dispatchEvent({ type: 'pointerout' });
@@ -537,21 +574,73 @@ test('tabs, pager and filter show their hover text through the shared TooltipMan
 
   const tab = find(preset.el, '[data-tab="equipment"]');
   tab.dispatchEvent({ type: 'pointerover', clientX: 10, clientY: 10 });
-  assert.match(tooltipElement()!.textContent, /装备/);
+  assert.match(tooltipElement()!.textContent, /Equipment/);
   tab.dispatchEvent({ type: 'pointerout' });
 
   const filter = find(preset.el, '[data-action="filter"]');
   filter.dispatchEvent({ type: 'pointerover', clientX: 10, clientY: 10 });
-  assert.match(tooltipElement()!.textContent, /只显示可合成/);
+  assert.match(tooltipElement()!.textContent, /Showing craftable recipes only/);
   filter.dispatchEvent({ type: 'pointerout' });
 
   // The provider is re-read on hover, so flipping the toggle re-words the same
   // shared tooltip without re-registering anything.
   filter.dispatchEvent({ type: 'click' });
   filter.dispatchEvent({ type: 'pointerover', clientX: 10, clientY: 10 });
-  assert.match(tooltipElement()!.textContent, /显示全部配方/);
+  assert.match(tooltipElement()!.textContent, /Showing every recipe/);
   filter.dispatchEvent({ type: 'pointerout' });
   preset.dispose();
+});
+
+test('tooltip copy resolves to English for en_us and Chinese for zh_cn', async () => {
+  const cases = [
+    {
+      locale: 'en_us',
+      pager: 'Next page',
+      filter: 'Showing craftable recipes only',
+      tab: 'Equipment',
+      alternatives: '2 recipes, right-click to see them',
+    },
+    {
+      locale: 'zh_cn',
+      pager: '下一页',
+      filter: '只显示可合成',
+      tab: '装备',
+      alternatives: '共 2 个配方，右键查看',
+    },
+  ] as const;
+
+  for (const expected of cases) {
+    const preset = create({
+      index: createTestIndex([...fillerRecipes(), stickVariant()]),
+      environment: testEnvironment(new Locale({ locale: expected.locale })),
+    });
+    await flush();
+
+    const next = find(preset.el, '[data-action="next"]');
+    next.dispatchEvent({ type: 'pointerover', clientX: 10, clientY: 10 });
+    assert.ok(tooltipElement()!.textContent!.includes(expected.pager), `pager: ${expected.locale}`);
+    next.dispatchEvent({ type: 'pointerout' });
+
+    const filter = find(preset.el, '[data-action="filter"]');
+    filter.dispatchEvent({ type: 'pointerover', clientX: 10, clientY: 10 });
+    assert.ok(tooltipElement()!.textContent!.includes(expected.filter), `filter: ${expected.locale}`);
+    filter.dispatchEvent({ type: 'pointerout' });
+
+    const tab = find(preset.el, '[data-tab="equipment"]');
+    tab.dispatchEvent({ type: 'pointerover', clientX: 10, clientY: 10 });
+    assert.ok(tooltipElement()!.textContent!.includes(expected.tab), `tab: ${expected.locale}`);
+    tab.dispatchEvent({ type: 'pointerout' });
+
+    // The recipe-cell hint names how many recipes produce the same result.
+    const cell = find(preset.el, '[data-recipe="minecraft:stick"]');
+    cell.dispatchEvent({ type: 'pointerover', clientX: 10, clientY: 10 });
+    assert.ok(
+      tooltipElement()!.textContent!.includes(expected.alternatives),
+      `alternatives hint: ${expected.locale}`,
+    );
+    cell.dispatchEvent({ type: 'pointerout' });
+    preset.dispose();
+  }
 });
 
 test('clicking a recipe selects it and calls onFill (no inventory involved)', async () => {
@@ -566,49 +655,61 @@ test('clicking a recipe selects it and calls onFill (no inventory involved)', as
   preset.dispose();
 });
 
-test('holding a recipe fires onPonder after the deadline and suppresses the click', async (t) => {
+test('clicking a recipe starts no long-press timer at all', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const pondered: string[] = [];
   const filled: string[] = [];
-  const preset = create({
-    onPonder: (recipe) => pondered.push(recipe.id),
-    onFill: (recipe) => filled.push(recipe.id),
-  });
+  const preset = create({ onFill: (recipe) => filled.push(recipe.id) });
   await flush();
 
   const cell = find(preset.el, '[data-recipe="minecraft:stick"]');
+  // Holding the pointer down is inert: the book no longer waits for a
+  // long-press deadline, so nothing fires while the button is held.
   cell.dispatchEvent({ type: 'pointerdown', button: 0 });
-  t.mock.timers.tick(899);
-  assert.deepEqual(pondered, [], 'nothing fires before the ~900ms deadline');
-  t.mock.timers.tick(1);
-  assert.deepEqual(pondered, ['minecraft:stick']);
-
-  // Releasing after a ponder must not also fill the grid.
+  t.mock.timers.tick(5000);
+  assert.deepEqual(filled, [], 'holding alone does nothing');
   cell.dispatchEvent({ type: 'pointerup' });
+
+  // The click fills immediately; no deferred gesture can fire afterwards.
   cell.dispatchEvent({ type: 'click' });
-  assert.deepEqual(filled, []);
+  assert.deepEqual(filled, ['minecraft:stick'], 'the click fills right away');
+  t.mock.timers.tick(5000);
+  assert.deepEqual(filled, ['minecraft:stick'], 'no delayed callback remains');
   preset.dispose();
 });
 
-test('releasing before the deadline fills instead of pondering', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  const pondered: string[] = [];
-  const filled: string[] = [];
-  const preset = create({
-    onPonder: (recipe) => pondered.push(recipe.id),
-    onFill: (recipe) => filled.push(recipe.id),
-  });
+test('recipe icons carry no count badge unless showCounts is on', async () => {
+  // `minecraft:stick` produces 4, but the original book draws only the icon.
+  const plain = create();
   await flush();
+  assert.equal(
+    findAll(plain.el, `.${BLOCK}__recipe-count`).length,
+    0,
+    'the default book has no count element, even for a stack-producing recipe',
+  );
+  const plainStick = find(plain.el, '[data-recipe="minecraft:stick"]');
+  assert.equal(
+    plainStick.children.filter((child: FakeElement) =>
+      child.className.includes(`${BLOCK}__recipe-count`),
+    ).length,
+    0,
+    'the cell itself has no badge either',
+  );
+  plain.dispose();
 
-  const cell = find(preset.el, '[data-recipe="minecraft:stick"]');
-  cell.dispatchEvent({ type: 'pointerdown', button: 0 });
-  t.mock.timers.tick(400);
-  cell.dispatchEvent({ type: 'pointerup' });
-  cell.dispatchEvent({ type: 'click' });
-  t.mock.timers.tick(1000);
-  assert.deepEqual(pondered, []);
-  assert.deepEqual(filled, ['minecraft:stick']);
-  preset.dispose();
+  const counted = create({ showCounts: true });
+  await flush();
+  assert.equal(
+    findAll(counted.el, `.${BLOCK}__recipe-count`).length,
+    20,
+    'one badge element per prebuilt cell when the option is on',
+  );
+  const countedStick = find(counted.el, '[data-recipe="minecraft:stick"]');
+  const badge = countedStick.children.find((child: FakeElement) =>
+    child.className.includes(`${BLOCK}__recipe-count`),
+  ) as FakeElement | undefined;
+  assert.ok(badge, 'the opt-in badge exists');
+  assert.equal(badge.textContent, '4', 'the badge carries the output count');
+  counted.dispose();
 });
 
 test('right-click shows each alternative as a 3×3 crafting-grid preview', async () => {
@@ -793,18 +894,66 @@ test('a short placement fails cleanly instead of half-filling the grid', async (
   preset.dispose();
 });
 
+test('supplying inventory and gridSlots defaults to preset placement', async () => {
+  const filled: string[] = [];
+  const { inventory, gridSlots } = createGridInventory(3, {
+    'main.0': ['minecraft:oak_planks', 4],
+  });
+  // No `placement` option: passing both halves of a grid selects the original
+  // page's policy, so the book places the recipe itself.
+  const preset = create({ inventory, gridSlots, onFill: (recipe) => filled.push(recipe.id) });
+  await flush();
+
+  find(preset.el, '[data-recipe="minecraft:crafting_table"]').dispatchEvent({ type: 'click' });
+  assert.deepEqual(filled, ['minecraft:crafting_table'], 'onFill fires once after the cycle');
+  // Four planks moved from storage onto the grid, which can only happen if the
+  // preset — not the host — applied the placement policy.
+  for (const slotId of ['craft.0', 'craft.1', 'craft.3', 'craft.4']) {
+    assert.deepEqual(inventory.get(slotId), { id: 'minecraft:oak_planks', count: 1 }, slotId);
+  }
+  assert.equal(inventory.get('main.0'), null, 'storage was emptied by the preset');
+  assert.equal(
+    inventory.countItem('minecraft:oak_planks'),
+    4,
+    'all four planks now live on the grid, none were duplicated',
+  );
+  preset.dispose();
+});
+
 test('host placement mode leaves the inventory to the host', async () => {
   const filled: string[] = [];
   const { inventory, gridSlots } = createGridInventory(3, {
     'main.0': ['minecraft:oak_planks', 4],
   });
-  // No `placement` option: the default keeps the backwards-compatible contract.
-  const preset = create({ inventory, gridSlots, onFill: (recipe) => filled.push(recipe.id) });
+  // Explicit `'host'` opts out of the preset default and keeps the old contract.
+  const preset = create({
+    placement: 'host',
+    inventory,
+    gridSlots,
+    onFill: (recipe) => filled.push(recipe.id),
+  });
   await flush();
 
   find(preset.el, '[data-recipe="minecraft:crafting_table"]').dispatchEvent({ type: 'click' });
   assert.deepEqual(filled, ['minecraft:crafting_table'], 'the host is told once');
   assert.equal(inventory.get('craft.0'), null, 'the preset did not touch the grid');
+  assert.equal(inventory.get('main.0')?.count, 4);
+  preset.dispose();
+});
+
+test('an inventory without gridSlots keeps host placement', async () => {
+  const filled: string[] = [];
+  const { inventory } = createGridInventory(3, {
+    'main.0': ['minecraft:oak_planks', 4],
+  });
+  // Only *both* options select preset placement: with no grid there is nothing
+  // for the book to place into, so it must not silently become a no-op.
+  const preset = create({ inventory, onFill: (recipe) => filled.push(recipe.id) });
+  await flush();
+
+  find(preset.el, '[data-recipe="minecraft:crafting_table"]').dispatchEvent({ type: 'click' });
+  assert.deepEqual(filled, ['minecraft:crafting_table']);
+  assert.equal(inventory.get('craft.0'), null, 'the preset left the grid untouched');
   assert.equal(inventory.get('main.0')?.count, 4);
   preset.dispose();
 });

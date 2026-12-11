@@ -100,6 +100,29 @@ describe('shared inventory', () => {
   });
 });
 
+describe('menu quick-move over a shared inventory', () => {
+  test('shift-click follows each screen\'s own rules', () => {
+    // The shared inventory is built without quick-move rules, which is exactly the
+    // situation that used to make Shift-click do nothing: the rule set belongs to the
+    // screen, so each preset's menu installs its own for the duration of the call.
+    const shared = createSharedInventory([craftingTableScreen(), furnaceScreen('furnace')]);
+    const crafting = createScreenPreset(craftingTableScreen(), { inventory: shared });
+    const furnace = createScreenPreset(furnaceScreen('furnace'), { inventory: shared });
+
+    shared.set('main.0', ['minecraft:oak_planks', 8]);
+    crafting.menu.quickMove('main.0');
+    assert.equal(shared.get('craft.0')?.id, 'minecraft:oak_planks', 'the crafting menu feeds the grid');
+    assert.equal(shared.get('furnace.input'), null);
+
+    shared.set('main.1', ['minecraft:iron_ore', 4]);
+    furnace.menu.quickMove('main.1');
+    assert.equal(shared.get('furnace.input')?.id, 'minecraft:iron_ore', 'the furnace menu feeds its input');
+
+    crafting.dispose();
+    furnace.dispose();
+  });
+});
+
 describe('furnace progress widgets', () => {
   test('fill from the simulation while ticking', () => {
     const shared = createSharedInventory([craftingTableScreen(), furnaceScreen('furnace')]);

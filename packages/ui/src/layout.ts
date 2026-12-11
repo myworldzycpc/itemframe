@@ -54,6 +54,8 @@ export class GuiLayer implements Disposable {
   private readonly doc: Document;
   private readonly parts: GuiPart[] = [];
   private currentScale: number;
+  private currentWidth: number;
+  private currentHeight: number;
   private disposed = false;
 
   constructor(options: GuiLayerOptions) {
@@ -61,6 +63,8 @@ export class GuiLayer implements Disposable {
     this.width = Math.max(1, options.width);
     this.height = Math.max(1, options.height);
     this.currentScale = Number.isFinite(options.scale) && options.scale! > 0 ? options.scale! : 1;
+    this.currentWidth = this.width;
+    this.currentHeight = this.height;
 
     this.el = h('div', { className: cls('layer') });
     this.el.style.setProperty('--if-layer-w', `${this.width}px`);
@@ -75,6 +79,24 @@ export class GuiLayer implements Disposable {
   /** Current unified scale. */
   get scale(): number {
     return this.currentScale;
+  }
+
+  /**
+   * Resize the authored area.
+   *
+   * A composition can lose a part (the recipe book toggles off), and the remaining
+   * screens must still be centred as a group; the host calls this before `fitTo`.
+   */
+  setSize(width: number, height: number): void {
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
+    this.setAuthoredSize(width, height);
+  }
+
+  private setAuthoredSize(width: number, height: number): void {
+    this.currentWidth = width;
+    this.currentHeight = height;
+    this.el.style.setProperty('--if-layer-w', `${width}px`);
+    this.el.style.setProperty('--if-layer-h', `${height}px`);
   }
 
   /** Add (or re-place) a part. Its element is positioned absolutely. */
@@ -111,8 +133,8 @@ export class GuiLayer implements Disposable {
   fitTo(container: HTMLElement, maxScale = 4): number {
     const rect = container.getBoundingClientRect();
     if (!rect.width) return this.currentScale;
-    const byWidth = rect.width / this.width;
-    const byHeight = rect.height ? rect.height / this.height : byWidth;
+    const byWidth = rect.width / this.currentWidth;
+    const byHeight = rect.height ? rect.height / this.currentHeight : byWidth;
     const next = Math.max(0.25, Math.min(maxScale, Math.min(byWidth, byHeight)));
     this.setScale(next);
     return next;

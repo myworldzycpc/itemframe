@@ -36,6 +36,13 @@ export interface SlotWidgetOptions {
    * re-registering (the destroy slot explains itself only while empty).
    */
   readonly tooltip?: () => SlotTooltip | null;
+  /**
+   * Whether this slot may be pondered at all.
+   *
+   * A slot opts in separately from the item registry: a wiki can show an item
+   * with a ponder scene in a non-interactive preview slot and it must not prompt.
+   */
+  readonly ponderable?: () => boolean;
 }
 
 /**
@@ -56,12 +63,14 @@ export class SlotWidget {
   private stackValue: ItemStack | null = null;
   private highlight = false;
   private tooltipProvider: (() => SlotTooltip | null) | undefined;
+  private ponderableProvider: (() => boolean) | undefined;
   private disposed = false;
 
   constructor(options: SlotWidgetOptions) {
     this.id = options.id;
     this.environment = options.environment;
     this.tooltipProvider = options.tooltip;
+    this.ponderableProvider = options.ponderable;
     this.size = options.size ?? 16;
     this.el = h('div', {
       className: cls('slot'),
@@ -107,6 +116,16 @@ export class SlotWidget {
   /** Tooltip for the current state, if any. */
   tooltip(): SlotTooltip | null {
     return this.tooltipProvider?.() ?? (this.stackValue ? { stack: this.stackValue } : null);
+  }
+
+  /** True when this slot allows pondering its item (defaults to true). */
+  ponderable(): boolean {
+    return this.ponderableProvider?.() ?? true;
+  }
+
+  /** Replace the ponderable provider (e.g. when a host disables pondering). */
+  setPonderable(provider: (() => boolean) | undefined): void {
+    this.ponderableProvider = provider;
   }
 
   /** Swap the renderer (Canvas ↔ CSS 3D) without rebuilding the slot. */
@@ -171,3 +190,4 @@ export class DestroyItemSlotWidget extends SlotWidget {
     this.el.classList.add(cls('destroy-slot'));
   }
 }
+

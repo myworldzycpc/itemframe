@@ -283,7 +283,7 @@ export class ScreenView {
   }
 
   private buildTitle(doc: Document): void {
-    if (!this.definition.title) return;
+    if (!this.definition.title || this.definition.titleHidden) return;
     const [originX, originY] = this.definition.slotOrigin ?? [0, 0];
     const el = h('div', { className: `${cls('widget')} ${cls('title')}` });
     el.append(

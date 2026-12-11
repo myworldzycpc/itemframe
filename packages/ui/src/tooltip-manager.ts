@@ -1,21 +1,24 @@
 /**
  * One tooltip at a time.
  *
- * Vanilla renders tooltips from one top-level renderer: widgets expose
+ * Vanilla renders tooltips from a single top-level renderer: widgets expose
  * `getTooltip()`, the screen asks the hovered widget, and exactly one box is drawn.
  * Doing it per widget in the DOM is how overlapping tooltips appear, so this manager
  * owns the single {@link TooltipController} and the registration of elements that
  * have something to say.
  *
- * Widgets register `() => SlotTooltip | null`; the provider is re-read on every
- * hover so a slot can change its description without re-registering.
+ * It also owns the two bits of state a tooltip has beyond the item: whether a slot
+ * is **ponderable** (adds the "hold W" line) and whether something is **carried**
+ * (item tooltips hide, but a slot's own description stays — you still need to know
+ * that the destroy slot destroys while you carry a stack).
  */
 
-import type { Locale } from '@itemframe/core';
+import type { Locale, TextComponent } from '@itemframe/core';
 import { cls } from './dom.ts';
+import { UI_TEXT, uiText } from './i18n.ts';
+import type { HoldPonderSegment } from './hold.ts';
 import { TooltipController } from './tooltip.ts';
-import type { FontStack } from './font.ts';
-import type { SlotTooltip } from './types.ts';
+import type { SlotTooltip, UiEnvironment } from './types.ts';
 
 /** A hover/focus registration, disposable to unregister. */
 interface Registration {
@@ -23,11 +26,6 @@ interface Registration {
   readonly provider: () => SlotTooltip | null;
   readonly off: () => void;
 }
-
-/** Default description lines for the widgets that explain themselves. */
-const DEFAULT_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
-  destroy: '销毁物品',
-});
 
 /**
  * The single tooltip for a document.
@@ -45,18 +43,27 @@ export class TooltipManager {
   private hovered: HTMLElement | null = null;
   private lastPointer = { x: 0, y: 0 };
   private scale = 1;
+  private carrying = false;
+  /** Line for the ponder prompt of the hovered slot, when it can be pondered. */
+  private prompt: TextComponent | null = null;
+  /** Extra lines the current provider contributes, rebuilt on every show. */
+  private extraLines: readonly TextComponent[] = [];
 
-  private constructor(doc: Document, locale: Locale | undefined, fonts: FontStack | undefined) {
+  private constructor(doc: Document, locale: Locale | undefined, environment: UiEnvironment | undefined) {
     this.doc = doc;
     this.locale = locale;
-    this.controller = new TooltipController({ doc, ...(locale ? { locale } : {}), ...(fonts ? { fonts } : {}) });
+    this.controller = new TooltipController({
+      doc,
+      ...(locale ? { locale } : {}),
+      ...(environment?.fonts ? { fonts: environment.fonts } : {}),
+    });
   }
 
   /** Shared instance for a document. */
-  static for(doc: Document, locale?: Locale, fonts?: FontStack): TooltipManager {
+  static for(doc: Document, locale?: Locale, environment?: UiEnvironment): TooltipManager {
     const existing = TooltipManager.byDocument.get(doc);
     if (existing) return existing;
-    const created = new TooltipManager(doc, locale, fonts);
+    const created = new TooltipManager(doc, locale, environment);
     TooltipManager.byDocument.set(doc, created);
     return created;
   }
@@ -67,6 +74,33 @@ export class TooltipManager {
     if (next === this.scale) return;
     this.scale = next;
     this.controller.setScale(next);
+  }
+
+  /**
+   * Tell the manager whether the cursor carries a stack.
+   *
+   * Carrying hides *item* tooltips (the player is looking at the slot they are about
+   * to place into, and an item tooltip under the cursor is noise), but keeps a slot's
+   * descriptive line.
+   */
+  setCarrying(carrying: boolean): void {
+    if (this.carrying === carrying) return;
+    this.carrying = carrying;
+    if (carrying) this.controller.hide();
+    else if (this.hovered) this.showFor(this.hovered);
+  }
+
+  /** Set the ponder prompt line for the hovered slot (or clear it). */
+  setPrompt(line: TextComponent | null): void {
+    this.prompt = line;
+    this.extraLines = this.buildExtraLines(this.providerFor(this.hovered));
+    if (this.hovered) this.controller.setExtraLines(this.extraLines);
+  }
+
+  /** Draw the ponder bar, or clear it. */
+  setHold(segments: readonly HoldPonderSegment[] | null, accent = segments !== null): void {
+    this.controller.setHold(segments);
+    this.controller.setAccent(accent);
   }
 
   /**
@@ -129,6 +163,12 @@ export class TooltipManager {
     return { dispose: () => this.unregister(el) };
   }
 
+  /** Re-read the hovered element's tooltip (e.g. after its description changed). */
+  refresh(): void {
+    this.extraLines = this.buildExtraLines(this.providerFor(this.hovered));
+    if (this.hovered) this.controller.setExtraLines(this.extraLines);
+  }
+
   /** Drop a registration (idempotent). */
   unregister(el: HTMLElement): void {
     const registration = this.registrations.get(el);
@@ -152,31 +192,53 @@ export class TooltipManager {
 
   // ------------------------------------------------------------- internals
 
+  private providerFor(el: HTMLElement | null): Registration | undefined {
+    return el ? this.registrations.get(el) : undefined;
+  }
+
+  /** The widget lines: description first, then the ponder prompt. */
+  private buildExtraLines(registration: Registration | undefined): readonly TextComponent[] {
+    const lines: TextComponent[] = [];
+    const tooltip = registration?.provider();
+    const description = this.describe(tooltip?.description);
+    if (description) lines.push({ text: description, color: 'dark_gray' });
+    if (this.prompt) lines.push(this.prompt);
+    return lines;
+  }
+
   private showFor(el: HTMLElement): void {
     const registration = this.registrations.get(el);
     if (!registration) return;
     const tooltip = registration.provider();
+    const description = this.describe(tooltip?.description);
+    const hasDescription = Boolean(description);
+
     this.controller.setScale(this.scale);
-    if (!tooltip || (!tooltip.stack && !tooltip.description)) {
+    this.extraLines = this.buildExtraLines(registration);
+
+    if (!tooltip || (!tooltip.stack && !hasDescription)) {
       this.controller.hide();
       return;
     }
-    const description = this.describe(tooltip.description);
-    if (tooltip.stack) {
-      // Item first, then the widget's own line — so the destroy slot still
-      // explains itself while the player carries something.
-      this.controller.show(tooltip.stack, this.lastPointer);
-      if (description) this.controller.appendLine({ text: description });
+    // While carrying, item tooltips are noise; a slot that describes itself still
+    // explains itself (the destroy slot must stay discoverable).
+    if (tooltip.stack && !this.carrying) {
+      this.controller.show(tooltip.stack, this.lastPointer, { lines: this.extraLines });
       return;
     }
-    this.controller.showContent({ text: description ?? '' }, [], this.lastPointer);
+    if (!hasDescription && this.extraLines.length === 0) {
+      this.controller.hide();
+      return;
+    }
+    this.controller.showContent({ text: '' }, this.extraLines, this.lastPointer);
   }
 
   /** Localise a description key, falling back to the built-in table. */
   private describe(key: string | undefined): string | undefined {
     if (!key) return undefined;
+    if (key === 'destroy') return plainText(uiText(this.locale, UI_TEXT.destroyItem));
     if (this.locale?.has?.(key)) return this.locale.translate(key);
-    return DEFAULT_DESCRIPTIONS[key] ?? key;
+    return key;
   }
 }
 
@@ -189,6 +251,14 @@ function pointerOf(event: Event, fallback: { x: number; y: number }): { x: numbe
   const target = event.target as HTMLElement | null;
   const rect = target?.getBoundingClientRect?.();
   return rect ? { x: rect.left + rect.width / 2, y: rect.bottom } : fallback;
+}
+
+/** Flatten a resolved library string back to text for the description line. */
+function plainText(component: TextComponent): string {
+  if (typeof component === 'string') return component;
+  if (Array.isArray(component)) return component.map(plainText).join('');
+  const object = component as { text?: string; fallback?: string; translate?: string };
+  return object.text ?? object.fallback ?? object.translate ?? '';
 }
 
 /** CSS class of the single tooltip element, for hosts that want to theme it. */

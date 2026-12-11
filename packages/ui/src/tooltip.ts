@@ -1,14 +1,16 @@
 /**
  * Item tooltips.
  *
- * One controller per document: a single element that is moved and refilled,
- * because creating a tooltip per slot costs DOM churn during fast pointer moves
- * and leaves orphans behind when screens unmount.
+ * One controller per document: a single element that is moved and refilled, because
+ * creating a tooltip per slot costs DOM churn during fast pointer moves and leaves
+ * orphans behind when screens unmount.
  *
- * Content mirrors what vanilla shows, in order: custom name (italic) or item
- * name, then id/count lines, then component-derived lines. It is deliberately
- * extensible through {@link TooltipOptions.extraLines} so a wiki can append
- * "used in 12 recipes" without forking the widget.
+ * Content mirrors what vanilla shows, in order: custom name (italic) or item name,
+ * the id/count line, component-derived lines (durability, lore), then the lines the
+ * *widget* contributes (a slot description, a ponder prompt). Those extra lines are
+ * part of the render key: previously they were appended after the fact and a hover
+ * that crossed two cells holding the same item appended them again, which is how
+ * "click a recipe for more" ended up repeated six times.
  */
 
 import {
@@ -30,20 +32,35 @@ export interface TooltipAnchor {
   readonly y: number;
 }
 
+/** Lines a widget adds on top of the item's own tooltip. */
+export interface TooltipExtras {
+  /** Extra lines below the item's own lines (slot description, ponder prompt). */
+  readonly lines?: readonly TextComponent[];
+}
+
 /**
  * Renders and positions tooltips.
- * `show()` is idempotent for the same stack, which keeps `pointermove` cheap.
+ *
+ * `show()` is idempotent for the same content, which keeps `pointermove` cheap; the
+ * content key includes the extras, so a changed prompt re-renders exactly once.
  */
 export class TooltipController {
   private readonly doc: Document;
   private readonly options: TooltipOptions;
   private el: HTMLElement | null = null;
-  private currentKey: string | null = null;
+  private contentKey: string | null = null;
   private visible = false;
   private scale = 1;
-  /** Hold-to-ponder bar, drawn under the content. */
+  /** Lines contributed by the widget on top of the stack tooltip. */
+  private extraLines: readonly TextComponent[] = [];
+  /** The stack currently described, so extras can re-render without it. */
+  private stack: ItemStack | null = null;
+  /** Standalone content (search results, descriptions) when there is no stack. */
+  private standalone: { title: TextComponent; lines: readonly TextComponent[] } | null = null;
+  /** Hold bar, drawn under the content. */
   private holdEl: HTMLElement | null = null;
   private holdSegments: readonly HoldPonderSegment[] | null = null;
+  private accent = false;
 
   constructor(options: TooltipOptions & { doc?: Document } = {}) {
     this.doc = options.doc ?? document;
@@ -56,14 +73,42 @@ export class TooltipController {
   }
 
   /** Show the tooltip for a stack at a viewport position. */
-  show(stack: ItemStack, anchor: TooltipAnchor): void {
-    const key = stackKey(stack);
-    if (key !== this.currentKey) {
-      this.currentKey = key;
-      this.render(stack);
+  show(stack: ItemStack, anchor: TooltipAnchor, extras: TooltipExtras = {}): void {
+    this.stack = stack;
+    this.standalone = null;
+    this.extraLines = extras.lines ?? [];
+    const key = `${stackKey(stack)}|${linesKey(this.extraLines)}`;
+    if (key !== this.contentKey) {
+      this.contentKey = key;
+      this.render();
     }
     this.move(anchor);
     this.setVisible(true);
+  }
+
+  /** Show an arbitrary component (search results, a slot that explains itself). */
+  showContent(title: TextComponent, lines: readonly TextComponent[], anchor: TooltipAnchor): void {
+    this.stack = null;
+    this.standalone = { title, lines };
+    this.extraLines = [];
+    this.contentKey = null;
+    this.render();
+    this.move(anchor);
+    this.setVisible(true);
+  }
+
+  /**
+   * Replace the widget-contributed lines and repaint.
+   *
+   * This is how a ponder prompt appears and later becomes a bar: the item tooltip
+   * stays put, one line changes.
+   */
+  setExtraLines(lines: readonly TextComponent[]): void {
+    this.extraLines = lines;
+    if (this.stack) {
+      this.contentKey = `${stackKey(this.stack)}|${linesKey(lines)}`;
+      this.render();
+    }
   }
 
   /**
@@ -77,23 +122,6 @@ export class TooltipController {
     if (next === this.scale) return;
     this.scale = next;
     if (this.el) this.el.style.setProperty('--if-tooltip-scale', String(next));
-  }
-
-  /** Show an arbitrary component (used by search results and ponder text). */
-  showContent(title: TextComponent, lines: readonly TextComponent[], anchor: TooltipAnchor): void {
-    this.currentKey = null;
-    const el = this.ensureElement();
-    el.replaceChildren();
-    const titleEl = h('div', { className: cls('tooltip-title') });
-    titleEl.append(textElement(title, { locale: this.options.locale, ...(this.options.fonts ? { fonts: this.options.fonts } : {}), document: this.doc }));
-    el.append(titleEl);
-    for (const line of lines) {
-      const lineEl = h('div', { className: cls('tooltip-line') });
-      lineEl.append(textElement(line, { locale: this.options.locale, ...(this.options.fonts ? { fonts: this.options.fonts } : {}), document: this.doc }));
-      el.append(lineEl);
-    }
-    this.move(anchor);
-    this.setVisible(true);
   }
 
   /** Reposition without re-rendering. */
@@ -116,10 +144,10 @@ export class TooltipController {
   }
 
   /**
-   * Draw (or clear) the hold-to-ponder bar under the tooltip content.
+   * Draw (or clear) the hold bar under the tooltip content.
    *
-   * Kept on the tooltip rather than a separate element because it has to follow
-   * the same anchor as the text; the host feeds it from a {@link HoldPonder}.
+   * Kept on the tooltip rather than a separate element because it has to follow the
+   * same anchor as the text; the host feeds it from {@link PonderPrompt}.
    */
   setHold(segments: readonly HoldPonderSegment[] | null): void {
     this.holdSegments = segments;
@@ -127,23 +155,26 @@ export class TooltipController {
   }
 
   /**
-   * Append a line to the tooltip currently shown.
+   * Tint the tooltip while a hold is in progress.
    *
-   * Widgets add context lines (a slot's description) on top of the item text without
-   * re-rendering the stack, which would reset the anchor and flicker on hover.
+   * The accent colour is a CSS variable (`--if-ponder-accent`) so a theme can change
+   * it without touching code.
    */
-  appendLine(line: TextComponent): void {
-    const el = this.el;
-    if (!el) return;
-    const lineEl = h('div', { className: cls('tooltip-line') });
-    lineEl.append(textElement(line, { locale: this.options.locale, ...(this.options.fonts ? { fonts: this.options.fonts } : {}), document: this.doc }));
-    el.append(lineEl);
+  setAccent(on: boolean): void {
+    if (this.accent === on) return;
+    this.accent = on;
+    if (this.el) this.el.dataset.accent = on ? 'true' : 'false';
   }
 
   /** Hide the tooltip. */
   hide(): void {
     this.setVisible(false);
-    this.currentKey = null;
+    this.contentKey = null;
+    this.stack = null;
+    this.standalone = null;
+    this.extraLines = [];
+    this.setHold(null);
+    this.setAccent(false);
   }
 
   /** Remove the tooltip element entirely. */
@@ -151,7 +182,9 @@ export class TooltipController {
     removeElement(this.el);
     this.el = null;
     this.visible = false;
-    this.currentKey = null;
+    this.contentKey = null;
+    this.stack = null;
+    this.standalone = null;
   }
 
   // ------------------------------------------------------------- internals
@@ -167,7 +200,7 @@ export class TooltipController {
       // screen root, and needs the palette variables to paint its background.
       this.el = h('div', {
         className: `${cls('root')} ${cls('tooltip')}`,
-        dataset: { visible: 'false' },
+        dataset: { visible: 'false', accent: this.accent ? 'true' : 'false' },
       });
       this.el.style.setProperty('--if-tooltip-scale', String(this.scale));
       this.doc.body.append(this.el);
@@ -175,21 +208,38 @@ export class TooltipController {
     return this.el;
   }
 
-  private render(stack: ItemStack): void {
+  /** Paint the whole tooltip from the current content. Idempotent by construction. */
+  private render(): void {
     const el = this.ensureElement();
     el.replaceChildren();
     const locale = this.options.locale;
+    const fonts = this.options.fonts ? { fonts: this.options.fonts } : {};
 
-    const customName = getComponent<TextComponent>(stack, 'minecraft:custom_name');
-    const title: TextComponent = customName ?? itemTitle(stack, locale);
+    const title = this.standalone?.title ?? (this.stack ? itemTitle(this.stack, locale) : null);
+    if (title !== null) {
+      const titleEl = h('div', { className: cls('tooltip-title') });
+      titleEl.append(textElement(title, { locale, ...fonts, document: this.doc }));
+      el.append(titleEl);
+    }
 
-    const titleEl = h('div', { className: cls('tooltip-title') });
-    titleEl.append(textElement(title, { locale, document: this.doc }));
-    el.append(titleEl);
+    const lines = this.standalone?.lines ?? (this.stack ? this.linesFor(this.stack) : []);
+    for (const line of lines) {
+      const lineEl = h('div', { className: cls('tooltip-line') });
+      lineEl.append(textElement(line, { locale, ...fonts, document: this.doc }));
+      el.append(lineEl);
+    }
+    for (const line of this.extraLines) {
+      const lineEl = h('div', { className: cls('tooltip-line') });
+      lineEl.append(textElement(line, { locale, ...fonts, document: this.doc }));
+      el.append(lineEl);
+    }
+    this.paintHold();
+  }
 
+  /** The item's own lines, before widget extras. */
+  private linesFor(stack: ItemStack): TextComponent[] {
     const lines: TextComponent[] = [];
     lines.push({ text: `${stack.id}${stack.count > 1 ? ` × ${stack.count}` : ''}`, color: 'dark_gray' });
-
     const max = getMaxDamage(stack);
     if (max > 0) {
       lines.push({ text: `Durability: ${max - getDamage(stack)} / ${max}`, color: 'gray' });
@@ -197,13 +247,7 @@ export class TooltipController {
     const lore = getComponent<readonly TextComponent[]>(stack, 'minecraft:lore');
     if (Array.isArray(lore)) lines.push(...lore);
     for (const extra of this.options.extraLines?.(stack) ?? []) lines.push(extra);
-
-    for (const line of lines) {
-      const lineEl = h('div', { className: cls('tooltip-line') });
-      lineEl.append(textElement(line, { locale, document: this.doc }));
-      el.append(lineEl);
-    }
-    this.paintHold();
+    return lines;
   }
 
   /** Rebuild the hold bar; no-op while there is none. */
@@ -216,29 +260,32 @@ export class TooltipController {
       this.holdEl = null;
       return;
     }
-    if (!this.holdEl) {
-      this.holdEl = h('div', { className: cls('tooltip-hold') });
-      el.append(this.holdEl);
-    }
+    if (!this.holdEl) this.holdEl = h('div', { className: cls('tooltip-hold') });
     if (this.holdEl.parentElement !== el) el.append(this.holdEl);
     this.holdEl.replaceChildren(
       ...segments.map((segment) =>
-        h('span', {
-          className: clsx('tooltip-hold-cell', segment.filled && 'filled'),
-        }),
+        h('span', { className: clsx('tooltip-hold-cell', segment.filled && 'filled') }),
       ),
     );
   }
 }
 
-/** Item name, with a pointer to the id when the pack has no translation. */
+/** Item name, or the id when the pack has no translation. */
 function itemTitle(stack: ItemStack, locale?: Locale): TextComponent {
+  // A custom name wins, matching the item tooltip order.
+  const custom = getComponent<TextComponent>(stack, 'minecraft:custom_name');
+  if (custom) return custom;
   if (!locale) return { text: stack.id };
-  const name = locale.itemName(stack.id);
-  return { text: name };
+  return { text: locale.itemName(stack.id) };
 }
 
 /** Identity of a stack's tooltip content, to avoid re-rendering on every move. */
 function stackKey(stack: ItemStack): string {
   return `${stack.id}#${stack.count}#${stack.components ? JSON.stringify(stack.components) : ''}`;
+}
+
+/** Identity of the widget-contributed lines, so a prompt change re-renders once. */
+function linesKey(lines: readonly TextComponent[]): string {
+  if (lines.length === 0) return '';
+  return JSON.stringify(lines);
 }

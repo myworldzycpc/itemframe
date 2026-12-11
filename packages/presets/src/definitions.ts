@@ -154,6 +154,7 @@ export function playerInventoryScreen(): ScreenDefinition {
   return {
     id: 'minecraft:inventory',
     title: { translate: 'container.inventory', fallback: 'Inventory' },
+    titleHidden: true,
     texture: 'minecraft:gui/container/inventory',
     size: [GUI_W, GUI_H],
     slots: [
@@ -191,6 +192,7 @@ export function craftingTableScreen(): ScreenDefinition {
   return {
     id: 'minecraft:crafting_table',
     title: { translate: 'container.crafting', fallback: 'Crafting' },
+    titleHidden: true,
     texture: 'minecraft:gui/container/crafting_table',
     size: [GUI_W, GUI_H],
     slots: [...craft, { id: 'craft.result', x: 124, y: 35, role: 'result', readOnly: true }, ...playerSlots()],
@@ -218,6 +220,7 @@ export function furnaceScreen(kind: 'furnace' | 'blast_furnace' | 'smoker' = 'fu
     // Same key as the in-GUI label: a screen opened with a zh_cn pack must not
     // show an English window title above a Chinese panel.
     title: { translate: 'container.furnace', fallback: titles[kind] ?? 'Furnace' },
+    titleHidden: true,
     texture: `minecraft:gui/container/${kind}`,
     size: [GUI_W, GUI_H],
     slots,
@@ -242,6 +245,7 @@ export function stonecutterScreen(): ScreenDefinition {
   return {
     id: 'minecraft:stonecutter',
     title: { translate: 'container.stonecutter', fallback: 'Stonecutter' },
+    titleHidden: true,
     texture: 'minecraft:gui/container/stonecutter',
     size: [GUI_W, GUI_H],
     slots: [
@@ -259,6 +263,7 @@ export function smithingScreen(): ScreenDefinition {
   return {
     id: 'minecraft:smithing',
     title: { translate: 'container.upgrade', fallback: 'Upgrade Gear' },
+    titleHidden: true,
     texture: 'minecraft:gui/container/smithing',
     size: [GUI_W, GUI_H],
     slots: [
@@ -281,6 +286,7 @@ export function anvilScreen(): ScreenDefinition {
   return {
     id: 'minecraft:anvil',
     title: { translate: 'container.repair', fallback: 'Repair & Name' },
+    titleHidden: true,
     texture: 'minecraft:gui/container/anvil',
     size: [GUI_W, GUI_H],
     slots: [
@@ -299,6 +305,7 @@ export function grindstoneScreen(): ScreenDefinition {
   return {
     id: 'minecraft:grindstone',
     title: { translate: 'container.grindstone_title', fallback: 'Repair & Disenchant' },
+    titleHidden: true,
     texture: 'minecraft:gui/container/grindstone',
     size: [GUI_W, GUI_H],
     slots: [
@@ -317,6 +324,7 @@ export function loomScreen(): ScreenDefinition {
   return {
     id: 'minecraft:loom',
     title: { translate: 'container.loom', fallback: 'Loom' },
+    titleHidden: true,
     texture: 'minecraft:gui/container/loom',
     size: [GUI_W, GUI_H],
     slots: [
@@ -336,6 +344,7 @@ export function cartographyScreen(): ScreenDefinition {
   return {
     id: 'minecraft:cartography_table',
     title: { translate: 'container.cartography_table', fallback: 'Cartography Table' },
+    titleHidden: true,
     texture: 'minecraft:gui/container/cartography_table',
     size: [GUI_W, GUI_H],
     slots: [
@@ -354,6 +363,7 @@ export function brewingScreen(): ScreenDefinition {
   return {
     id: 'minecraft:brewing_stand',
     title: { translate: 'container.brewing', fallback: 'Brewing Stand' },
+    titleHidden: true,
     texture: 'minecraft:gui/container/brewing_stand',
     size: [GUI_W, GUI_H],
     slots: [
@@ -378,6 +388,7 @@ export function dispenserScreen(texture: 'dispenser' | 'dropper' = 'dispenser'):
       translate: texture === 'dropper' ? 'container.dropper' : 'container.dispenser',
       fallback: texture === 'dropper' ? 'Dropper' : 'Dispenser',
     },
+    titleHidden: true,
     texture: `minecraft:gui/container/${texture === 'dropper' ? 'dispenser' : texture}`,
     size: [GUI_W, GUI_H],
     slots: [...slots, ...playerSlots()],
@@ -396,6 +407,7 @@ export function shulkerScreen(): ScreenDefinition {
   return {
     id: 'minecraft:shulker_box',
     title: { translate: 'container.shulkerBox', fallback: 'Shulker Box' },
+    titleHidden: true,
     texture: 'minecraft:gui/container/shulker_box',
     size: [GUI_W, GUI_H],
     slots: [...slots, ...playerSlots()],
@@ -414,6 +426,7 @@ export function hopperScreen(): ScreenDefinition {
   return {
     id: 'minecraft:hopper',
     title: { translate: 'container.hopper', fallback: 'Item Hopper' },
+    titleHidden: true,
     texture: 'minecraft:gui/container/hopper',
     size: [GUI_W, 133],
     slots: [...slots, ...playerSlots(51, 109).map((slot) => ({ ...slot }))],
@@ -438,6 +451,7 @@ export function chestScreen(rows = 6): ScreenDefinition {
   return {
     id: 'minecraft:chest',
     title: { translate: 'container.chest', fallback: 'Chest' },
+    titleHidden: true,
     texture: rows > 3 ? 'minecraft:gui/container/generic_54' : 'minecraft:gui/container/generic_54',
     size: [GUI_W, height],
     slots: [...slots, ...playerSlots(playerY, playerY + 58)],

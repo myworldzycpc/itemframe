@@ -15,7 +15,7 @@ import {
   clsx,
   getClassPrefix,
   createButton,
-  createPonderScene,
+  createInstructionScene,
   h,
   mergePlacements,
   plainTextOf,
@@ -363,7 +363,7 @@ describe('widgets', () => {
 
 describe('ponder scenes', () => {
   it('derives steps from inputs, station and output', () => {
-    const scene = createPonderScene({
+    const scene = createInstructionScene({
       id: 'test:recipe',
       title: 'Test',
       inputs: [{ id: 'minecraft:oak_planks', count: 4 }],
@@ -377,7 +377,7 @@ describe('ponder scenes', () => {
   });
 
   it('appends extra steps and omits the station step when absent', () => {
-    const scene = createPonderScene({
+    const scene = createInstructionScene({
       id: 'test:bare',
       title: 'Bare',
       inputs: [],

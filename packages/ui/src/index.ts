@@ -101,6 +101,16 @@ export {
   type HoldPonderSegment,
 } from './hold.ts';
 
+export { UI_TEXT, uiText, type UiTextSpec } from './i18n.ts';
+
+export {
+  PonderPrompt,
+  PonderRegistry,
+  type PonderEventMap,
+  type PonderPromptOptions,
+  type PonderSceneData,
+} from './ponder.ts';
+
 export {
   InstructionPlayer,
   createInstructionScene,

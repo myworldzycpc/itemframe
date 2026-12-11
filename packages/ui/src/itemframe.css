@@ -244,6 +244,11 @@
     transform-origin: top left;
   }
 
+  /* Ponder hold in progress: the frame switches to the accent colour. */
+  .if-tooltip[data-accent="true"] {
+    border-color: var(--if-ponder-accent, #b06cff);
+  }
+
   .if-tooltip[data-visible="false"] {
     display: none;
   }

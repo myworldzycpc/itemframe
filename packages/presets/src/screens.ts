@@ -28,7 +28,7 @@ import {
   type SlotDefinition,
 } from '@itemframe/inventory';
 import { findRecipes, type RecipeGrid, type RecipeIndex } from '@itemframe/recipes';
-import { ScreenView, SlotBinding, type ScreenDefinition, type UiEnvironment } from '@itemframe/ui';
+import { ScreenView, SlotBinding, type PonderPrompt, type ScreenDefinition, type UiEnvironment } from '@itemframe/ui';
 import {
   COOKING_KINDS,
   FurnaceSimulation,
@@ -92,6 +92,8 @@ export interface ScreenPresetOptions {
    * recipe book should not show a dead button.
    */
   readonly onToggleRecipeBook?: () => void;
+  /** Shared ponder prompt; forwarded to the binding. */
+  readonly ponder?: PonderPrompt;
   /**
    * Called after every user interaction (click, quick-move, drop).
    *
@@ -635,6 +637,19 @@ export function createScreenPreset(
     new Menu({
       slots: definition.slots.map((slot) => ({ id: slot.id })),
       inventory: model.inventory,
+      // Shift-click follows *this screen's* rules. A shared inventory can only hold
+      // one rule set at a time, so the provider installs this screen's rules for the
+      // duration of the call instead of depending on whoever built the inventory.
+      quickMove: (slotId) => {
+        const inventory = model.inventory;
+        const previous = inventory.quickMoveRules;
+        inventory.setQuickMoveRules(model.quickMoveRules);
+        try {
+          return inventory.quickMove(slotId);
+        } finally {
+          inventory.setQuickMoveRules(previous);
+        }
+      },
     });
   const recipeBookButton = options.onToggleRecipeBook
     ? createRecipeBookButton(view, environmentFor(options), options.onToggleRecipeBook)
@@ -642,6 +657,7 @@ export function createScreenPreset(
   const binding = new SlotBinding({
     view,
     menu,
+    ...(options.ponder ? { ponder: options.ponder } : {}),
     ...(options.getScale ? { getScale: options.getScale } : {}),
     ...(options.onInteraction ? { onInteraction: options.onInteraction } : {}),
   });

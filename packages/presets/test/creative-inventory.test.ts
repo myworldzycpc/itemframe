@@ -858,7 +858,9 @@ describe('destroy slot', () => {
     destroySlot(preset).dispatchEvent({ type: 'pointerover', clientX: 10, clientY: 10 });
     const tooltips = dom.body.querySelectorAll('.if-tooltip');
     assert.equal(tooltips.length, 1, 'still the one shared tooltip');
-    assert.match((tooltips[0] as FakeElement).textContent, /销毁物品/);
+    // The description is a translated string now; an English host gets the English
+  // fallback (`uiText` picks it from the locale).
+  assert.match((tooltips[0] as FakeElement).textContent, /销毁物品|Click to destroy/);
   });
 });
 
