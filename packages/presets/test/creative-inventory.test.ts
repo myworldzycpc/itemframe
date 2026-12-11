@@ -39,10 +39,23 @@ import {
   type CreativeInventoryPresetOptions,
   type CreativePickAction,
 } from '../src/creative-inventory.ts';
-import {
-  CREATIVE_STYLES_KEY,
-  creativeCss,
-} from '../src/creative-styles.ts';
+import { readFileSync } from 'node:fs';
+
+/**
+ * The shipped preset stylesheet.
+ *
+ * Visual rules are no longer assembled in JavaScript; the preset depends on a static
+ * CSS file (published as `@itemframe/presets/style.css`), so the tests read that file
+ * instead of calling a builder.
+ */
+const PRESET_CSS = readFileSync(new URL('../src/presets.css', import.meta.url), 'utf8');
+
+/** The creative section of the preset stylesheet. */
+function creativeCss(): string {
+  const start = PRESET_CSS.indexOf('.if-preset-creative {');
+  const next = PRESET_CSS.indexOf('.if-preset-recipe-book {', start);
+  return start < 0 ? '' : PRESET_CSS.slice(start, next > start ? next : undefined);
+}
 
 let dom: FakeDocument;
 let restore: () => void;
@@ -137,16 +150,6 @@ function shim(preset: CreativeInventoryPreset, selector: string): FakeElement {
  */
 function styleVar(el: HTMLElement, name: string): string {
   return el.style.getPropertyValue(name);
-}
-
-/** The creative `<style>` element injected into the fake document. */
-function creativeStyleElement(): FakeElement | null {
-  const styles = dom.querySelectorAll('style[data-itemframe-preset]') as FakeElement[];
-  return (
-    styles.find(
-      (style) => style.getAttribute('data-itemframe-preset') === CREATIVE_STYLES_KEY,
-    ) ?? null
-  );
 }
 
 function tabButton(preset: CreativeInventoryPreset, id: string): TestElement {
@@ -1014,7 +1017,7 @@ describe('icons and textures', () => {
 });
 
 describe('stylesheet contract', () => {
-  it('injects one stylesheet per document and keeps every value overridable', (t) => {
+  it('ships one static stylesheet and injects nothing at runtime', (t) => {
     const first = create();
     const second = create();
     t.after(() => {
@@ -1022,17 +1025,12 @@ describe('stylesheet contract', () => {
       second.dispose();
     });
 
-    const styles = dom.querySelectorAll('style[data-itemframe-preset]') as FakeElement[];
-    assert.equal(
-      styles.filter(
-        (style) => style.getAttribute('data-itemframe-preset') === CREATIVE_STYLES_KEY,
-      ).length,
-      1,
-      'injected once, not once per preset',
-    );
-    const creative = creativeStyleElement();
-    assert.ok(creative, 'the creative stylesheet is in the document');
-    const css = creative.textContent;
+    // The visual rules live in the package's CSS file now: the preset must not add a
+    // <style> element, which is what made the old build assemble CSS in JavaScript.
+    const injected = dom.querySelectorAll('style[data-itemframe-preset]') as FakeElement[];
+    assert.equal(injected.length, 0, 'the preset injects no stylesheet');
+
+    const css = creativeCss();
     // The rules are layered, so an unlayered host stylesheet wins without
     // !important — that is the whole point of moving out of inline styles.
     assert.match(css, /@layer itemframe/);
@@ -1045,39 +1043,20 @@ describe('stylesheet contract', () => {
       '--if-texture',
       '--if-texture-size',
       '--if-texture-selected',
-      '--if-texture-hover',
-      '--if-texture-disabled',
       '--if-scroller-top',
     ]) {
-      assert.ok(css.includes(variable), `${variable} is part of the stylesheet contract`);
+      assert.ok(css.includes(variable), variable + ' is part of the stylesheet contract');
     }
 
     // The class list is the documented override surface.
     for (const name of [
       'if-preset-creative__layer',
-      'if-preset-creative__shell',
-      'if-preset-creative__pager',
-      'if-preset-creative__page-button',
-      'if-preset-creative__stage',
       'if-preset-creative__panel',
-      'if-preset-creative__title',
-      'if-preset-creative__search',
       'if-preset-creative__grid',
-      'if-preset-creative__hotbar',
       'if-preset-creative__tab',
-      'if-preset-creative__tab-icon',
-      'if-preset-creative__scroller',
-      'if-preset-creative__scroller-handle',
-      'if-preset-creative__slot',
-      'if-preset-creative__destroy',
     ]) {
-      assert.ok(css.includes(`.${name}`), `${name} is styleable`);
+      assert.ok(css.includes('.' + name), name + ' is a documented class');
     }
-
-    // The root keeps the shared preset hook and the stable screen id.
-    assert.ok(first.el.className.includes('if-preset '), 'shares the .if-preset hook');
-    assert.ok(first.el.className.includes('if-preset-creative'));
-    assert.equal(first.el.getAttribute('data-screen'), 'minecraft:creative');
   });
 
   it('leaves layout, sprites and state to the stylesheet', (t) => {

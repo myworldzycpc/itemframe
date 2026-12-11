@@ -4,8 +4,16 @@
   "description": "Declarative screens, widgets, tooltips and input binding for ItemFrame. Renderer-agnostic DOM layer.",
   "license": "MIT",
   "type": "module",
-  "sideEffects": ["./src/styles.ts"],
-  "keywords": ["minecraft", "gui", "tooltip", "inventory-ui", "dom"],
+  "sideEffects": [
+    "./src/styles.ts"
+  ],
+  "keywords": [
+    "minecraft",
+    "gui",
+    "tooltip",
+    "inventory-ui",
+    "dom"
+  ],
   "exports": {
     ".": {
       "source": "./src/index.ts",
@@ -13,9 +21,15 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./style.css": "./dist/itemframe.css"
   },
-  "files": ["dist", "src", "!src/**/*.test.ts", "README.md"],
+  "files": [
+    "dist",
+    "src",
+    "!src/**/*.test.ts",
+    "README.md"
+  ],
   "scripts": {
     "build": "tsc -b",
     "test": "node --conditions=source --test test"
@@ -26,5 +40,6 @@
   },
   "engines": {
     "node": ">=22.6"
-  }
+  },
+  "build": "tsc -b"
 }

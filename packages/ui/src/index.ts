@@ -27,12 +27,11 @@ export {
   prefersReducedMotion,
   removeElement,
   replaceChildren,
-  setClassPrefix,
   trackPointer,
   type ElementProps,
 } from './dom.ts';
 
-export { ensureStyles, removeStyles } from './styles.ts';
+export { injectStylesheet, removeStylesheet } from './styles.ts';
 
 export {
   plainTextOf,

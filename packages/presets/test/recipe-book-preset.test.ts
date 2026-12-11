@@ -30,7 +30,10 @@ import {
   createRecipeBookPreset,
   type RecipeBookPreset,
 } from '../src/recipe-book-preset.ts';
-import { RECIPE_BOOK_STYLES_KEY, ensureRecipeBookStyles } from '../src/recipe-book-styles.ts';
+import { readFileSync } from 'node:fs';
+
+/** The shipped preset stylesheet (static CSS, no runtime builder). */
+const PRESET_CSS = readFileSync(new URL('../src/presets.css', import.meta.url), 'utf8');
 import { createTestIndex } from './support.ts';
 
 let doc: FakeDocument;
@@ -148,12 +151,10 @@ function tooltipElement(): FakeElement | null {
 }
 
 /** The injected preset stylesheet's rule text. */
+/** The shipped preset stylesheet (static CSS, no runtime builder). */
 function presetStylesheet(): string {
-  const style = doc.head.querySelector(
-    `style[data-itemframe-preset="${RECIPE_BOOK_STYLES_KEY}"]`,
-  ) as unknown as FakeElement | null;
-  assert.ok(style, 'the preset stylesheet was injected into the document head');
-  return style.textContent;
+  assert.ok(PRESET_CSS.includes('.if-preset-recipe-book {'), 'the recipe-book rules are in the shipped stylesheet');
+  return PRESET_CSS;
 }
 
 /** True when a custom-property value points at the named recipe-book sprite. */
@@ -496,7 +497,7 @@ test('pager and filter swap to their hovered sprites through state attributes', 
   preset.dispose();
 });
 
-test('the injected stylesheet is keyed, owned by CSS and exposes the filter hooks', async () => {
+test('the shipped stylesheet owns the filter hooks', async () => {
   const preset = create();
   await flush();
 
@@ -510,22 +511,13 @@ test('the injected stylesheet is keyed, owned by CSS and exposes the filter hook
   );
   assert.match(css, /--if-filter-texture-highlighted/, 'the highlighted variant is documented');
   assert.match(css, /@layer itemframe/, 'preset rules sit in the overridable layer');
-  // One stylesheet per document even with several books.
-  const second = create();
-  await flush();
+  // Two books must not add any <style> element: the rules are static.
   assert.equal(
-    doc.head.querySelectorAll(`style[data-itemframe-preset="${RECIPE_BOOK_STYLES_KEY}"]`).length,
-    1,
-    'ensureRecipeBookStyles injects once per document',
-  );
-  // Calling the module directly is idempotent too.
-  ensureRecipeBookStyles(doc as unknown as Document);
-  assert.equal(
-    doc.head.querySelectorAll(`style[data-itemframe-preset="${RECIPE_BOOK_STYLES_KEY}"]`).length,
-    1,
+    doc.head.querySelectorAll('style[data-itemframe-preset]').length,
+    0,
+    'presets inject no stylesheet at runtime',
   );
   preset.dispose();
-  second.dispose();
 });
 
 test('tabs, pager and filter show their hover text through the shared TooltipManager', async () => {

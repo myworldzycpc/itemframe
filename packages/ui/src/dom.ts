@@ -11,21 +11,23 @@
 /** Prefix for every class the library emits. */
 export const DEFAULT_CLASS_PREFIX = 'if-';
 
-let classPrefix = DEFAULT_CLASS_PREFIX;
-
-/** Override the class prefix (call once, before creating any UI). */
-export function setClassPrefix(prefix: string): void {
-  classPrefix = prefix;
-}
+/*
+ * The prefix is fixed at build time.
+ *
+ * It used to be mutable so a host could avoid collisions, but that forced the
+ * stylesheet to be assembled from JavaScript. The CSS now ships as a static file
+ * (@itemframe/ui/style.css) whose selectors are written with this prefix, so the
+ * prefix is part of the package contract rather than a runtime setting.
+ */
 
 /** Current class prefix. */
 export function getClassPrefix(): string {
-  return classPrefix;
+  return DEFAULT_CLASS_PREFIX;
 }
 
 /** Build a prefixed class name: `cls('slot')` → `if-slot`. */
 export function cls(name: string): string {
-  return `${classPrefix}${name}`;
+  return `${DEFAULT_CLASS_PREFIX}${name}`;
 }
 
 /** Join prefixed class names, skipping falsy entries. */

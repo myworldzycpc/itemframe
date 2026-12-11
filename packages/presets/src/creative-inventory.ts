@@ -108,7 +108,6 @@ import {
   SlotWidget,
   TooltipManager,
   cls,
-  ensureStyles,
   h,
   placeholderIcon,
   plainTextOf,
@@ -119,7 +118,6 @@ import {
   type UiEnvironment,
 } from '@itemframe/ui';
 import { CreativeInventoryModel, type CreativeTab } from './creative.ts';
-import { ensureCreativeStyles } from './creative-styles.ts';
 
 /** Texture id prefix understood by `UiEnvironment.resolveImageUrl`. */
 const TEXTURE_BASE = 'minecraft:gui';
@@ -564,8 +562,6 @@ export function createCreativeInventoryPreset(
    * injected order is deterministic for a page that only ever sees this preset.
    */
   const presetDocument: Document = environment.document ?? document;
-  ensureStyles(presetDocument);
-  ensureCreativeStyles(presetDocument);
 
   // ---------------------------------------------------------------- inventory
   /**

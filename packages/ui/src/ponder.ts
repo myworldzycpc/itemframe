@@ -17,7 +17,6 @@ import { Emitter } from '@itemframe/core';
 import type { ItemStack, TextComponent } from '@itemframe/core';
 import type { Disposable } from '@itemframe/core';
 import { cls, h, prefersReducedMotion } from './dom.ts';
-import { ensureStyles } from './styles.ts';
 import { textElement } from './text.ts';
 import { Modal, createButton } from './widgets.ts';
 import type { IconHandle, UiEnvironment } from './types.ts';
@@ -112,7 +111,6 @@ export class PonderPlayer implements Disposable {
   open(): void {
     if (this.modal) return;
     const doc = this.environment.document ?? document;
-    ensureStyles(doc);
 
     const body = h('div', { className: cls('ponder') });
 

@@ -110,10 +110,6 @@ export {
   type CreativePickAction,
 } from './creative-inventory.ts';
 
-// Preset stylesheets ----------------------------------------------------------
-export { CREATIVE_STYLES_KEY, creativeCss, ensureCreativeStyles } from './creative-styles.ts';
-export { RECIPE_BOOK_STYLES_KEY, ensureRecipeBookStyles } from './recipe-book-styles.ts';
-export { injectPresetStyles, removePresetStyles } from './preset-styles.ts';
 
 // Recipe book preset ----------------------------------------------------------
 export {

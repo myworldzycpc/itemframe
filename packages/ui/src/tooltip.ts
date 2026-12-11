@@ -20,7 +20,6 @@ import {
   type TextComponent,
 } from '@itemframe/core';
 import { cls, clsx, h, removeElement } from './dom.ts';
-import { ensureStyles } from './styles.ts';
 import { textElement } from './text.ts';
 import type { TooltipOptions } from './types.ts';
 import type { HoldPonderSegment } from './hold.ts';
@@ -49,7 +48,6 @@ export class TooltipController {
   constructor(options: TooltipOptions & { doc?: Document } = {}) {
     this.doc = options.doc ?? document;
     this.options = options;
-    ensureStyles(this.doc);
   }
 
   /** True while a tooltip is on screen. */

@@ -14,7 +14,6 @@
  */
 
 import { cls, h } from './dom.ts';
-import { ensureStyles } from './styles.ts';
 import type { Disposable } from '@itemframe/core';
 import { removeElement } from './dom.ts';
 
@@ -59,7 +58,6 @@ export class GuiLayer implements Disposable {
 
   constructor(options: GuiLayerOptions) {
     this.doc = options.document ?? document;
-    ensureStyles(this.doc);
     this.width = Math.max(1, options.width);
     this.height = Math.max(1, options.height);
     this.currentScale = Number.isFinite(options.scale) && options.scale! > 0 ? options.scale! : 1;

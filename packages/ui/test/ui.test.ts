@@ -1,4 +1,5 @@
 import { after, before, describe, it } from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 
 import { installDom, type FakeDocument } from './dom-shim.ts';
@@ -12,13 +13,14 @@ import {
   TooltipController,
   cls,
   clsx,
+  getClassPrefix,
   createButton,
   createPonderScene,
-  ensureStyles,
   h,
   mergePlacements,
   plainTextOf,
-  setClassPrefix,
+  injectStylesheet,
+  removeStylesheet,
   textToFragment,
 } from '../src/index.ts';
 import type { ScreenDefinition } from '../src/types.ts';
@@ -62,10 +64,9 @@ describe('class names', () => {
     assert.equal(clsx('a', null, undefined), 'if-a');
   });
 
-  it('honours a custom prefix', () => {
-    setClassPrefix('mc-');
-    assert.equal(cls('slot'), 'mc-slot');
-    setClassPrefix('if-');
+  it('keeps the prefix fixed: the static stylesheet is written against it', () => {
+    assert.equal(getClassPrefix(), 'if-');
+    assert.equal(cls('slot'), 'if-slot');
   });
 });
 
@@ -122,14 +123,31 @@ describe('text rendering', () => {
   });
 });
 
-describe('stylesheet injection', () => {
-  it('injects exactly once and scopes rules in a layer', () => {
-    ensureStyles(dom as unknown as Document);
-    ensureStyles(dom as unknown as Document);
-    const styles = dom.querySelectorAll('style');
+describe('stylesheet distribution', () => {
+  /** The stylesheet the package publishes as `@itemframe/ui/style.css`. */
+  const SHIPPED_CSS = readFileSync(new URL('../src/itemframe.css', import.meta.url), 'utf8');
+
+  it('ships a static stylesheet with the expected rules', () => {
+    assert.ok(SHIPPED_CSS.includes('@layer itemframe'), 'rules join the overridable layer');
+    assert.ok(SHIPPED_CSS.includes('.if-slot'));
+    assert.ok(SHIPPED_CSS.includes('.if-preset'));
+    // A static file cannot contain template placeholders.
+    assert.ok(!SHIPPED_CSS.includes('$' + '{'), 'no template placeholders leaked into the CSS');
+  });
+
+  it('attaches a fetched stylesheet once per key', () => {
+    // Hosts without a bundler fetch the file and hand it to the helper.
+    injectStylesheet(dom as unknown as Document, SHIPPED_CSS, 'test-ui');
+    injectStylesheet(dom as unknown as Document, SHIPPED_CSS, 'test-ui');
+    const styles = dom.querySelectorAll('style[data-itemframe-styles="test-ui"]');
     assert.equal(styles.length, 1);
-    assert.ok(styles[0].textContent.includes('@layer itemframe'));
-    assert.ok(styles[0].textContent.includes('.if-slot'));
+    removeStylesheet(dom as unknown as Document, 'test-ui');
+    assert.equal(dom.querySelectorAll('style[data-itemframe-styles="test-ui"]').length, 0);
+  });
+
+  it('uses a fixed class prefix so the static selectors apply', () => {
+    assert.equal(cls('slot'), 'if-slot');
+    assert.equal(getClassPrefix(), 'if-');
   });
 });
 

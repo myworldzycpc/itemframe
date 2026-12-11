@@ -13,7 +13,6 @@
 
 import { getDeclaredMaxStackSize, type ItemStack } from '@itemframe/core';
 import { cls, h, removeElement } from './dom.ts';
-import { ensureStyles } from './styles.ts';
 import { SlotWidget, type SlotWidgetOptions } from './slot-widget.ts';
 import { textElement } from './text.ts';
 import type {
@@ -86,7 +85,6 @@ export class ScreenView {
 
   constructor(options: ScreenViewOptions) {
     const doc = options.environment?.document ?? document;
-    ensureStyles(doc);
     this.definition = options.definition;
     this.environment = options.environment ?? {};
     this.getStack = options.getStack ?? (() => null);

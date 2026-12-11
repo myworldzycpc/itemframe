@@ -78,7 +78,6 @@ import {
 } from '@itemframe/ui';
 
 import { RecipeBookModel, inferRecipeGrid } from './recipe-book.ts';
-import { ensureRecipeBookStyles } from './recipe-book-styles.ts';
 
 // --------------------------------------------------------------- geometry
 
@@ -971,7 +970,6 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
 
   // Inject the preset's stylesheet before anything is created: every class the
   // book emits below is defined there, and nothing is styled inline.
-  ensureRecipeBookStyles(doc);
 
   const root = doc.createElement('div');
   // `.if-preset` is the marker class every preset root carries (the shared

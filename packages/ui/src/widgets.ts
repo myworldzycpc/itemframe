@@ -12,7 +12,6 @@
 import type { ItemStack, TextComponent } from '@itemframe/core';
 import type { Disposable } from '@itemframe/core';
 import { cls, h, removeElement } from './dom.ts';
-import { ensureStyles } from './styles.ts';
 import { textElement } from './text.ts';
 import type { IconFactory, IconHandle, UiEnvironment } from './types.ts';
 
@@ -30,7 +29,6 @@ export interface ButtonOptions {
 /** A vanilla-looking button. */
 export function createButton(options: ButtonOptions): HTMLButtonElement {
   const doc = options.environment?.document ?? document;
-  ensureStyles(doc);
   const el = h('button', {
     className: cls('button'),
     attrs: { type: 'button', disabled: options.disabled ?? false, title: options.title ?? null },
@@ -73,7 +71,6 @@ export class SearchBox implements Disposable {
 
   constructor(options: SearchBoxOptions = {}) {
     const doc = options.environment?.document ?? document;
-    ensureStyles(doc);
     this.onChange = options.onChange ?? (() => {});
     this.el = h('input', {
       className: cls('search'),
@@ -167,7 +164,6 @@ export class Pagination implements Disposable {
 
   constructor(options: PaginationOptions) {
     const doc = options.environment?.document ?? document;
-    ensureStyles(doc);
     this.onChange = options.onPageChange;
     this.currentPage = Math.max(0, options.page ?? 0);
     this.maxPageValue = Math.max(0, options.maxPage ?? 0);
@@ -265,7 +261,6 @@ export class TabBar implements Disposable {
 
   constructor(options: TabBarOptions) {
     const doc = options.environment?.document ?? document;
-    ensureStyles(doc);
     this.onChange = options.onChange;
     this.activeId = options.active ?? options.tabs[0]?.id ?? null;
     this.el = h('div', { className: cls('tab-bar'), attrs: { role: 'tablist' } });
@@ -366,7 +361,6 @@ export class Modal implements Disposable {
 
   constructor(options: ModalOptions) {
     this.doc = options.environment?.document ?? document;
-    ensureStyles(this.doc);
 
     const previous = Modal.activeByDocument.get(this.doc);
     if (previous && previous !== this) previous.close();

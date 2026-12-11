@@ -12,9 +12,14 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./style.css": "./dist/presets.css"
   },
-  "files": ["dist", "src", "README.md"],
+  "files": [
+    "dist",
+    "src",
+    "README.md"
+  ],
   "scripts": {
     "build": "tsc -b",
     "test": "node --conditions=source --test test"
@@ -27,5 +32,6 @@
   },
   "engines": {
     "node": ">=22.6"
-  }
+  },
+  "build": "tsc -b"
 }
