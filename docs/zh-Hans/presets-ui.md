@@ -51,7 +51,7 @@ creative.menu.cursor.stack;                   // 玩家携带的东西
 
 | 成员 | 含义 |
 |---|---|
-| `el` | 根元素，已按当前缩放定好尺寸 |
+| `el` | 根元素；CSS 按 `--if-scale` 预留 `195×216 × --if-scale` 的占位 |
 | `model` | `CreativeInventoryModel`；可用 `tab`、`page`、`setTab`、`setPage`、`setQuery` |
 | `menu` | 决定每次点击含义的 `Menu`；用 `menu.cursor` 读取携带的堆叠 |
 | `inventory` | 快捷栏/生存行背后的玩家物品栏（传入时为宿主实例） |
@@ -62,7 +62,7 @@ creative.menu.cursor.stack;                   // 玩家携带的东西
 
 ### 布局
 
-`CREATIVE_LAYOUT`（以模块 `LAYOUT` 的别名导出）就是原 `styles.css` 里的精确网格，每一组都注明了来源规则；下面每个数字都是 scale 1 下的编写像素。
+`CREATIVE_LAYOUT`（以模块 `LAYOUT` 的别名导出）就是原 `styles.css` 里的精确网格，每一组都注明了来源规则；下面每个数字都是 scale 1 下的编写像素。运行时把这些数字作为每个部件的自定义属性发布（`--if-x`、`--if-y`、`--if-w`、`--if-h`、`--if-texture`）；盒子本身位于注入样式表的 `.if-preset-creative__*` 规则中。
 
 | 部件 | 几何 |
 |---|---|
@@ -193,7 +193,7 @@ const book = createRecipeBookPreset({
 
 | 成员 | 含义 |
 |---|---|
-| `el` | 根元素，编写尺寸 147×166，作为一个整体 `transform: scale()` |
+| `el` | 根元素；由 CSS 预留缩放后的 `147×166` 占位（`calc(147px * var(--if-scale))`），内层 `__book` 元素持有变换 |
 | `model` | `RecipeBookModel`；用它来 `placeInto`、`select`、`setCategory`、`setQuery` |
 | `setScale(scale)` | 重新缩放；忽略非有限/非正值 |
 | `fitTo(container, maxScale = 4)` | 适配书，夹紧到 `0.25 … maxScale` |
@@ -204,7 +204,7 @@ const book = createRecipeBookPreset({
 
 ### 布局
 
-每个编写坐标都在私有的 `LAYOUT` 表里，并注明它来自原 CSS 规则或 `recipe-book-view.js` 的哪一行，因此这个移植版可以与源页面逐项对比，而不是靠信任。
+每个编写坐标都在私有的 `LAYOUT` 表里，并注明它来自原 CSS 规则或 `recipe-book-view.js` 的哪一行，因此这个移植版可以与源页面逐项对比，而不是靠信任。与创造菜单一样，运行时把几何数据发布为自定义属性（`--if-x`、`--if-y`、`--if-w`、`--if-h`、`--if-tab-index`、`--if-texture`、`--if-filter-texture` 等），由 `.if-preset-recipe-book__*` 规则负责具体像素。
 
 | 部件 | 几何 | 来源 |
 |---|---|---|
@@ -248,6 +248,61 @@ const book = createRecipeBookPreset({
 - **熔炉快捷按钮已移除。** 旧重写版在面板右下角画了一个 24×24 按钮；原站没有这条规则，因此预设不再渲染它。`onOpenFurnace` 仅为 API 兼容而接受——打开熔炉现在是宿主的职责。
 - **悬停精灵取决于资源包。** 预设优先使用真正的 26.4 `*_highlighted` 精灵，旧资源包上回退到 `brightness()`；标签页悬停从来没有高亮精灵，始终使用亮度滤镜。
 - 五个中文标签是原站参照；传入 `tabs` 可改名。
+
+## 样式预设
+
+两个面板都自带样式表。规则沿用 `@itemframe/ui` 的同一契约（见[样式契约](ui.md#样式契约)）：视觉规则位于 `@layer itemframe`，JS 提供只有它知道的取值的自定义属性（坐标、解析后的精灵 URL、滚动条移动量、标签页翻页），并用类/data 属性表示状态（`data-visible`、`aria-selected`、`[disabled]`、`data-locked`、`data-hovered`、`data-highlight` 等）。旧的 `style.left` / `style.width` / `style.backgroundImage` 内联写入已经移除，因此页面只要在库之后加载一张样式表，就能重设或换肤任何部件。
+
+### 注入
+
+每个预设按 document 注入一次 CSS，并以 `data-itemframe-preset` 属性为键：
+
+| 导出 | 用途 |
+|---|---|
+| `injectPresetStyles(doc, key, css)` | 只追加一次 `<style data-itemframe-preset="key">`；可重复调用（键集合按 document 记录） |
+| `removePresetStyles(doc, key)` | 移除该 `<style>` 并忘掉键——用于热重载，以及 `setClassPrefix` 之后重新注入 |
+| `ensureCreativeStyles(doc)` | 注入创造栏样式表；由预设在内部调用 |
+| `ensureRecipeBookStyles(doc)` | 注入配方书样式表；由预设在内部调用 |
+| `creativeCss()` | 用当前类前缀构建创造栏 CSS 文本 |
+| `CREATIVE_STYLES_KEY` | `'creative-inventory'`——`data-itemframe-preset` 的取值 |
+| `RECIPE_BOOK_STYLES_KEY` | `'recipe-book'` |
+
+CSS 文本会在每次 `ensure*Styles` 调用时重建，因此会使用当前类前缀。如果预设挂载后前缀发生变化，先移除旧样式表（`removePresetStyles(doc, CREATIVE_STYLES_KEY)`），再调用对应的 `ensure*Styles` 重新注入。这也是热重载路径：移除带键的样式表，重新 ensure，新规则文本就会被注入。
+
+### 类命名
+
+每个面板一个 BEM 块，所有选择器都限定在块内：
+
+| 块 | 部件 |
+|---|---|
+| `.if-preset-creative` | `__layer`、`__shell`、`__pager`、`__page-label`、`__page-button`、`__stage`、`__panel`、`__title`、`__search`、`__grid`、`__main`、`__hotbar`、`__tab`、`__tab-icon`、`__scroller`、`__scroller-handle`、`__slot`、`__slot-highlight`、`__lock`、`__destroy` |
+| `.if-preset-recipe-book` | `__book`、`__background`、`__icon-fallback`、`__tabs`、`__tab`、`__tab-icon`、`__search`、`__filter`、`__grid`、`__recipe`、`__recipe-icon`、`__recipe-count`、`__pager`、`__page-button`、`__page-label`、`__alternatives`、`__alternatives-option`、`__alternatives-grid`、`__alternatives-cell` |
+
+两个根节点还带有共享的 `.if-preset` 标记类；配方书设置 `data-preset="recipe-book"`，创造栏根节点是 `.if-preset-creative`。创造栏的部件规则是两级类（`.if-preset-creative .if-preset-creative__panel`），因此能压过共享 UI 样式表的单类规则；配方书部件则是各自块内唯一命名的单类元素。
+
+### 覆盖
+
+```css
+/* 替换仅可合成过滤按钮的图片。预设把默认 URL 作为自定义属性写在书根节点上；
+   在按钮上声明会压过继承来的值，不需要 !important。 */
+.if-preset-recipe-book__filter {
+  --if-filter-texture: url("/packs/my-flame.png");
+  --if-filter-texture-highlighted: url("/packs/my-flame-hovered.png");
+}
+
+/* 替换创造栏面板图集。URL 通过 --if-texture 到达；这条规则替换声明，保留变量默认值。 */
+.if-preset-creative__panel {
+  background-image: url("/packs/my-panel.png");
+  background-size: 512px 512px;
+}
+
+/* 移动配方书标签页。运行时写的是 --if-x，不是 left，因此 left 会胜出。 */
+.if-preset-recipe-book__tab {
+  left: -24px;
+}
+```
+
+运行时用 `--if-x`/`--if-y` 定位部件、用 `--if-w`/`--if-h` 设置尺寸。当这类变量内联写在同一个元素上时，覆盖规则计算出的属性（`left`、`width`、`background-image`）而不是变量——页面设置的变量压不过内联自定义属性。同理，缩放应通过 JS 驱动（`scale` 选项、`setScale`、`fitTo`），而不是 CSS。
 
 ## 另见
 

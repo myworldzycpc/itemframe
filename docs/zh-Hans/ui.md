@@ -4,7 +4,7 @@
 
 分层方式与原版一致：`@itemframe/inventory` 的 `Menu` 决定点击*意味着什么*（包括物品选择槽和销毁槽），这个包决定它*看起来怎样*。槽位是控件，不是物品栏访问器；浮动层是 document 级单例，而不是每个绑定各一份。
 
-界面即数据；`ScreenDefinition` 的词汇表和原版界面见 [presets.md](presets.md)。本页讲组合与交互：多个界面共用一套缩放、槽位控件、进度挂件、共享浮动层、字体，以及思索/模态框挂件。
+界面即数据；`ScreenDefinition` 的词汇表和原版界面见 [presets.md](presets.md)。本页讲组合与交互：多个界面共用一套缩放、槽位控件、进度挂件、共享浮动层、字体、思索/模态框挂件，以及每个视觉取值都要经过的 CSS 契约。
 
 ## UiEnvironment
 
@@ -22,7 +22,7 @@
 
 ## ScreenView
 
-`ScreenView` 把定义变成 `el`：尺寸为 `width × scale` 乘 `height × scale`，编写尺寸的 176×166 网格在 `gui` 中，每个槽位和挂件都按 GUI 像素定位。它从不修改物品栏状态：`getStack` 在每次 `refresh()` 时读取。
+`ScreenView` 把定义变成 `el`：它的缩放后占位由 CSS 根据 `--if-screen-w` / `--if-screen-h` 和 `--if-scale` 计算，编写尺寸的 176×166 网格在 `gui` 中，每个槽位和挂件都按 GUI 像素定位。它从不修改物品栏状态：`getStack` 在每次 `refresh()` 时读取。
 
 ```ts
 import { ScreenView } from '@itemframe/ui';
@@ -61,7 +61,7 @@ const view = new ScreenView({
 
 | 成员 | 含义 |
 |---|---|
-| `el` / `gui` | 外框（`width × scale`）和编写尺寸层（`width × height`） |
+| `el` / `gui` | 外层元素，尺寸由 CSS 计算为 `calc(--if-screen-w × --if-scale)` × `calc(--if-screen-h × --if-scale)`；以及编写尺寸的 `--if-screen-w × --if-screen-h` 层，由 `--if-scale` 变换 |
 | `definition` | 构建此视图所用的定义 |
 | `slotElements` / `widgetElements` | `Map<id, HTMLElement>`，供宿主管理自绘 UI |
 | `currentScale` | 当前有效缩放 |
@@ -80,7 +80,7 @@ const view = new ScreenView({
 
 ### 进度挂件（progress）
 
-`progress` 挂件是一条裁剪精灵进度条——内置使用者是熔炉火焰和烹饪箭头。原版是**裁剪**这些精灵而不是拉伸它们，因此编写的框保持不变，只有可见的那一片在变。
+`progress` 挂件是一条裁剪精灵进度条——内置使用者是熔炉火焰和烹饪箭头。原版是**裁剪**这些精灵而不是拉伸它们，因此编写的框保持不变，只有可见的那一片在变。填充量是 CSS 变量，而不是 JS 写入的 width/height：`setProgress` 写入 `--if-progress`（`0…1`，无单位），挂件带有 `data-direction`，由样式表计算可见切片——`right` 用 `width: calc(var(--if-progress, 0) * var(--if-w, 16px))`，`up` 用 `height: calc(var(--if-progress, 0) * var(--if-h, 16px))` 并配合 `background-position: 0 100%`。修改编写的 `--if-w`/`--if-h` 仍然会移动这个框；精灵是裁剪，绝不缩放。
 
 ```ts
 import type { ScreenDefinition } from '@itemframe/ui';
@@ -107,7 +107,7 @@ view.progress('kiln.cook');          // 0（初始值；未知 id 返回 null）
 | `id` | `setProgress` / `progress` / `widget` 查找用 |
 | `x`、`y`、`width`、`height` | 编写的框；精灵按这个尺寸绘制 |
 | `texture` | 通过 `resolveImageUrl` 解析的精灵 id；缺失时产生 `ui/missing-background` |
-| `direction` | `'up'` 从底部生长（高度变小、顶部下移）；`'right'` 从左侧生长（宽度变小） |
+| `direction` | 写入 `data-direction`：`'up'` 从底部生长（可见高度为 `--if-progress × height`，锚定底部）；`'right'` 从左侧生长（可见宽度为 `--if-progress × width`） |
 
 `setProgress(id, value)` 会夹紧：`value` 被强制到 `0…1`，非有限值变为 `0`，因此帧间隔一次跳过多个 tick 的宿主会显示满/空，而不是弹回上一次的界内值。未知 id 是无操作。精灵纹理加载完成后会重新应用这个值，因此第一帧里设置的进度不会丢失。`progress(id)` 返回保存的比例，未知 id 返回 `null`。`createFurnacePreset` 在每次 `tick` 时用 `burnTime / burnTotal` 驱动 `furnace.lit`、用 `cookProgress / cookTotal` 驱动 `furnace.cook`。
 
@@ -191,8 +191,8 @@ layer.fitTo(container);                      // 返回实际使用的缩放
 | `scale` | 初始缩放，默认 `1` |
 | `parts` | 初始 `{ el, x, y }[]` |
 | `document` | 创建元素所用的 document |
-| `el` | 外层元素，尺寸为 `width × scale` 乘 `height × scale` |
-| `layer` | 内层编写层，`width × height`，由 `scale` 变换 |
+| `el` | 外层元素；占位由 CSS 计算为 `calc(var(--if-layer-w) * var(--if-scale))` × `calc(var(--if-layer-h) * var(--if-scale))` |
+| `layer` | 内层编写层，`var(--if-layer-w)` × `var(--if-layer-h)`，由 `--if-scale` 变换 |
 | `scale`（getter） | 当前统一缩放 |
 | `add({ el, x, y })` | 绝对定位；对同一元素再次 add 会移动它 |
 | `remove(el)` | 摘掉一个部件，保留图层 |
@@ -200,9 +200,11 @@ layer.fitTo(container);                      // 返回实际使用的缩放
 | `fitTo(container, maxScale = 4)` | 适配编写的框，夹紧到 `0.25 … maxScale` |
 | `dispose()` | 移除外层元素；不释放部件 |
 
+图层在外层元素上写入 `--if-layer-w`、`--if-layer-h` 和 `--if-scale`；样式表据此同时得到缩放后的占位和内层 `transform: scale()`，因此在普通文档流里，图层占据的正是它实际绘制的面积。`setScale` 只更新变量。
+
 三条规则让组合表现得像一个 GUI：
 
-1. **处处是编写像素。** 部件保留 176×166 风格的坐标。图层持有唯一的 `scale()`，添加部件永远不必重算其他部件。
+1. **处处是编写像素。** 部件保留 176×166 风格的坐标。图层持有唯一的 `scale()`，添加部件永远不必重算其他部件；外层占位由 CSS 按 `--if-layer-w/h × --if-scale` 计算，因此图层仍然参与普通文档流。
 2. **界面以 scale 1 创建。** 在 2× 图层里创建一个 scale 3 的 `ScreenView` 会得到 6×。省略 environment/preset 选项里的 `scale`，交给图层缩放 `view.el`。
 3. **把外层缩放告诉绑定层。** 手持物品和工具提示是视口定位的，因此 `SlotBindingOptions.getScale`（由 `ScreenPresetOptions.getScale` 转发）把 `layer.scale` 喂给它们。没有它，它们会停留在视图自己的（1×）缩放，显得很小。
 
@@ -292,6 +294,8 @@ attachment.dispose();       // 释放这个绑定的声明
 
 该层 fixed 定位在 `document.body` 上而不是界面里，因此可以跟着指针移动到 GUI 之外；它携带 `if-root` 类，因此能在任何界面根之外继承调色板变量；在 `count > 1` 时于 `if-held-count` 中显示数量（原版会隐藏 `1`）；数量元素是常驻子节点，因此即使宿主没有图标渲染器也能报告携带数量。
 
+位置和缩放都是变量（`--if-held-x`、`--if-held-y`、`--if-held-scale`）：`move()` 和 `setScale()` 只写入它们，由样式表应用 `translate(...) scale(...)`。可见性是 `data-visible` 属性——`data-visible="false"` 由 CSS 规则隐藏，而不是内联 `display: none`。
+
 它消除的 bug 很具体：旧的“每个物品栏一份”实现为每个绑定创建一个层，于是在熔炉覆盖层之上拿起物品会产生两个 `.if-held-layer` 元素——同一个堆叠被画了两遍。现在每个 document 恰好一层，第二个绑定会附到同一个光标上，而不是增加第二个镜像。
 
 ### 工具提示（`TooltipManager`）
@@ -360,7 +364,7 @@ tooltip.hide();
 | `maxWidth` | 最大宽度（CSS 像素），默认 `240` |
 | `showIcons` | 以 16 px 内联绘制物品图标 |
 
-`setScale` 存在的原因是原版在 GUI 空间里绘制工具提示：4× 时文字真的会大四倍，而 64 px 槽位图标旁一个固定的 10 px 标签看起来就像 bug。`SlotBinding` 在悬停时按有效缩放调用它。
+`setScale` 存在的原因是原版在 GUI 空间里绘制工具提示：4× 时文字真的会大四倍，而 64 px 槽位图标旁一个固定的 10 px 标签看起来就像 bug。`SlotBinding` 在悬停时按有效缩放调用它。控制器把 `--if-tooltip-x` / `--if-tooltip-y` / `--if-tooltip-scale` 写到 fixed 定位的元素上；`move()` 和 `setScale()` 从不自己写 `left`/`top`/`transform`，因此宿主可以用一条规则平移或缩放工具提示。可见性是 `data-visible`（`"false"` 时隐藏），同样不是内联 `display` 声明。
 
 `setHold` 接收 `HoldPonder` 给出的 `HoldPonderSegment[]`（或任意 `{ index, filled }[]`），绘制一行 flex 格子；已填充的段会带上 `filled` 类。它放在工具提示上而不是单独元素，是因为它必须跟随与文字相同的锚点；是否显示由宿主决定。
 
@@ -465,7 +469,7 @@ modal.close();
 | `content` | 元素，或构造期间调用的工厂函数 |
 | `onClose` | 由 `close()` 调用 |
 | `dismissable` | 点击背景关闭；默认 `true` |
-| `scale` | 面板上的 `transform: scale()`，默认 `1`；背景始终覆盖视口 |
+| `scale` | 写入 `--if-modal-scale`；样式表对面板应用 `transform: scale()`，默认 `1`；背景始终覆盖视口 |
 | `environment` | document 和 locale |
 
 `close()` 是幂等的，并且不依赖全局 `HTMLElement`：焦点通过鸭子类型的 `focus()` 调用恢复，因此在定义了元素但没有 `HTMLElement` 构造函数的 DOM shim（以及测试）里也能关闭模态框。
@@ -507,9 +511,128 @@ resolveFont(fonts, 0x77ff);  // unifont（'矿'）
 
 `UiEnvironment.fonts` 喂给视图拥有的每个渲染器（标题、标签、控件文字），`TextRenderOptions.fonts` 对 `textElement(component, { fonts })` / `textToFragment(component, { fonts })` 做同样的事，`TooltipOptions.fonts` 则用于工具提示。任何地方省略 `fonts` 都会使用 `VANILLA_FONT_STACK`，因此宿主升级后无需配置就能得到分字体阴影。默认 ASCII spec 的 `family` 是 `var(--if-font)` 而不是字面字体列表，因此已有的 `--if-font` 主题继续生效；阴影颜色是 `--if-shadow`。每个生成的 span 还会带上 `data-font="<id>"`，作为测试和宿主样式的稳定钩子。
 
-## 样式与释放
+## 样式契约
 
-`ensureStyles(document)` 每个 document 只注入一次样式表到 `@layer itemframe`；每个类都带 `if-` 前缀（`setClassPrefix` 可在创建第一个元素前修改），每个自定义属性都是 `--if-*`。调色板同时声明在 `.if-root` 和 `:root` 上：前者让宿主给单个界面换肤，后者覆盖挂在 `document.body` 上的浮动层。
+`ensureStyles(document)` 注入的样式表是视觉规则唯一的所在。凡是页面可以改的东西——位置、尺寸、缩放、背景、可见性——运行时都不写内联*声明*：运行时只写**自定义属性**（只有它知道的取值：编写坐标、解析后的精灵 URL、GUI 缩放、进度比例）以及表示状态的**类 / data 属性**。样式表读取这些值：
+
+| 运行时写入 | 样式表负责 |
+|---|---|
+| `style.setProperty('--if-x', '8px')` | `left: var(--if-x, 0px)` |
+| `style.setProperty('--if-texture', 'url("…")')` | `background-image: var(--if-texture, none)` |
+| `element.dataset.visible = 'false'` | `[data-visible="false"] { display: none }` |
+| `element.classList.toggle('is-hover', on)` | `.is-hover > … { display: block }` |
+
+样式表位于 `@layer itemframe`，每个类都带前缀（默认 `if-`；`setClassPrefix` 可在创建第一个元素之前修改）。未分层的宿主 CSS 优先于所有分层规则，因此页面可以覆盖任何规则，既不用玩优先级，也不用 `!important`——这就是下面的覆盖方式。
+
+### 变量表
+
+每个运行时会变的值都是自定义属性。核心集合：
+
+| 变量 | 写入方 | 读取为 |
+|---|---|---|
+| `--if-x`、`--if-y` | `SlotWidget`、`ScreenView` 的挂件、`GuiLayer.add`、预设界面装饰 | 编写像素的 `left`/`top` |
+| `--if-w`、`--if-h` | 槽位/挂件/部件代码、预设界面装饰 | 编写宽高；同时也是 `background-size` 的裁剪框 |
+| `--if-screen-w`、`--if-screen-h` | `ScreenView` 从 `ScreenDefinition.size` 取得（默认 `176`/`166`） | `.if-screen` 的占位和 `.if-gui` 的框 |
+| `--if-scale` | `ScreenView`、`GuiLayer`、`Modal`、创造栏与配方书预设 | 唯一的变换倍率；同时是 `.if-screen`/`.if-layer` 占位计算里的倍率 |
+| `--if-texture` | 界面背景、image/progress 挂件、预设界面装饰 | 背景、槽位、标签页或按钮的精灵 URL |
+| `--if-texture-size` | `ScreenView` 从 `ScreenDefinition.textureSize` 取得，或从加载后的图片测量；预设默认 `256px 256px` | 裁剪前的源图集尺寸 |
+| `--if-progress` | `ScreenView.setProgress` | 进度挂件的可见比例 `0…1`（无单位） |
+| `--if-held-x`、`--if-held-y` | `CursorLayer.move` | 携带物品的 fixed 位置（视口像素） |
+| `--if-held-scale` | `CursorLayer.setScale` | 携带物品的缩放 |
+| `--if-tooltip-x`、`--if-tooltip-y` | `TooltipController.move` | 工具提示的 fixed 位置 |
+| `--if-tooltip-scale` | `TooltipController.setScale` | 工具提示缩放 |
+| `--if-modal-scale` | `Modal` | 面板 `transform: scale()` |
+| `--if-layer-w`、`--if-layer-h` | `GuiLayer` | 编写图层尺寸；其占位为 `calc(var(--if-layer-w) * var(--if-scale))` |
+| `--if-icon-size` | `SlotWidget`（`options.size`，默认 `16`） | 图标框；也用于配方书的占位图标 |
+
+预设样式表还会加入自己的变量：
+
+| 变量 | 写入方 | 读取为 |
+|---|---|---|
+| `--if-scroller-top` | 创造栏预设 | 滚动条滑块在编写像素上的移动量 |
+| `--if-tab-index` | 配方书预设 | 标签页索引 → `top: calc(3px + var(--if-tab-index) * 27px)` |
+| `--if-filter-texture`、`--if-filter-texture-highlighted` | 配方书预设 | 仅可合成过滤按钮的图片，普通态和高亮态 |
+| `--if-texture-selected` | 创造栏标签页、配方书标签页 | 选中态的精灵变体 |
+| `--if-texture-hover`、`--if-texture-disabled`、`--if-texture-highlighted` | 创造栏翻页按钮/滚动条、配方书按钮 | 悬停、禁用和高亮精灵变体 |
+| `--if-mini-scale` | 配方书预设 | 备选配方弹窗里 3×3 迷你图标的缩放 |
+
+调色板是另一组变量（`--if-font`、`--if-shadow`、`--if-text`、`--if-text-dim`、`--if-gui-bg`、`--if-gui-border-top`、`--if-gui-border-bottom`、`--if-slot`、`--if-highlight`、`--if-tooltip-bg-1`、`--if-tooltip-bg-2`、`--if-tooltip-border`），同时声明在 `.if-root` 和 `:root` 上：前者让宿主给单个界面换肤，后者覆盖挂在 `document.body` 上的浮动层。
+
+### 覆盖某个界面或预设
+
+每个 `ScreenView` 根节点都带 `.if-root .if-screen .if-preset` 以及 `data-screen="<definition id>"`，因此可以只改一个站点而不影响另一个。运行时写的是自定义属性而不是 `left`/`width`/`background`，所以宿主规则直接在层叠中胜出：
+
+```css
+/* 给熔炉界面的槽位一个更大的盒子，并改暖标题色。 */
+.if-preset[data-screen="minecraft:furnace"] .if-slot {
+  width: 18px;
+  height: 18px;
+}
+.if-preset[data-screen="minecraft:furnace"] .if-title {
+  color: #f2d9a0;
+}
+
+/* 替换界面背景。运行时把 --if-texture 指向解析后的 URL；这条规则替换声明，
+   没有内联 background-image 要对抗。 */
+.if-preset[data-screen="minecraft:furnace"] .if-background {
+  background-image: url("/packs/my-furnace.png");
+}
+
+/* 移动 GuiLayer 里的界面：图层用 --if-x/--if-y 定位，因此覆盖 left/top 不需要 !important。 */
+.if-layer-part[data-screen="minecraft:furnace"] {
+  left: 180px;
+}
+```
+
+默认值从祖先继承的变量，在消费它的元素上声明即可覆盖。配方书的过滤器图片就是典型情况（见 [presets-ui.md](presets-ui.md#样式预设)）：预设把 `--if-filter-texture` 写在书根节点上，因此写在按钮本身上的声明会压过继承来的默认值。
+
+```css
+.if-preset-recipe-book__filter {
+  --if-filter-texture: url("/packs/my-flame.png");
+  --if-filter-texture-highlighted: url("/packs/my-flame-hovered.png");
+}
+```
+
+运行时**写在同一个元素上**的自定义属性属于内联样式，样式表声明无法在不用 `!important` 的情况下压过它；这时改为覆盖规则计算出的属性（用 `width` 而不是 `--if-w`，用 `transform` 而不是 `--if-scale`）。这是层叠规则，不是库的限制：取值仍然只通过变量到达，而视觉决策（用哪个属性、哪个选择器、默认值是什么）仍然留在 CSS 里。
+
+为什么这比旧模型好：当 JS 写 `style.left`、`style.width`、`style.backgroundImage` 时，宿主样式表在考虑优先级之前就已经输了——只有 `!important` 能赢，而它又会压过*所有*规则，包括页面想保留的那些。现在同样的值通过自定义属性传递：页面覆盖一条选择器即可，两个页面可以把同一个界面样式成不同样子，而且不用打补丁或 fork JS。
+
+### 缩放后的占位
+
+缩放后的界面仍然要占据它实际绘制的空间。`.if-screen`（以及 `GuiLayer` 的 `.if-layer`）这样计算外层盒子：
+
+```css
+width: calc(var(--if-screen-w, 176px) * var(--if-scale, 1));
+height: calc(var(--if-screen-h, 166px) * var(--if-scale, 1));
+```
+
+内层 `.if-gui` 保留编写尺寸的框，并以 `transform-origin: 0 0` 应用 `transform: scale(var(--if-scale, 1))`。CSS 变换不会改变元素的布局尺寸，因此没有这段 calc，界面会按 1× 参与布局，缩放一旦大于 1 就会和后面的内容重叠。有了它，预设可以在任意缩放下参与普通文档流：两个界面可以堆叠，界面放在段落后能保持距离，容器也能用普通 CSS 居中。`ScreenView.setScale` 只写 `--if-scale`；几何由样式表推导。
+
+### 状态钩子
+
+状态用类和 data 属性表达，而不是内联样式，因此 CSS 也能表达浏览器更擅长的状态：
+
+| 钩子 | 使用者 |
+|---|---|
+| `data-visible="true" \| "false"` | 手持层、工具提示、创造栏的网格/主物品栏/搜索/滚动条/标签页、配方书弹窗 |
+| `aria-selected="true"` | 标签页（选择精灵变体） |
+| `data-locked`、`data-enabled`、`data-hovered`、`data-highlight`、`data-border`、`data-frame`、`data-sprite` | 预设界面装饰 |
+| `[disabled]`、`:hover`、`:focus-visible` | 原生交互状态 |
+| `.is-hover` | 创造栏槽位上的显式悬停钩子 |
+
+隐藏浮动层是由 `data-visible="false"` 触发的样式表规则，而不是控制器写入的 `display: none`。
+
+### 预设样式表
+
+预设沿用同一契约，而不是内联声明。`@itemframe/presets` 通过 `injectPresetStyles(doc, key, css)` 为每个面板按 document 注入一次 CSS（以 `data-itemframe-preset` 属性为键），导出 `ensureCreativeStyles` / `ensureRecipeBookStyles`，并为每个面板使用一个 BEM 块（`.if-preset-creative__*`、`.if-preset-recipe-book__*`）。`removePresetStyles(doc, key)` 用于热重载时移除单个样式表。键、变量和示例见 [presets-ui.md](presets-ui.md#样式预设)。
+
+### 仍然内联的部分
+
+少数内容级写入刻意没有变量化：文本片段带有内联 `font-family` / `text-shadow`（以及组件要求的 `color`），因为字体栈按码点选择（见[字体](#字体)）；没有宿主 `IconFactory` 时的占位图标会内联设置自身尺寸，`SearchBox` 的配置宽度和 `TabBar` 的换行也是如此。这些是渲染器/内容内部实现，而不是 `ScreenDefinition` 或预设面板定义的界面装饰——后者的位置、尺寸、缩放、精灵和可见性全部来自样式表。还有两处界面级兜底是内联的：`custom` 挂件的元素（内容归宿主所有，因此运行时用 `style.position`/`left`/`top` 定位它），以及界面未声明 `texture` 时绘制的纯灰网格（给它一个纹理，就能通过 `--if-texture` 重设背景）。
+
+## 释放
+
+`ensureStyles(document)` 是幂等的，`removeStyles(document)` 会移除注入的样式表，用于测试和热重载。
 
 | 对象 | `dispose()` 效果 |
 |---|---|

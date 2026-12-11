@@ -15,7 +15,8 @@ are document-wide singletons, not per-binding ones.
 Screens are data; see [presets.md](presets.md) for the `ScreenDefinition`
 vocabulary and the vanilla screens. This page covers composition and interaction:
 one scaled unit for several screens, slot widgets, progress widgets, the shared
-floating layers, fonts, and the ponder/modal widgets.
+floating layers, fonts, the ponder/modal widgets, and the CSS contract every
+visual value goes through.
 
 ## UiEnvironment
 
@@ -34,10 +35,10 @@ nothing but a `document`.
 
 ## ScreenView
 
-`ScreenView` turns a definition into an `el` that is sized `width × scale`
-by `height × scale`, with the authored 176×166 grid in `gui` and every slot and
-widget positioned in GUI pixels. It never mutates inventory state: `getStack` is
-read on every `refresh()`.
+`ScreenView` turns a definition into an `el` whose scaled footprint is computed
+by CSS from `--if-screen-w` / `--if-screen-h` and `--if-scale`, with the authored
+176×166 grid in `gui` and every slot and widget positioned in GUI pixels. It
+never mutates inventory state: `getStack` is read on every `refresh()`.
 
 ```ts
 import { ScreenView } from '@itemframe/ui';
@@ -78,7 +79,7 @@ const view = new ScreenView({
 
 | Member | Meaning |
 |---|---|
-| `el` / `gui` | outer box (`width × scale`) and authored layer (`width × height`) |
+| `el` / `gui` | outer element sized `calc(--if-screen-w × --if-scale)` × `calc(--if-screen-h × --if-scale)`, and the authored `--if-screen-w × --if-screen-h` layer transformed by `--if-scale` |
 | `definition` | the definition this view was built from |
 | `slotElements` / `widgetElements` | `Map<id, HTMLElement>` for host-managed chrome |
 | `currentScale` | effective scale |
@@ -103,7 +104,14 @@ host without a `SlotBinding` can still register
 
 A `progress` widget is a cropped sprite bar — the furnace flame and cook arrow
 are the built-in users. Vanilla crops these sprites instead of stretching them,
-so the authored box stays fixed and only the visible slice changes.
+so the authored box stays fixed and only the visible slice changes. The fill is a
+CSS variable, not a width/height written from JS: `setProgress` writes
+`--if-progress` (`0…1`, unitless), the widget carries `data-direction`, and the
+stylesheet computes the visible slice — `width: calc(var(--if-progress, 0) *
+var(--if-w, 16px))` for `right`, `height: calc(var(--if-progress, 0) *
+var(--if-h, 16px))` with `background-position: 0 100%` for `up`. Setting the
+authored `--if-w`/`--if-h` still moves the box; the sprite is cropped, never
+scaled.
 
 ```ts
 import type { ScreenDefinition } from '@itemframe/ui';
@@ -130,7 +138,7 @@ view.progress('kiln.cook');          // 0 (initial value; null for an unknown id
 | `id` | looks up the widget for `setProgress` / `progress` / `widget` |
 | `x`, `y`, `width`, `height` | authored box; the sprite is drawn at this size |
 | `texture` | sprite id resolved through `resolveImageUrl`; missing → `ui/missing-background` |
-| `direction` | `'up'` grows from the bottom (height shrinks, top moves down); `'right'` grows from the left (width shrinks) |
+| `direction` | written to `data-direction`: `'up'` grows from the bottom (the visible height is `--if-progress × height`, anchored to the bottom); `'right'` grows from the left (the visible width is `--if-progress × width`) |
 
 `setProgress(id, value)` clamps: `value` is forced into `0…1` and a non-finite
 value becomes `0`, so a host whose frame delta jumps several ticks still shows
@@ -231,8 +239,8 @@ layer.fitTo(container);                      // returns the scale used
 | `scale` | initial scale, default `1` |
 | `parts` | initial `{ el, x, y }[]` |
 | `document` | document to create elements in |
-| `el` | outer element, sized `width × scale` by `height × scale` |
-| `layer` | inner authored layer, `width × height`, transformed by `scale` |
+| `el` | outer element; its footprint is computed by CSS as `calc(var(--if-layer-w) * var(--if-scale))` × `calc(var(--if-layer-h) * var(--if-scale))` |
+| `layer` | inner authored layer, `var(--if-layer-w)` × `var(--if-layer-h)`, transformed by `--if-scale` |
 | `scale` (getter) | current unified scale |
 | `add({ el, x, y })` | position absolutely; re-adding the same element moves it |
 | `remove(el)` | detach one part, keep the layer |
@@ -240,10 +248,17 @@ layer.fitTo(container);                      // returns the scale used
 | `fitTo(container, maxScale = 4)` | fit the authored box, clamped to `0.25 … maxScale` |
 | `dispose()` | remove the outer element; parts are not disposed |
 
+The layer writes `--if-layer-w`, `--if-layer-h` and `--if-scale` on its outer
+element; the stylesheet derives both the scaled footprint and the inner
+`transform: scale()`, so a layer occupies exactly the area it paints in normal
+document flow. `setScale` only updates the variable.
+
 Three rules make the composition behave like one GUI:
 
 1. **Authored pixels everywhere.** Parts keep 176×166-style coordinates. The
-   layer owns the only `scale()`, so adding a part never recomputes another.
+   layer owns the only `scale()`, so adding a part never recomputes another; the
+   outer footprint is computed by CSS from `--if-layer-w/h × --if-scale`, so the
+   layer still participates in normal document flow.
 2. **Screens at scale 1.** A `ScreenView` created at scale 3 inside a 2× layer
    would be 6×. Omit `scale` from the environment/preset options and let the
    layer scale `view.el`.
@@ -360,6 +375,11 @@ palette variables outside any screen root; it shows its count in `if-held-count`
 when `count > 1` (vanilla hides `1`); and the count element is a permanent child,
 so a host without an icon renderer still reports the carried amount.
 
+Position and scale are variables (`--if-held-x`, `--if-held-y`,
+`--if-held-scale`): `move()` and `setScale()` only write those and the stylesheet
+applies `translate(...) scale(...)`. Visibility is the `data-visible` attribute —
+`data-visible="false"` is hidden by a CSS rule, not by an inline `display: none`.
+
 The bug this removes is concrete: the old per-inventory implementation created one
 layer per binding, so opening a furnace overlay and then picking something up
 produced two `.if-held-layer` elements — the same stack painted twice. There is
@@ -446,7 +466,12 @@ Constructor options (`TooltipOptions`):
 
 `setScale` exists because vanilla draws tooltips in GUI space: at 4× the text
 really is four times bigger, and a fixed 10 px label next to 64 px slot icons
-reads as a bug. `SlotBinding` calls it on hover from the effective scale.
+reads as a bug. `SlotBinding` calls it on hover from the effective scale. The
+controller writes `--if-tooltip-x` / `--if-tooltip-y` / `--if-tooltip-scale` to a
+fixed-position element; `move()` and `setScale()` never write `left`/`top`/
+`transform` themselves, so a host can shift or rescale the tooltip with one rule.
+Visibility is `data-visible` (`"false"` hides it), again not an inline `display`
+declaration.
 
 `setHold` takes the `HoldPonderSegment[]` from a `HoldPonder` (or any
 `{ index, filled }[]`) and paints a flex row of cells; a filled segment gets the
@@ -579,7 +604,7 @@ modal.close();
 | `content` | an element, or a factory called during construction |
 | `onClose` | called by `close()` |
 | `dismissable` | backdrop click closes; default `true` |
-| `scale` | `transform: scale()` on the panel, default `1`; the backdrop always covers the viewport |
+| `scale` | writes `--if-modal-scale`; the stylesheet applies `transform: scale()` to the panel, default `1`; the backdrop always covers the viewport |
 | `environment` | document and locale |
 
 `close()` is idempotent and does not depend on a global `HTMLElement`: focus is
@@ -637,13 +662,187 @@ without configuring anything. The default ASCII spec's `family` is
 stays in effect; the shadow colour is `--if-shadow`. Each emitted span also gets
 `data-font="<id>"` as a stable hook for tests and host styling.
 
-## Styling and disposal
+## Styling: the CSS contract
 
-`ensureStyles(document)` injects the stylesheet once per document into
-`@layer itemframe`; every class is prefixed with `if-` (`setClassPrefix` changes
-it before the first element is created) and every custom property is `--if-*`.
-The palette is declared on both `.if-root` and `:root`: the former lets a host
-theme one screen, the latter covers floating layers that live on `document.body`.
+The stylesheet that `ensureStyles(document)` injects is the single place visual
+rules live. For everything a page is expected to restyle — position, size, scale,
+backgrounds, visibility — the runtime writes no inline *declarations*: it writes
+**custom properties** for values only it knows (authored coordinates, a resolved
+sprite URL, the GUI scale, a progress fraction) and **classes / data attributes**
+for state. The stylesheet reads those values:
+
+| Runtime writes | Stylesheet owns |
+|---|---|
+| `style.setProperty('--if-x', '8px')` | `left: var(--if-x, 0px)` |
+| `style.setProperty('--if-texture', 'url("…")')` | `background-image: var(--if-texture, none)` |
+| `element.dataset.visible = 'false'` | `[data-visible="false"] { display: none }` |
+| `element.classList.toggle('is-hover', on)` | `.is-hover > … { display: block }` |
+
+The stylesheet lives in `@layer itemframe` and every class is prefixed (`if-` by
+default; `setClassPrefix` changes it before the first element). Because unlayered
+host CSS outranks every layered rule, a page can override any of it without
+specificity games and without `!important` — that is the override story below.
+
+### The variables
+
+Every value that varies at runtime is a custom property. The core set:
+
+| Variable | Written by | Read as |
+|---|---|---|
+| `--if-x`, `--if-y` | `SlotWidget`, `ScreenView` widgets, `GuiLayer.add`, preset chrome | authored `left`/`top` in GUI pixels |
+| `--if-w`, `--if-h` | slot/widget/part code, preset chrome | authored width/height; also the crop box of a `background-size` |
+| `--if-screen-w`, `--if-screen-h` | `ScreenView` from `ScreenDefinition.size` (default `176`/`166`) | the `.if-screen` footprint and the `.if-gui` box |
+| `--if-scale` | `ScreenView`, `GuiLayer`, `Modal`, the creative and recipe-book presets | the single transform multiplier; also the factor in the `.if-screen`/`.if-layer` footprint |
+| `--if-texture` | screen background, image/progress widgets, preset chrome | sprite URL for a background, slot, tab or button |
+| `--if-texture-size` | `ScreenView` from `ScreenDefinition.textureSize`, or measured from the loaded image; presets default to `256px 256px` | size of the source sheet before cropping |
+| `--if-progress` | `ScreenView.setProgress` | visible fraction `0…1` of a progress widget (unitless) |
+| `--if-held-x`, `--if-held-y` | `CursorLayer.move` | fixed position of the carried item, viewport pixels |
+| `--if-held-scale` | `CursorLayer.setScale` | scale of the carried item |
+| `--if-tooltip-x`, `--if-tooltip-y` | `TooltipController.move` | fixed position of the tooltip |
+| `--if-tooltip-scale` | `TooltipController.setScale` | tooltip scale |
+| `--if-modal-scale` | `Modal` | panel `transform: scale()` |
+| `--if-layer-w`, `--if-layer-h` | `GuiLayer` | authored layer size; its footprint is `calc(var(--if-layer-w) * var(--if-scale))` |
+| `--if-icon-size` | `SlotWidget` (`options.size`, default `16`) | icon box; also the recipe book's fallback icon |
+
+Preset stylesheets add their own variables:
+
+| Variable | Written by | Read as |
+|---|---|---|
+| `--if-scroller-top` | creative preset | scrollbar thumb travel in authored pixels |
+| `--if-tab-index` | recipe book preset | tab index → `top: calc(3px + var(--if-tab-index) * 27px)` |
+| `--if-filter-texture`, `--if-filter-texture-highlighted` | recipe book preset | craftable-filter button art, normal and hover |
+| `--if-texture-selected` | creative tabs, recipe-book tabs | selected sprite variant |
+| `--if-texture-hover`, `--if-texture-disabled`, `--if-texture-highlighted` | creative page buttons/scroller, recipe-book buttons | hover, disabled and highlighted sprite variants |
+| `--if-mini-scale` | recipe book preset | scale of the alternatives popup's 3×3 mini icons |
+
+The palette is a second family of variables (`--if-font`, `--if-shadow`,
+`--if-text`, `--if-text-dim`, `--if-gui-bg`, `--if-gui-border-top`,
+`--if-gui-border-bottom`, `--if-slot`, `--if-highlight`,
+`--if-tooltip-bg-1`, `--if-tooltip-bg-2`, `--if-tooltip-border`), declared on
+both `.if-root` and `:root`: the former lets a host theme one screen, the latter
+covers floating layers that live on `document.body`.
+
+### Overriding a screen or a preset
+
+Every `ScreenView` root carries `.if-root .if-screen .if-preset` plus
+`data-screen="<definition id>"`, so one station can be restyled without touching
+another. The runtime wrote custom properties, not `left`/`width`/`background`, so
+the host rule wins the cascade directly:
+
+```css
+/* Give the furnace station's slots a larger box and warm its title. */
+.if-preset[data-screen="minecraft:furnace"] .if-slot {
+  width: 18px;
+  height: 18px;
+}
+.if-preset[data-screen="minecraft:furnace"] .if-title {
+  color: #f2d9a0;
+}
+
+/* Swap the screen background. The runtime points --if-texture at the resolved
+   URL; this rule replaces the declaration, no inline background-image to fight. */
+.if-preset[data-screen="minecraft:furnace"] .if-background {
+  background-image: url("/packs/my-furnace.png");
+}
+
+/* Move a screen inside a GuiLayer: the layer positioned it with --if-x/--if-y,
+   so overriding left/top needs no !important. */
+.if-layer-part[data-screen="minecraft:furnace"] {
+  left: 180px;
+}
+```
+
+Variables whose defaults are inherited from an ancestor are overridden by
+declaring them on the element that consumes them. The recipe book's filter art is
+the canonical case (see [presets-ui.md](presets-ui.md#styling-the-presets)): the
+preset writes `--if-filter-texture` on the book root, so a declaration on the
+button itself wins over the inherited default.
+
+```css
+.if-preset-recipe-book__filter {
+  --if-filter-texture: url("/packs/my-flame.png");
+  --if-filter-texture-highlighted: url("/packs/my-flame-hovered.png");
+}
+```
+
+A custom property that the runtime writes **on the same element** is an inline
+style, so a stylesheet declaration cannot beat it without `!important`; override
+the property the rule computes instead (`width` rather than `--if-w`,
+`transform` rather than `--if-scale`). That is a cascade fact, not a library
+limitation: the value still only arrives through a variable, and the visual
+decision (which property, which selector, which default) stays in CSS.
+
+Why this beats the old model: with `style.left`, `style.width` and
+`style.backgroundImage` written from JS, a host stylesheet lost before
+specificity was even considered — only `!important` could win, and it then won
+over *every* rule, including ones the page wanted to keep. Now the same values
+travel as custom properties: a page overrides one selector, two pages can style
+the same screen differently, and no JS has to be patched or forked.
+
+### The scaled footprint
+
+A scaled screen still has to occupy the space it paints. `.if-screen` (and
+`GuiLayer`'s `.if-layer`) sizes the outer box as:
+
+```css
+width: calc(var(--if-screen-w, 176px) * var(--if-scale, 1));
+height: calc(var(--if-screen-h, 166px) * var(--if-scale, 1));
+```
+
+while the inner `.if-gui` keeps the authored box and applies
+`transform: scale(var(--if-scale, 1))` with `transform-origin: 0 0`. A transform
+does not change the layout size of the element, so without the calc a screen
+would be laid out at 1× and overlap whatever follows it as soon as the scale is
+above 1. With it, a preset participates in normal document flow at any zoom: two
+screens stack, a screen after a paragraph keeps its distance, and a container can
+centre it with ordinary CSS. `ScreenView.setScale` only writes `--if-scale`; the
+geometry follows from the stylesheet.
+
+### State hooks
+
+State is expressed as classes and data attributes, not inline styles, so CSS can
+also express the states the browser knows better:
+
+| Hook | Used by |
+|---|---|
+| `data-visible="true" \| "false"` | held layer, tooltip, creative grid/main/search/scroller/tabs, recipe-book popup |
+| `aria-selected="true"` | tabs (picks the selected sprite variant) |
+| `data-locked`, `data-enabled`, `data-hovered`, `data-highlight`, `data-border`, `data-frame`, `data-sprite` | preset chrome |
+| `[disabled]`, `:hover`, `:focus-visible` | native interaction states |
+| `.is-hover` | explicit hover hook on creative slots |
+
+Hiding a floating layer is a stylesheet rule keyed on `data-visible="false"`, not
+a `display: none` written by the controller.
+
+### Preset stylesheets
+
+Presets extend the same contract instead of inlining declarations.
+`@itemframe/presets` injects each panel's CSS once per document through
+`injectPresetStyles(doc, key, css)` (keyed by a `data-itemframe-preset`
+attribute), exposes `ensureCreativeStyles` / `ensureRecipeBookStyles`, and uses
+one BEM block per panel (`.if-preset-creative__*`, `.if-preset-recipe-book__*`).
+`removePresetStyles(doc, key)` removes one stylesheet for hot reload. The keys,
+variables and examples are in
+[presets-ui.md](presets-ui.md#styling-the-presets).
+
+### What is still inline
+
+A few content-level writes are deliberately not variables: text runs carry inline
+`font-family` / `text-shadow` (and a component's `color`) because the font stack is
+chosen per code point (see [Fonts](#fonts)); the fallback icon rendered without a
+host `IconFactory` sizes itself inline, as do a `SearchBox`'s configured width and
+a `TabBar`'s row break. These are renderer/content internals, not chrome defined
+by a `ScreenDefinition` or a preset panel — the position, size, scale, sprites
+and visibility of that chrome all come from the stylesheet. Two screen-level
+fallbacks are inline too: a `custom` widget's element (the host owns its contents,
+so the runtime positions it with `style.position`/`left`/`top`) and the bare grey
+grid a screen paints when it declares no `texture` (give it a texture to
+restyle the background through `--if-texture`).
+
+## Disposal
+
+`ensureStyles(document)` is idempotent, and `removeStyles(document)` removes the
+injected sheet for tests and hot reload.
 
 | Object | `dispose()` effect |
 |---|---|

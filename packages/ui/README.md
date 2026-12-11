@@ -81,15 +81,18 @@ const definition: ScreenDefinition = {
 
 Coordinates are authored GUI pixels on the vanilla 176×166 grid, so a slot overlay
 lines up with the GUI texture pixel for pixel regardless of the host's zoom: the
-whole grid is scaled as one unit.
+whole grid is scaled as one unit. `size` and the optional `textureSize` are
+published as CSS variables (`--if-screen-w`/`--if-screen-h` and
+`--if-texture-size`); omit `textureSize` and the sheet is measured when it loads.
 
 ## Composing several screens
 
 `GuiLayer` / `createGuiLayer({ width, height, scale?, parts? })` positions several
-elements in authored GUI pixels and scales them as one unit. Screens placed inside
-it must be created at scale 1, and their `SlotBinding` gets
-`getScale: () => layer.scale` so the floating held item and tooltip follow the
-outer scale.
+elements in authored GUI pixels and scales them as one unit. The outer element
+reserves the scaled footprint (`calc(var(--if-layer-w) * var(--if-scale))`), so a
+layer participates in normal document flow. Screens placed inside it must be
+created at scale 1, and their `SlotBinding` gets `getScale: () => layer.scale` so
+the floating held item and tooltip follow the outer scale.
 
 ```ts
 const layer = createGuiLayer({ width: 352, height: 166, scale: 2 });
@@ -107,8 +110,10 @@ sized element, `layer` the authored box and `scale` the current unified scale.
 texture, direction: 'right' | 'up' }`, a cropped-sprite bar like the furnace
 flame and cook arrow. Update it with `view.setProgress(id, 0..1)` (clamped,
 non-finite → 0) and read it with `view.progress(id)`; `view.widget(id)` returns
-the element. The authored box is never resized — only the visible slice is
-cropped, which is how vanilla draws these.
+the element. `setProgress` writes `--if-progress`, `direction` becomes
+`data-direction`, and the stylesheet crops the visible slice (for `up`, anchored
+to the bottom) — the authored box is never resized and the sprite is never
+stretched, which is how vanilla draws these.
 
 ## Input binding
 
@@ -141,12 +146,15 @@ matter how many bindings are mounted:
 - `CursorLayer.for(document)` mirrors a `Cursor` and is ref-counted:
   `attach(cursor, iconFactory)` returns a disposable. This removes the
   duplicate-held-item bug where each binding created its own `.if-held-layer`.
-  `move(x, y)` follows the pointer and `setScale(scale)` matches the active GUI.
+  `move(x, y)` follows the pointer and `setScale(scale)` matches the active GUI by
+  writing `--if-held-x`/`--if-held-y`/`--if-held-scale`; the layer is shown and
+  hidden through `data-visible`, which CSS turns into `display`.
 - `TooltipManager.for(document, locale?, fonts)` returns the shared tooltip;
   `register(el, provider)` returns a disposable so widgets that come and go (tabs)
   do not leave stale registrations. Providers are re-read on every hover, and a
   widget's description line stays visible while an item is carried (the destroy
-  slot).
+  slot). Position, scale and visibility travel as `--if-tooltip-x`,
+  `--if-tooltip-y`, `--if-tooltip-scale` and `data-visible`.
 
 ## Widgets
 
@@ -182,9 +190,31 @@ when an outer `GuiLayer` owns the scale.
 
 ## Styling
 
-Every class is prefixed (`if-` by default) and every rule lives in
-`@layer itemframe`, so a host page can override anything without `!important`.
-`setClassPrefix()` changes the prefix before the first element is created.
+Every class is prefixed (`if-` by default), every rule lives in
+`@layer itemframe`, and every dynamic value is a custom property (`--if-x`,
+`--if-w`, `--if-scale`, `--if-texture`, `--if-progress`, …). For screen chrome the
+runtime sets custom properties and classes/data attributes; it does not write
+layout or background declarations inline. Unlayered host CSS therefore beats the
+library rules with no `!important`:
+
+```css
+/* Enlarge every slot; the runtime wrote --if-w, not width. */
+.if-slot { width: 18px; height: 18px; }
+
+/* Replace a screen background; the URL arrives as --if-texture. */
+.if-background { background-image: url("/packs/my-furnace.png"); }
+
+/* Restyle one station: its root carries data-screen. */
+.if-preset[data-screen="minecraft:furnace"] .if-title { color: #f2d9a0; }
+```
+
+`.if-screen` and `.if-layer` reserve their scaled footprint with
+`calc(var(--if-screen-w) * var(--if-scale))`, so a scaled screen stays in normal
+document flow. The full variable table — screen/layer footprint, held item,
+tooltip, modal, preset hooks — plus the override caveats are in
+[docs/en/ui.md](../../docs/en/ui.md#styling-the-css-contract) (Chinese:
+[docs/zh-Hans/ui.md](../../docs/zh-Hans/ui.md#样式css-契约)). `setClassPrefix()`
+changes the prefix before the first element is created.
 
 ## Fonts
 

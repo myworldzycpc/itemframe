@@ -110,11 +110,14 @@ reader.recipe('minecraft:oak_planks')             // data/minecraft/recipe/oak_p
 type ScreenDefinition = {
   id: string; title?: TextComponent;
   texture?: string; size?: [number, number];
+  textureSize?: [number, number];  // 省略时从图片测量
   slots: SlotPlacement[];          // { id, x, y, role?, container? }
   widgets?: WidgetDefinition[];
   quickMove?: { sources: string[]; targets: string[][] }[];
 };
 ```
+
+背景字段是交给 CSS 的输入，而不是声明：`ScreenView` 把 `texture` 发布为 `--if-texture`，把 `size` 发布为 `--if-screen-w` / `--if-screen-h`，把 `textureSize` 发布为 `--if-texture-size`，由样式表按编写尺寸裁剪图集（见[样式契约](ui.md#样式契约)）。
 
 ## 4. 值得解释的决策
 
@@ -159,6 +162,8 @@ Canvas 和 CSS 3D 后端以有意思的方式不同：Canvas 是带画家排序�
 ### 4.6 CSS 从构造上就是作用域隔离的
 
 每个类都有前缀（`if-`），每条规则都在 `@layer itemframe` 中，每个自定义属性都是 `--if-*`。没有 `body.mode-css3d` 之类的东西：模式属于实例，而不是全局状态。
+
+作用域只是一半：样式表同时拥有视觉。运行时不为界面装饰写内联布局或外观声明——它写自定义属性（坐标、尺寸、解析后的精灵 URL、GUI 缩放、进度比例）以及表示状态的类/data 属性，因此页面覆盖的是规则，而不是和 `!important` 打架。预设通过自己注入的样式表（`injectPresetStyles`，每个面板一个带键的 `<style>`）沿用同一契约。缩放后的占位——界面的 `calc(var(--if-screen-w) * var(--if-scale))`，以及 `GuiLayer` 对应的 calc——同样由 CSS 计算，这正是缩放后的 GUI 能留在普通文档流里的原因。完整的变量表和覆盖示例见[样式契约](ui.md#样式契约)。
 
 ## 5. 错误处理
 

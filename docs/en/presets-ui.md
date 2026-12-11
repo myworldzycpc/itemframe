@@ -70,7 +70,7 @@ rows share stacks *and* the cursor with the other screens.
 
 | Member | Meaning |
 |---|---|
-| `el` | root element, already sized for the current scale |
+| `el` | root element; CSS reserves the `195×216 × --if-scale` footprint from `--if-scale` |
 | `model` | the `CreativeInventoryModel`; `tab`, `page`, `setTab`, `setPage`, `setQuery` are available |
 | `menu` | the `Menu` that decides what every click means; read `menu.cursor` for the carried stack |
 | `inventory` | the player inventory behind the hotbar/survival rows (the host's instance when supplied) |
@@ -83,7 +83,10 @@ rows share stacks *and* the cursor with the other screens.
 
 `CREATIVE_LAYOUT` (exported as an alias of the module's `LAYOUT`) is the exact
 grid from the original `styles.css`, with each group naming the rule it came
-from; every number below is authored pixels at scale 1.
+from; every number below is authored pixels at scale 1. The runtime publishes
+those numbers as custom properties per part (`--if-x`, `--if-y`, `--if-w`,
+`--if-h`, `--if-texture`); the boxes themselves live in
+`.if-preset-creative__*` rules in the injected stylesheet.
 
 | Part | Geometry |
 |---|---|
@@ -260,7 +263,7 @@ const book = createRecipeBookPreset({
 
 | Member | Meaning |
 |---|---|
-| `el` | root element, authored 147×166 and `transform: scale()`d as one unit |
+| `el` | root element; reserves the scaled `147×166` footprint (`calc(147px * var(--if-scale))`) while the inner `__book` element owns the transform |
 | `model` | the `RecipeBookModel`; use it for `placeInto`, `select`, `setCategory`, `setQuery` |
 | `setScale(scale)` | rescale; ignores non-finite/non-positive values |
 | `fitTo(container, maxScale = 4)` | fit the book, clamped to `0.25 … maxScale` |
@@ -273,7 +276,10 @@ const book = createRecipeBookPreset({
 
 Every authored coordinate is in a private `LAYOUT` table that cites the original
 CSS rule or `recipe-book-view.js` line it came from, so the port can be diffed
-against the source page instead of trusted.
+against the source page instead of trusted. As in the creative menu, the runtime
+publishes the geometry as custom properties (`--if-x`, `--if-y`, `--if-w`,
+`--if-h`, `--if-tab-index`, `--if-texture`, `--if-filter-texture`, …) and the
+`.if-preset-recipe-book__*` rules own the pixels.
 
 | Part | Geometry | Source |
 |---|---|---|
@@ -371,6 +377,85 @@ storage.
   `*_highlighted` sprites and falls back to `brightness()` on older packs; tab
   hover never had a highlighted sprite and always uses the brightness filter.
 - The five Chinese tab labels are the legacy reference; pass `tabs` to relabel.
+
+## Styling the presets
+
+Both panels ship their own stylesheet. The rules follow the same contract as
+`@itemframe/ui` (see the [styling contract](ui.md#styling-the-css-contract)):
+visual rules live in `@layer itemframe`, JS supplies custom properties for values
+only it knows (coordinates, resolved sprite URLs, scroller travel, tab page) and
+classes/data attributes for state (`data-visible`, `aria-selected`,
+`[disabled]`, `data-locked`, `data-hovered`, `data-highlight`, …). The old inline
+`style.left` / `style.width` / `style.backgroundImage` writes are gone, so a page
+can restyle or reskin any part by loading one stylesheet after the library.
+
+### Injection
+
+Each preset injects its CSS once per document, keyed by a
+`data-itemframe-preset` attribute:
+
+| Export | Purpose |
+|---|---|
+| `injectPresetStyles(doc, key, css)` | append `<style data-itemframe-preset="key">` once; safe to call repeatedly (the key set is per document) |
+| `removePresetStyles(doc, key)` | remove that `<style>` and forget the key — for hot reload and for re-injecting after `setClassPrefix` |
+| `ensureCreativeStyles(doc)` | inject the creative stylesheet; called by the preset |
+| `ensureRecipeBookStyles(doc)` | inject the recipe-book stylesheet; called by the preset |
+| `creativeCss()` | build the creative CSS text with the current class prefix |
+| `CREATIVE_STYLES_KEY` | `'creative-inventory'` — the `data-itemframe-preset` value |
+| `RECIPE_BOOK_STYLES_KEY` | `'recipe-book'` |
+
+The CSS text is rebuilt on every `ensure*Styles` call so the current class prefix
+is respected. If the prefix changes after a preset was mounted, remove the old
+sheet (`removePresetStyles(doc, CREATIVE_STYLES_KEY)`) and call the matching
+`ensure*Styles` function again. That is also the hot-reload path: remove the
+keyed sheet, re-ensure it, and the new rule text is injected.
+
+### Class naming
+
+One BEM block per panel, every selector scoped under it:
+
+| Block | Parts |
+|---|---|
+| `.if-preset-creative` | `__layer`, `__shell`, `__pager`, `__page-label`, `__page-button`, `__stage`, `__panel`, `__title`, `__search`, `__grid`, `__main`, `__hotbar`, `__tab`, `__tab-icon`, `__scroller`, `__scroller-handle`, `__slot`, `__slot-highlight`, `__lock`, `__destroy` |
+| `.if-preset-recipe-book` | `__book`, `__background`, `__icon-fallback`, `__tabs`, `__tab`, `__tab-icon`, `__search`, `__filter`, `__grid`, `__recipe`, `__recipe-icon`, `__recipe-count`, `__pager`, `__page-button`, `__page-label`, `__alternatives`, `__alternatives-option`, `__alternatives-grid`, `__alternatives-cell` |
+
+Both roots also carry the shared `.if-preset` marker class; the recipe book sets
+`data-preset="recipe-book"`, while the creative root is `.if-preset-creative`.
+Creative part rules are two classes deep
+(`.if-preset-creative .if-preset-creative__panel`) so they outrank the
+single-class rules of the shared UI sheet; recipe-book parts are uniquely named
+single-class elements of their block.
+
+### Overriding
+
+```css
+/* Reskin the craftable-filter art. The preset writes the default URLs as custom
+   properties on the book root; declaring them on the button wins over the
+   inherited value, no !important. */
+.if-preset-recipe-book__filter {
+  --if-filter-texture: url("/packs/my-flame.png");
+  --if-filter-texture-highlighted: url("/packs/my-flame-hovered.png");
+}
+
+/* Swap the creative panel sheet. The URL arrives as --if-texture; this rule
+   replaces the declaration and leaves the variable defaults alone. */
+.if-preset-creative__panel {
+  background-image: url("/packs/my-panel.png");
+  background-size: 512px 512px;
+}
+
+/* Move a recipe-book tab. The runtime wrote --if-x, not left, so left wins. */
+.if-preset-recipe-book__tab {
+  left: -24px;
+}
+```
+
+The runtime positions parts with `--if-x`/`--if-y` and sizes them with
+`--if-w`/`--if-h`. When such a variable is written inline on the same element,
+override the computed property (`left`, `width`, `background-image`) rather than
+the variable — a page-set variable cannot beat an inline custom property. Drive
+the scale from JS (`scale` option, `setScale`, `fitTo`), not from CSS, for the
+same reason.
 
 ## See also
 

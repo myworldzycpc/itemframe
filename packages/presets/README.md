@@ -20,6 +20,9 @@ screen factories. Runtime dependencies: `@itemframe/core`,
 | `screens.ts` | `createScreenModel` (state) and `createScreenPreset` (state + view + menu) | preset only |
 | `creative-inventory.ts` | `createCreativeInventoryPreset`: the 195×216 creative menu | yes |
 | `recipe-book-preset.ts` | `createRecipeBookPreset`: the 147×166 recipe book | yes |
+| `preset-styles.ts` | keyed per-document stylesheet injection (`injectPresetStyles` / `removePresetStyles`) | no |
+| `creative-styles.ts` | the creative menu's CSS (`.if-preset-creative__*`) | no |
+| `recipe-book-styles.ts` | the recipe book's CSS (`.if-preset-recipe-book__*`) | no |
 
 ## Usage
 
@@ -109,6 +112,46 @@ calc.toRows(); // rows for a table: step, base, missing, leftover, unresolved
 
 Items are drawn from storage slots only; editing targets or stock invalidates the
 plan until `run()` is called again.
+
+## Styling
+
+The creative inventory and recipe book ship their own stylesheets instead of
+inlining `left`/`width`/`background-image`. Each panel injects its CSS once per
+document under a keyed `data-itemframe-preset` attribute; the rules live in
+`@layer itemframe`, JS supplies custom properties for dynamic values
+(coordinates, resolved sprite URLs, scrollbar travel, tab page) and classes/data
+attributes for state.
+
+| Export | Purpose |
+|---|---|
+| `injectPresetStyles(doc, key, css)` | append `<style data-itemframe-preset="key">` once per document |
+| `removePresetStyles(doc, key)` | remove that sheet and forget the key — hot reload, or re-injection after `setClassPrefix` |
+| `ensureCreativeStyles(doc)` / `ensureRecipeBookStyles(doc)` | inject the panel's stylesheet; called by the presets |
+| `creativeCss()` | build the creative CSS text with the current class prefix |
+| `CREATIVE_STYLES_KEY` (`'creative-inventory'`), `RECIPE_BOOK_STYLES_KEY` (`'recipe-book'`) | the `data-itemframe-preset` values |
+
+Class naming is one BEM block per panel: `.if-preset-creative__panel`,
+`.if-preset-creative__tab`, `.if-preset-recipe-book__filter`,
+`.if-preset-recipe-book__grid`, … (both roots also carry `.if-preset`).
+
+```css
+/* Swap the craftable-filter art. The preset writes its default URLs on the book
+   root as custom properties, so declaring them on the button wins the cascade. */
+.if-preset-recipe-book__filter {
+  --if-filter-texture: url("/packs/my-flame.png");
+  --if-filter-texture-highlighted: url("/packs/my-flame-hovered.png");
+}
+
+/* Reskin the creative panel sheet. */
+.if-preset-creative__panel {
+  background-image: url("/packs/my-panel.png");
+  background-size: 512px 512px;
+}
+```
+
+`removePresetStyles(doc, key)` then calling the `ensure*Styles` function again
+re-injects fresh CSS — that is the hot-reload path. Full variable table, class
+list and override caveats: `docs/en/presets-ui.md#styling-the-presets`.
 
 ## Limitations
 

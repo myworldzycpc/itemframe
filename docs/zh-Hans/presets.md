@@ -1,6 +1,6 @@
 # 预设界面（Presets）
 
-`@itemframe/presets` 包含原版界面、熔炉模拟、创造模式物品栏、配方书和合成计算器。几何数据位于 `src/definitions.ts`，是普通的 `ScreenDefinition` 数据；行为位于 `screens.ts` 和四个模型里。创造模式物品栏和配方书还各有一个完整的 DOM 面板（`creative-inventory.ts`、`recipe-book-preset.ts`），见 [presets-ui.md](presets-ui.md)。
+`@itemframe/presets` 包含原版界面、熔炉模拟、创造模式物品栏、配方书和合成计算器。几何数据位于 `src/definitions.ts`，是普通的 `ScreenDefinition` 数据；行为位于 `screens.ts` 和四个模型里。创造模式物品栏和配方书还各有一个完整的 DOM 面板（`creative-inventory.ts`、`recipe-book-preset.ts`），见 [presets-ui.md](presets-ui.md)；它们的界面装饰是 CSS，由 `preset-styles.ts` 从 `creative-styles.ts` / `recipe-book-styles.ts` 按 document 注入一次。
 
 两条规则塑造了这个包：
 
@@ -30,7 +30,7 @@
 | `minecraft:hopper` | `minecraft:gui/container/hopper` | 41 | 5 个槽位；`size` 是 `[176, 133]` |
 | `minecraft:chest` | `minecraft:gui/container/generic_54` | 90 | `rows` 参数（默认 6），`size` 为 `[176, 114 + rows*18]` |
 
-几何数据按原版 176×166 的 GUI 网格（`GUI_W`、`GUI_H`）编写，槽距为原版的 18 px，这正是预设槽位能与真实 GUI 纹理逐像素对齐的原因。界面标题和 GUI 内标签都是基于原版 `container.*` 键（带英文回退）的 `translate` 组件，因此 `zh_cn` 包会显示中文标题，而不是写死的英文字符串。熔炉家族定义还声明两个裁剪精灵进度挂件：`furnace.lit`（火焰，向上生长）和 `furnace.cook`（箭头，向右生长）；`createFurnacePreset` 会在每次 tick 时从模拟中填充它们。
+几何数据按原版 176×166 的 GUI 网格（`GUI_W`、`GUI_H`）编写，槽距为原版的 18 px，这正是预设槽位能与真实 GUI 纹理逐像素对齐的原因。界面标题和 GUI 内标签都是基于原版 `container.*` 键（带英文回退）的 `translate` 组件，因此 `zh_cn` 包会显示中文标题，而不是写死的英文字符串。内置定义都不声明 `textureSize`，因此每个图集在加载时测量；知道自己资源包的宿主可以声明它来跳过解码。熔炉家族定义还声明两个裁剪精灵进度挂件：`furnace.lit`（火焰，向上生长）和 `furnace.cook`（箭头，向右生长）；`createFurnacePreset` 会在每次 tick 时通过 `--if-progress` 从模拟中填充它们。
 
 **没有引擎的界面上，结果槽位只用于显示**：`createScreenModel` 只为合成网格和熔炉家族界面安装结果提供者，因此例如铁砧的结果槽位会一直为空，除非你自己提供行为。
 
@@ -229,7 +229,8 @@ interface ScreenDefinition {
   id: string;                    // namespace:path
   title?: TextComponent;
   texture?: string;              // GUI background texture id
-  size?: readonly [number, number];   // authored pixels, default 176×166
+  size?: readonly [number, number];        // authored pixels, default 176×166
+  textureSize?: readonly [number, number]; // source sheet size, measured when omitted
   slotOrigin?: readonly [number, number];
   slots: readonly SlotPlacement[];    // { id, x, y, role?, container?, readOnly? }
   widgets?: readonly WidgetDefinition[]; // label | image | button | custom | progress
@@ -237,6 +238,8 @@ interface ScreenDefinition {
   flags?: Readonly<Record<string, unknown>>; // crafting / furnace / host tags
 }
 ```
+
+三个背景字段是交给 CSS 的输入，而不是 JS 写入的声明：`texture` 变成 `--if-texture`，`size` 变成 `--if-screen-w` / `--if-screen-h`（缩放后占位与 `.if-gui` 的框），`textureSize` 变成 `--if-texture-size`。容器图集是 256×256、GUI 画面在左上角，因此背景是**裁剪**而不是拉伸；`textureSize` 是可选的——省略时会从加载后的图片测量（多一次解码），声明它可以跳过这次解码。完整契约见 [ui.md](ui.md#样式契约)。
 
 ```ts
 import type { ScreenDefinition } from '@itemframe/ui';

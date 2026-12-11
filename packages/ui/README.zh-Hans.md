@@ -70,11 +70,11 @@ const definition: ScreenDefinition = {
 };
 ```
 
-坐标是以原版 176×166 网格编写的 GUI 像素，因此无论宿主缩放多少，槽位叠加层都能与 GUI 纹理逐像素对齐：整个网格作为一个单位缩放。
+坐标是以原版 176×166 网格编写的 GUI 像素，因此无论宿主缩放多少，槽位叠加层都能与 GUI 纹理逐像素对齐：整个网格作为一个单位缩放。`size` 和可选的 `textureSize` 会发布为 CSS 变量（`--if-screen-w`/`--if-screen-h` 和 `--if-texture-size`）；省略 `textureSize` 时会在图集加载后测量。
 
 ## 组合多个界面
 
-`GuiLayer` / `createGuiLayer({ width, height, scale?, parts? })` 把若干元素按编写的 GUI 像素定位，并作为整体缩放。放进图层里的界面必须以 scale 1 创建，它们的 `SlotBinding` 需要 `getScale: () => layer.scale`，才能让浮动的手持物品和工具提示跟随外层缩放。
+`GuiLayer` / `createGuiLayer({ width, height, scale?, parts? })` 把若干元素按编写的 GUI 像素定位，并作为整体缩放。外层元素预留缩放后的占位（`calc(var(--if-layer-w) * var(--if-scale))`），因此图层参与普通文档流。放进图层里的界面必须以 scale 1 创建，它们的 `SlotBinding` 需要 `getScale: () => layer.scale`，才能让浮动的手持物品和工具提示跟随外层缩放。
 
 ```ts
 const layer = createGuiLayer({ width: 352, height: 166, scale: 2 });
@@ -87,7 +87,7 @@ layer.fitTo(container);
 
 ## 进度挂件
 
-`ScreenDefinition.widgets` 包含 `{ type: 'progress', id, x, y, width, height, texture, direction: 'right' | 'up' }`，即熔炉火焰、烹饪箭头这类裁剪精灵进度条。用 `view.setProgress(id, 0..1)` 更新（会夹紧，非有限值 → 0），用 `view.progress(id)` 读取；`view.widget(id)` 返回元素。编写的框永远不会改变尺寸——只裁剪可见的那一片，这正是原版的做法。
+`ScreenDefinition.widgets` 包含 `{ type: 'progress', id, x, y, width, height, texture, direction: 'right' | 'up' }`，即熔炉火焰、烹饪箭头这类裁剪精灵进度条。用 `view.setProgress(id, 0..1)` 更新（会夹紧，非有限值 → 0），用 `view.progress(id)` 读取；`view.widget(id)` 返回元素。`setProgress` 写入 `--if-progress`，`direction` 变成 `data-direction`，由样式表裁剪可见切片（`up` 时锚定底部）——编写的框永远不会改变尺寸，精灵也不会被拉伸，这正是原版的做法。
 
 ## 输入绑定
 
@@ -111,8 +111,8 @@ layer.fitTo(container);
 
 无论挂载多少个绑定，每个 document 只有一个手持物品层和一个工具提示元素：
 
-- `CursorLayer.for(document)` 镜像一个 `Cursor`，并做引用计数：`attach(cursor, iconFactory)` 返回一个 disposable。这消除了“每个绑定各建一个 `.if-held-layer`”导致的手持物品重复 bug。`move(x, y)` 跟随指针，`setScale(scale)` 匹配当前 GUI。
-- `TooltipManager.for(document, locale?, fonts)` 返回共享工具提示；`register(el, provider)` 返回 disposable，因此会随标签页创建/销毁的控件不会留下过期注册。提供者在每次悬停时重新读取，控件的描述行在携带物品时仍然可见（销毁槽）。
+- `CursorLayer.for(document)` 镜像一个 `Cursor`，并做引用计数：`attach(cursor, iconFactory)` 返回一个 disposable。这消除了“每个绑定各建一个 `.if-held-layer`”导致的手持物品重复 bug。`move(x, y)` 跟随指针，`setScale(scale)` 通过写入 `--if-held-x`/`--if-held-y`/`--if-held-scale` 匹配当前 GUI；显示和隐藏通过 `data-visible` 完成，由 CSS 转成 `display`。
+- `TooltipManager.for(document, locale?, fonts)` 返回共享工具提示；`register(el, provider)` 返回 disposable，因此会随标签页创建/销毁的控件不会留下过期注册。提供者在每次悬停时重新读取，控件的描述行在携带物品时仍然可见（销毁槽）。位置、缩放和可见性通过 `--if-tooltip-x`、`--if-tooltip-y`、`--if-tooltip-scale` 和 `data-visible` 传递。
 
 ## 控件
 
@@ -136,7 +136,20 @@ layer.fitTo(container);
 
 ## 样式
 
-每个类都有前缀（默认 `if-`），每条规则都在 `@layer itemframe` 中，因此宿主页面无需 `!important` 就能覆盖任何东西。`setClassPrefix()` 在创建第一个元素之前修改前缀。
+每个类都有前缀（默认 `if-`），每条规则都在 `@layer itemframe` 中，每个动态取值都是自定义属性（`--if-x`、`--if-w`、`--if-scale`、`--if-texture`、`--if-progress` 等）。对界面装饰而言，运行时只设置自定义属性以及类/data 属性，不内联写布局或背景声明。因此未分层的宿主 CSS 无需 `!important` 就能压过库的规则：
+
+```css
+/* 放大所有槽位；运行时写的是 --if-w，不是 width。 */
+.if-slot { width: 18px; height: 18px; }
+
+/* 替换界面背景；URL 通过 --if-texture 到达。 */
+.if-background { background-image: url("/packs/my-furnace.png"); }
+
+/* 只重设一个站点：它的根节点带 data-screen。 */
+.if-preset[data-screen="minecraft:furnace"] .if-title { color: #f2d9a0; }
+```
+
+`.if-screen` 和 `.if-layer` 用 `calc(var(--if-screen-w) * var(--if-scale))` 预留缩放后的占位，因此缩放后的界面仍处于普通文档流中。完整变量表——界面/图层占位、手持物品、工具提示、模态框、预设钩子——以及覆盖时的注意事项见[样式契约](../../docs/zh-Hans/ui.md#样式契约)（英文：[docs/en/ui.md](../../docs/en/ui.md#styling-the-css-contract)）。`setClassPrefix()` 在创建第一个元素之前修改前缀。
 
 ## 字体
 

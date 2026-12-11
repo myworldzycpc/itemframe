@@ -5,7 +5,9 @@ creative inventory, the recipe book and the crafting calculator. Geometry lives
 in `src/definitions.ts` as plain `ScreenDefinition` data; behaviour lives in
 `screens.ts` and the four models. The creative inventory and recipe book also
 have complete DOM panels (`creative-inventory.ts`, `recipe-book-preset.ts`),
-documented in [presets-ui.md](presets-ui.md).
+documented in [presets-ui.md](presets-ui.md); their chrome is CSS, injected once
+per document from `creative-styles.ts` / `recipe-book-styles.ts` through
+`preset-styles.ts`.
 
 Two rules shaped the package:
 
@@ -44,9 +46,12 @@ the vanilla 18 px slot pitch, and is what makes a preset slot line up with a rea
 GUI texture pixel-for-pixel. Screen titles and the in-GUI labels are `translate`
 components built from the vanilla `container.*` keys (with English fallbacks), so
 a `zh_cn` pack shows the translated title instead of a baked-in English string.
+The built-in definitions leave `textureSize` unset, so each sheet is measured when
+it loads; a host that knows its pack can declare it to skip the decode.
 Furnace-family definitions also declare two cropped-sprite widgets,
 `furnace.lit` (the flame, growing upwards) and `furnace.cook` (the arrow, growing
-rightwards); `createFurnacePreset` fills them from the simulation on every tick.
+rightwards); `createFurnacePreset` fills them from the simulation on every tick
+through `--if-progress`.
 
 **Result slots on screens without an engine are display-only**:
 `createScreenModel` installs a result provider only for crafting grids and
@@ -364,7 +369,8 @@ interface ScreenDefinition {
   id: string;                    // namespace:path
   title?: TextComponent;
   texture?: string;              // GUI background texture id
-  size?: readonly [number, number];   // authored pixels, default 176×166
+  size?: readonly [number, number];        // authored pixels, default 176×166
+  textureSize?: readonly [number, number]; // source sheet size, measured when omitted
   slotOrigin?: readonly [number, number];
   slots: readonly SlotPlacement[];    // { id, x, y, role?, container?, readOnly? }
   widgets?: readonly WidgetDefinition[]; // label | image | button | custom | progress
@@ -372,6 +378,15 @@ interface ScreenDefinition {
   flags?: Readonly<Record<string, unknown>>; // crafting / furnace / host tags
 }
 ```
+
+The three background fields are inputs to CSS, not declarations written by JS:
+`texture` becomes `--if-texture`, `size` becomes `--if-screen-w` / `--if-screen-h`
+(the scaled footprint and the `.if-gui` box), and `textureSize` becomes
+`--if-texture-size`. Container sheets are 256×256 with the GUI in the top-left
+corner, so the background is cropped rather than stretched; `textureSize` is
+optional — omit it and the size is measured from the loaded image (one extra
+decode), declare it to skip that decode. See the styling contract in
+[ui.md](ui.md#styling-the-css-contract).
 
 ```ts
 import type { ScreenDefinition } from '@itemframe/ui';

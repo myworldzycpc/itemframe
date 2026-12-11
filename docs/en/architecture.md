@@ -131,11 +131,17 @@ one field without forking a class.
 type ScreenDefinition = {
   id: string; title?: TextComponent;
   texture?: string; size?: [number, number];
+  textureSize?: [number, number];  // measured from the image when omitted
   slots: SlotPlacement[];          // { id, x, y, role?, container? }
   widgets?: WidgetDefinition[];
   quickMove?: { sources: string[]; targets: string[][] }[];
 };
 ```
+
+The background fields are CSS inputs, not declarations: `ScreenView` publishes
+`texture` as `--if-texture`, `size` as `--if-screen-w` / `--if-screen-h`,
+`textureSize` as `--if-texture-size`, and the stylesheet crops the sheet at its
+authored size (see the [styling contract](ui.md#styling-the-css-contract)).
 
 ## 4. Decisions worth explaining
 
@@ -215,6 +221,17 @@ could not pass by construction.
 Every class is prefixed (`if-`), every rule lives in `@layer itemframe`, every
 custom property is `--if-*`. There is no `body.mode-css3d` equivalent: mode is
 per-instance, not global state.
+
+Scoping is only half of it: the stylesheet also owns the visuals. The runtime
+writes no inline layout or appearance declarations for screen chrome — it writes
+custom properties (coordinates, sizes, the resolved sprite URLs, the GUI scale, a
+progress fraction) and classes/data attributes for state, so a page overrides a
+rule instead of fighting `!important`. Presets extend the same contract with
+their own injected stylesheets (`injectPresetStyles`, one keyed `<style>` per
+panel). The scaled footprint — `calc(var(--if-screen-w) * var(--if-scale))` for a
+screen and the matching calc for a `GuiLayer` — is CSS too, which is what keeps a
+scaled GUI in normal document flow. The full variable table and override
+examples are in the [styling contract](ui.md#styling-the-css-contract).
 
 ## 5. Error handling
 
