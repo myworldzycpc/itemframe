@@ -2,10 +2,11 @@
 
 `@itemframe/ui` renders a `ScreenDefinition` as DOM, binds pointer and keyboard
 input to a `Menu` (or, for simple screens, straight to an `InventoryState`), and
-owns everything that floats above a screen: the cursor mirror, tooltips,
-hold-to-ponder gestures, dialogs and ponder scenes. It does not render item icons
-or read packs itself — those arrive through a small `UiEnvironment` — so the same
-screen works with Canvas, CSS 3D, a static image or a test double.
+owns everything that floats above a screen: the cursor mirror, tooltips, the
+hold-to-ponder **Ponder** prompt, and step-through **instruction** dialogs. It
+does not render item icons or read packs itself — those arrive through a small
+`UiEnvironment` — so the same screen works with Canvas, CSS 3D, a static image or
+a test double.
 
 The layer split is the vanilla one: `@itemframe/inventory`'s `Menu` decides what a
 click *means* (including picker and destroy slots), and this package decides what
@@ -15,8 +16,8 @@ are document-wide singletons, not per-binding ones.
 Screens are data; see [presets.md](presets.md) for the `ScreenDefinition`
 vocabulary and the vanilla screens. This page covers composition and interaction:
 one scaled unit for several screens, slot widgets, progress widgets, the shared
-floating layers, fonts, the ponder/modal widgets, and the CSS contract every
-visual value goes through.
+floating layers, fonts, the Ponder/instruction/modal widgets, UI text
+localisation, and the CSS contract every visual value goes through.
 
 ## UiEnvironment
 
@@ -100,6 +101,14 @@ subclass); `tooltipFor` is the tooltip provider handed to the default widget, so
 host without a `SlotBinding` can still register
 `view.widgetFor(id)?.tooltip()` with its own manager.
 
+When `ScreenDefinition.title` is set, `ScreenView` draws it as an automatic window
+title above the panel. Set `titleHidden: true` to skip that title: vanilla draws
+the station name *inside* the GUI as a label widget (the "Crafting" / "合成" label
+above the grid), so a definition that declares that label must not also have
+`ScreenView` draw the name — that is how "合成" used to appear twice. All built-in
+screens set `titleHidden` for exactly this reason, while keeping `title` for the
+accessible name and for hosts that render their own header.
+
 ### Progress widgets
 
 A `progress` widget is a cropped sprite bar — the furnace flame and cook arrow
@@ -178,10 +187,12 @@ slot.tooltip();                  // SlotTooltip | null
 | `options.size` | icon box in GUI pixels, default `16` |
 | `options.environment` | `UiEnvironment` (icon factory is required for real icons) |
 | `options.tooltip` | `() => SlotTooltip \| null`, read on every hover |
+| `options.ponderable` | `() => boolean`, read on hover and on keydown; default `true` (a slot opts *in* to pondering independently of the item registry) |
 | `el` | the positioned element: icon, count label, hover highlight, `role="button"` |
 | `setStack(stack)` / `setHighlight(on)` | repaint the icon and count / hover |
 | `setTooltip(provider)` | replace the tooltip provider |
 | `tooltip()` | current tooltip (falls back to the shown stack) |
+| `ponderable()` / `setPonderable(provider)` | read / replace the ponderable predicate (e.g. disable pondering on a preview slot) |
 | `setIconFactory(factory)` | swap the icon backend without rebuilding the slot |
 | `dispose()` | stop painting and remove the element |
 
@@ -208,7 +219,8 @@ import {
   furnaceScreen,
 } from '@itemframe/presets';
 
-// One inventory for both screens: one cursor, and the active menu owns shift-click routing.
+// One inventory for both screens: one cursor, and each preset menu routes
+// shift-click with its own screen's rules.
 const inventory = createSharedInventory([craftingTableScreen(), furnaceScreen('furnace')]);
 const layer = createGuiLayer({ width: 352, height: 166, scale: 2 });
 const environment = { createIcon, resolveImageUrl, locale };   // no `scale`!
@@ -245,6 +257,7 @@ layer.fitTo(container);                      // returns the scale used
 | `add({ el, x, y })` | position absolutely; re-adding the same element moves it |
 | `remove(el)` | detach one part, keep the layer |
 | `setScale(scale)` | scale every part as one unit; invalid values are ignored |
+| `setSize(width, height)` | resize the authored composition area; invalid values are ignored |
 | `fitTo(container, maxScale = 4)` | fit the authored box, clamped to `0.25 … maxScale` |
 | `dispose()` | remove the outer element; parts are not disposed |
 
@@ -252,6 +265,13 @@ The layer writes `--if-layer-w`, `--if-layer-h` and `--if-scale` on its outer
 element; the stylesheet derives both the scaled footprint and the inner
 `transform: scale()`, so a layer occupies exactly the area it paints in normal
 document flow. `setScale` only updates the variable.
+
+`setSize(width, height)` exists for a composition that loses a part: opening a
+recipe book next to the crafting table widens the layer, and closing it must shrink
+the authored area back before the next `fitTo` call so the remaining screens are
+centred as a group instead of staying off-centre in the old footprint. It writes
+`--if-layer-w` / `--if-layer-h` only (the following `fitTo` uses the new size for
+its fit calculation), so it never touches the scale of the parts.
 
 Three rules make the composition behave like one GUI:
 
@@ -267,19 +287,23 @@ Three rules make the composition behave like one GUI:
    `ScreenPresetOptions.getScale`) feeds them `layer.scale`. Without it they
    stay at the view's own (1×) scale and look tiny.
 
-A shared inventory keeps one cursor and one rule set, and the rule set belongs to
-the active `Menu` (the presets' default menu delegates to the state's rules, so the
-snippet below still applies; a host that builds a menu per screen swaps menus
-instead). The result provider is still per state, so the host switches them when
-the active container changes:
+A shared inventory keeps one cursor: the presets bind the same state and the
+document-wide `CursorLayer` mirrors it once. Quick-move routing follows the active
+**screen**: the presets' default `Menu` installs its screen's `definition.quickMove`
+rules on the inventory only for the duration of a Shift-click, so a state built by
+`createSharedInventory` (which has no rules) routes correctly without the host
+doing anything. The result provider is still per state, so the host switches it
+when the active container changes:
 
 ```ts
-inventory.setQuickMoveRules(furnace.quickMoveRules);
 inventory.setResultProvider(furnace.resultProvider);
-// closing the furnace: restore the crafting table's rules and provider
-inventory.setQuickMoveRules(crafting.quickMoveRules);
+// closing the furnace: restore the crafting table's provider
 inventory.setResultProvider(crafting.resultProvider);
 ```
+
+A host that drives `inventory.quickMove` directly, or passes its own `Menu` via
+`options.menu`, installs the rules itself with
+`inventory.setQuickMoveRules(preset.quickMoveRules)` for the active screen.
 
 See [presets.md](presets.md) for `createSharedInventory`, the borrowed-inventory
 rules and `ScreenPreset.quickMoveRules` / `.resultProvider`.
@@ -306,6 +330,7 @@ const binding = new SlotBinding({
 | `menu` | the `Menu` that defines the slots and owns the click semantics; preferred over `inventory` |
 | `inventory` | convenience: the binding builds a plain one-slot-per-definition menu over this state |
 | `keyboard` | enable 1–9, F, Q shortcuts; default `true` |
+| `ponder` | shared `PonderPrompt`; enables the hover prompt and the hold-to-ponder bar (see [Ponder](#ponder-ponderregistry--ponderprompt)) |
 | `onInteraction` | called after every user action with `{ slotId?, kind }` (forwarded from `menu.events.action`) |
 | `getScale` | effective GUI scale for the floating layers; default `() => view.currentScale` |
 
@@ -326,10 +351,27 @@ those — the shared layers survive other screens.
 | `1`–`9` over a slot | `menu.swapWithHotbar(slot, n - 1)` |
 | `F` over a slot | `menu.swapOffhand(slot)` |
 | `Q` / `Ctrl+Q` | `menu.dropSlot(slot, all)` when hovered, else `menu.dropCursor(all)` |
+| hold `W` over a ponderable, registered item | `ponder.start(item.id, slotId)`; the release/leave is `ponder.stop()` |
 
 Keyboard handling is scoped to `view.el` while it has focus, so two inventories
 on one page do not make `Q` ambiguous. `bindSlots(options)` creates a binding and
 returns `{ binding, dispose }`.
+
+With a `ponder` prompt attached, the binding owns the key state and the
+`TooltipManager` owns the drawing:
+
+1. Hovering a slot calls `ponder.lineFor(item.id)` **only when** the slot's
+   `ponderable()` is true and the item is registered; the resulting "Hold [W] to
+   ponder" line is set as a tooltip extra line (`TooltipManager.setPrompt`).
+2. Pressing `W` over that slot starts the prompt (keydown; `event.repeat` is
+   ignored), which emits `start` and hides the prompt line.
+3. While the hold fills, `progress` events replace the line with the segmented
+   bar in the same tooltip (`TooltipManager.setHold`). The tooltip frame switches
+   to the accent colour through `data-accent="true"`.
+4. Completing only emits `registry.events.emit('complete', { itemId, slotId? })`;
+   the binding clears the bar and prompt line, and the host decides what happens
+   (open a link, a dialog, nothing). Releasing early cancels and restores the
+   prompt line; leaving the view cancels the hold, and Escape hides the tooltip.
 
 ## Floating layers
 
@@ -395,7 +437,7 @@ a slot can change its description without re-registering.
 ```ts
 import { TooltipManager } from '@itemframe/ui';
 
-const tooltips = TooltipManager.for(document, locale, fonts);
+const tooltips = TooltipManager.for(document, locale, environment);
 const registration = tooltips.register(slotEl, () => menu.describe('destroy'));
 
 tooltips.setScale(2);       // match the GUI scale
@@ -405,10 +447,13 @@ registration.dispose();     // unregister
 
 | Member | Meaning |
 |---|---|
-| `for(document, locale?, fonts?)` | the shared instance for a document; the first call's `locale`/`fonts` win, later calls return it |
+| `for(document, locale?, environment?)` | the shared instance for a document; the first call's `locale`/`environment` (fonts) win, later calls return it |
 | `register(el, provider)` | hover/focus registration; returns `{ dispose() }`, because widgets come and go as tabs change |
 | `unregister(el)` | drop a registration (idempotent) |
 | `setScale(scale)` | scale the tooltip with the active GUI |
+| `setCarrying(carrying)` | tell the manager a stack is on the cursor, so item tooltips hide while slot descriptions stay |
+| `setPrompt(line \| null)` | set the single widget-contributed prompt line for the hovered slot (the Ponder line) |
+| `setHold(segments \| null, accent?)` | draw the segmented hold bar (and switch the frame to the accent colour) or clear it |
 | `hide()` | hide immediately |
 | `dispose()` | forget every registration, dispose the controller and the element |
 
@@ -421,6 +466,12 @@ fallback table (`destroy` → 销毁物品). Because there is one controller, ho
 second slot reuses the same element instead of stacking a second tooltip; widgets
 register on creation and unregister on disposal so a stale element cannot keep a
 tooltip alive.
+
+The Ponder prompt is one of those widget-contributed lines: `setPrompt` publishes
+it and `setHold` swaps it for the hold bar, so both appear in the same box as the
+item tooltip. Extra lines are part of the controller's content key, which means a
+prompt that changes while the same stack is hovered re-renders exactly once instead
+of accumulating duplicate lines.
 
 ## TooltipController
 
@@ -451,6 +502,7 @@ tooltip.hide();
 | `move({ x, y })` / `hide()` / `isVisible` | reposition / hide / query |
 | `setScale(scale)` | scale the whole tooltip; non-finite/`<= 0` becomes `1` |
 | `setHold(segments \| null)` | draw one cell per segment under the content, or remove the bar |
+| `setAccent(on)` | switch the frame to the Ponder accent colour (`data-accent="true"` on the element) |
 | `dispose()` | remove the element |
 
 Constructor options (`TooltipOptions`):
@@ -477,7 +529,9 @@ declaration.
 `{ index, filled }[]`) and paints a flex row of cells; a filled segment gets the
 `filled` class. It is on the tooltip rather than a separate element because it
 has to follow the same anchor as the text; the host decides whether to show it
-at all.
+at all. `setAccent(true)` sets `data-accent="true"` on the tooltip element and the
+stylesheet paints the frame with `--if-ponder-accent` (default `#b06cff`), so a
+theme can recolour the Ponder state by declaring that variable.
 
 The tooltip and the held layer are appended to `document.body`, outside any
 screen root. Their palette variables therefore come from the `:root` copy of the
@@ -488,7 +542,10 @@ background even when there is no `.if-screen` ancestor to inherit from.
 
 `HoldPonder` is the press-and-hold gesture from Create's ponder overlay, made
 testable: rest the pointer on a target for one second, track a 40-segment bar
-filling, and let it decay if released early.
+filling, and let it decay if released early. It is the low-level primitive;
+[`PonderPrompt`](#ponder-ponderregistry--ponderprompt) is the ready-made
+hover → hold → complete integration that most hosts should use instead of wiring
+`HoldPonder` themselves.
 
 ```ts
 import { HoldPonder } from '@itemframe/ui';
@@ -523,16 +580,90 @@ render your own bar. It does not capture the pointer, so a click listener on the
 same element still works (click = act, hold = explain). The loop keeps running
 after completion until the bar drains; `dispose()` cancels the pending frame.
 
-## PonderPlayer
+## Ponder (`PonderRegistry` + `PonderPrompt`)
 
-A ponder is a small modal that steps through an animated explanation. A scene is
-data: a title, an optional subtitle and ordered steps with text, item "actors"
-and an optional auto-advance delay.
+Ponder is the **tooltip** feature from Create: hovering an item whose scene is
+registered shows "Hold [W] to ponder", and holding `W` fills a segmented bar in
+the same tooltip. Completing the hold does **not** open a window by itself — it
+emits an event, and the host decides what to do (open a link, show a dialog,
+nothing). The step-through explanation dialog is a different feature — see
+[InstructionPlayer](#instructionplayer).
+
+Two things gate the prompt, exactly as the game does:
+
+- the **slot** must be ponderable (`SlotWidget` carries a `ponderable` provider),
+  so a wiki can leave a preview slot non-ponderable even when the item has a scene;
+- the **item** must be registered in a `PonderRegistry`.
 
 ```ts
-import { createPonderScene, ponder } from '@itemframe/ui';
+import { PonderPrompt, PonderRegistry, SlotBinding } from '@itemframe/ui';
 
-const scene = createPonderScene({
+const registry = new PonderRegistry();
+registry.register('minecraft:chest', { title: 'Chest', /* … */ });  // payload is opaque
+registry.events.on('complete', ({ itemId, slotId }) => openScene(itemId, slotId));
+
+const ponder = new PonderPrompt({ registry, keyLabel: 'W', holdMs: 1000, locale });
+const binding = new SlotBinding({ view, menu, ponder });
+```
+
+### PonderRegistry
+
+| Member | Meaning |
+|---|---|
+| `register(itemId, scene?)` | register (or replace) the opaque scene payload for an item; returns a `Disposable` |
+| `has(itemId)` / `scene(itemId)` | whether the item can be pondered / the registered payload |
+| `clear()` | drop every registration |
+| `events.on('complete', { itemId, slotId? })` | the only outcome: a hold finished |
+| `dispose()` | clear and drop the emitter |
+
+The library never interprets `PonderSceneData` (it is `unknown`): a host can store
+a URL, a JSON animation or its own class instance.
+
+### PonderPrompt
+
+`PonderPrompt` owns one hover → hold → complete lifecycle. A binding creates one
+from the shared registry and forwards input; the prompt itself only speaks
+through events, so it never decides how a scene is shown.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `registry` | — | the `PonderRegistry` this prompt prompts for (required) |
+| `keyLabel` | `'W'` | key printed in the prompt line |
+| `holdMs` | `1000` | how long the key must be held to complete |
+| `segments` | `40` | cells drawn in the bar |
+| `locale` | none | picks the English/Chinese fallback for "Hold [%s] to ponder" |
+| `document` | global | document whose clock drives the hold |
+
+| Member / event | Meaning |
+|---|---|
+| `lineFor(itemId)` | `TextComponent` for the prompt line, or `null` when the item is not registered |
+| `start(itemId, slotId?)` | begin holding; `false` when there is nothing to ponder or a hold is already running |
+| `stop()` | release the hold (cancel; a bar that already filled completes first) |
+| `active` | `true` while the key is held |
+| `events` `start` / `progress` / `cancel` | `{ itemId }`, `{ itemId, value, segments }`, `{ itemId }` |
+| `dispose()` | stop the hold and drop every listener |
+
+The `SlotBinding` integration is described under [SlotBinding](#slotbinding); the
+short version is that the hovered slot's `ponderable()` and the registry both need
+to say yes, the prompt line becomes the hold bar while `W` is down, and the
+tooltip frame switches to `--if-ponder-accent` via `data-accent="true"`. The bar
+itself is drawn by the tooltip controller, so a host that does not use
+`SlotBinding` can wire `lineFor` / `start` / `stop` and feed the progress events
+to `TooltipController.setHold` / `setAccent` instead.
+
+## InstructionPlayer
+
+An instruction is an **in-game tutorial overlay**: a small modal that steps through
+an animated explanation, one scene at a time. It is not the Create ponder UI, and
+the recipe book no longer opens one — the host opens it explicitly, for example
+from a "how does this machine work" link. The module was called `ponder.ts` before
+commit `c82b046`; its exports were renamed to `Instruction*` to keep the two
+features apart.
+
+```ts
+import { createInstructionScene, instruction } from '@itemframe/ui';
+
+const scene = createInstructionScene({
   id: 'mymod:kiln',
   title: { text: 'Kiln' },
   inputs: [{ id: 'minecraft:iron_ore', count: 1 }],
@@ -540,46 +671,68 @@ const scene = createPonderScene({
   station: { id: 'mymod:kiln', count: 1 },
 });
 
-const player = ponder(scene, { environment, scale: 2 });
+const player = instruction(scene, { environment, scale: 2 });
 player.events.on('complete', () => openStationScreen());
 player.events.on('interrupt', ({ index }) => {});
 ```
 
-| Option | Meaning |
+| Export / option | Meaning |
 |---|---|
-| `scene` | `PonderScene` (`id`, `title`, `subtitle?`, `steps`) |
-| `environment` | `UiEnvironment`, used for text, icons and the modal |
-| `onClose` | called after the modal closes |
-| `startStep` | first step, default `0` |
-| `scale` | scale the dialog panel; the backdrop still covers the viewport |
+| `InstructionScene` | `{ id, title, subtitle?, steps }`; a scene is a title plus ordered `InstructionStep`s |
+| `InstructionStep` | `{ text, items?, duration? }` — text, optional item "actors", optional auto-advance delay in ticks (50 ms) |
+| `InstructionPlayerOptions` | `{ scene, environment?, onClose?, startStep?, scale? }` |
+| `InstructionPlayer` | the player: `open()`, `next()`, `previous()`, `setStep(index)`, `close()`, `events`, `scene`, `dispose()` |
+| `instruction(scene, options?)` | build a player and open it in one call |
+| `createInstructionScene({ id, title, inputs, output, station?, extraSteps? })` | derive the standard collect → use at the workstation → result steps |
 
-| Method / member | Meaning |
-|---|---|
-| `open()` | open the modal (safe to call once) |
-| `next()` / `previous()` | advance/back, wrapping |
-| `setStep(index)` | jump, wrapping into range |
-| `close()` / `dispose()` | close / release timer, icons and modal |
-| `scene` | the scene being played |
-| `events` | typed emitter for the four events below (`PonderEventMap`) |
+Events are `start` (`{ sceneId, stepCount }`), `step` (`{ sceneId, index, count }`),
+`complete` (`{ sceneId }`) and `interrupt` (`{ sceneId, index }`). Auto-advance
+uses `step.duration` ticks and is disabled for single-step scenes and under
+`prefers-reduced-motion`; the player can always use the `<` / `>` / `Done`
+buttons. A scene counts as **complete** when the last step was visited, even if
+the player then clicks "Done"; closing earlier is an **interrupt** carrying the
+current step index. `createInstructionScene` emits the `itemframe.instruction.*`
+translation keys (`collect`, `craft`, `result`) with English fallbacks.
 
-| Event | Payload |
-|---|---|
-| `start` | `{ sceneId, stepCount }` |
-| `step` | `{ sceneId, index, count }`, emitted for every rendered step |
-| `complete` | `{ sceneId }` — the last step was reached |
-| `interrupt` | `{ sceneId, index }` — closed before the last step |
+## UI text (i18n)
 
-Auto-advance uses `step.duration` in ticks (50 ms), and is disabled for
-single-step scenes and under `prefers-reduced-motion`; the player can always use
-the `<` / `>` / `Done` buttons. A scene counts as **complete** when the last step
-was visited, even if the player then clicks "Done" on it; closing earlier is an
-**interrupt** carrying the current step index. `createPonderScene` builds the
-standard collect → use at the workstation → result steps (with
-`itemframe.ponder.*` translation keys and fallbacks).
+Library-owned strings are not hard-coded: the recipe book's filter/pager/chrome
+and the Ponder prompt come from a small table with English and Simplified Chinese
+fallbacks, resolved per locale.
+
+```ts
+import { UI_TEXT, uiText } from '@itemframe/ui';
+
+uiText(locale, UI_TEXT.ponderHold, ['W']);
+// { translate: 'ponder.ui.hold_to_ponder', with: ['W'],
+//   fallback: 'Hold [W] to ponder' }   or   '按 [W] 开始思索' for zh_*
+```
+
+`UiTextSpec` is `{ key, en, zh }`, and `UI_TEXT` contains the library's own keys:
+
+| Entry | Key | English fallback |
+|---|---|---|
+| `ponderHold` | `ponder.ui.hold_to_ponder` | `Hold [%s] to ponder` |
+| `recipeBookFilterOn` / `Off` | `itemframe.recipe_book.filter_on` / `filter_off` | `Showing craftable recipes only` / `Showing every recipe` |
+| `recipeBookPrevious` / `Next` | `itemframe.recipe_book.previous_page` / `next_page` | `Previous page` / `Next page` |
+| `destroyItem` | `itemframe.slot.destroy` | `Click to destroy` |
+
+`uiText(locale, spec, values)` returns a `translate` component carrying the key,
+the `%s` substitutions and the language-appropriate fallback. Resolution order is
+**pack translation first**, then the language fallback (`zh_*` → Chinese, anything
+else → English). To override a string, define its key in the pack's lang file — no
+code change is needed — or call `uiText` with your own `{ key, en, zh }` specs for
+host-only copy. The Ponder prompt and the recipe-book chrome are rendered through
+`textElement` / `plainTextOf`, so a pack key wins there; the destroy-slot tooltip
+description is currently flattened straight from the built-in fallback.
+
+The recipe book's own chrome adds `itemframe.recipe_book.*` specs (title, search
+placeholder/label, alternatives hint), and its tab labels use the
+`itemframe.recipe_book.category.*` keys, so the whole panel is translatable.
 
 ## Modal
 
-`Modal` is the centred dialog behind ponder scenes and any host-owned detail
+`Modal` is the centred dialog behind instruction scenes and any host-owned detail
 view. Only one modal is tracked per document, so opening a second closes the
 first instead of stacking backdrops; a backdrop click closes it unless
 `dismissable: false` (Escape always closes it), and focus is restored to the
@@ -740,6 +893,7 @@ Every value that varies at runtime is a custom property. The core set:
 | `--if-held-scale` | `CursorLayer.setScale` | scale of the carried item |
 | `--if-tooltip-x`, `--if-tooltip-y` | `TooltipController.move` | fixed position of the tooltip |
 | `--if-tooltip-scale` | `TooltipController.setScale` | tooltip scale |
+| `--if-ponder-accent` | the host / theme (the stylesheet falls back to `#b06cff`) | border colour of the tooltip while a Ponder hold is filling (`data-accent="true"`) |
 | `--if-modal-scale` | `Modal` | panel `transform: scale()` |
 | `--if-layer-w`, `--if-layer-h` | `GuiLayer` | authored layer size; its footprint is `calc(var(--if-layer-w) * var(--if-scale))` |
 | `--if-icon-size` | `SlotWidget` (`options.size`, default `16`) and `IconElement` from `@itemframe/render` | icon box; also the recipe book's fallback icon |
@@ -846,6 +1000,7 @@ also express the states the browser knows better:
 | Hook | Used by |
 |---|---|
 | `data-visible="true" \| "false"` | held layer, tooltip, creative grid/main/search/scroller/tabs, recipe-book popup |
+| `data-accent="true"` | tooltip frame while a Ponder hold is filling (`--if-ponder-accent`) |
 | `aria-selected="true"` | tabs (picks the selected sprite variant) |
 | `data-locked`, `data-enabled`, `data-hovered`, `data-highlight`, `data-border`, `data-frame`, `data-sprite` | preset chrome |
 | `[disabled]`, `:hover`, `:focus-visible` | native interaction states |
@@ -896,7 +1051,9 @@ attached itself with `injectStylesheet(doc, cssText, key?)`; call
 | `TooltipManager` | unregisters every element and disposes the tooltip |
 | `TooltipController` | removes the tooltip element |
 | `HoldPonder` | removes pointer listeners and cancels the pending frame |
-| `PonderPlayer` | clears the timer, disposes icons and the modal |
+| `PonderPrompt` | stops the hold, drops the progress subscriptions and the prompt emitter |
+| `PonderRegistry` | clears every registration and drops the `complete` emitter |
+| `InstructionPlayer` | clears the timer, disposes icons and the modal |
 | `Modal` | removes the backdrop, restores focus, calls `onClose` |
 
 ## See also

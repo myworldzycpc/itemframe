@@ -79,19 +79,22 @@ vanilla 20×18 recipe-book toggle at the container's top-left, reflected by
 A screen with an engine may **borrow** an inventory instead of building one: the
 model checks the state has every slot the definition declares and installs its
 result provider with `setResultProvider`. Build the shared state with
-`createSharedInventory(definitions)` — the union of several screens' slots — and
-switch `inventory.setQuickMoveRules(preset.quickMoveRules)` /
+`createSharedInventory(definitions)` — the union of several screens' slots. The
+shared state is built without quick-move rules: each preset's default `Menu`
+installs its own screen's `definition.quickMove` rules for the duration of a
+Shift-click, so routing follows the active screen with no rule re-installation. A
+host that calls `inventory.quickMove` directly (without a preset menu) still calls
+`inventory.setQuickMoveRules(preset.quickMoveRules)` for the active screen. Switch
 `inventory.setResultProvider(preset.resultProvider)` when the active container
 changes. The shared state has **one cursor**, so every screen shows the same
-carried stack; for routing, the active menu's `setQuickMove` provider is the
-preferred seam (a menu's default provider delegates to the inventory's rules).
-`getScale` and `onInteraction` are forwarded to the `SlotBinding` (use
-`getScale: () => layer.scale` when a `GuiLayer` scales the screen).
+carried stack. `getScale` and `onInteraction` are forwarded to the `SlotBinding`
+(use `getScale: () => layer.scale` when a `GuiLayer` scales the screen), and
+`options.ponder` forwards a shared `PonderPrompt`.
 
 ## Creative inventory and recipe book presets
 
 `createCreativeInventoryPreset({ tabs, environment, inventory?, onPick, ... })`
-and `createRecipeBookPreset({ index, environment, canCraft, onFill, onPonder,
+and `createRecipeBookPreset({ index, environment, canCraft, onFill, showCounts?,
 placement?, ... })` are self-contained, interactive DOM panels built on the
 models above. Clicks are routed through a `Menu` with a shared `Cursor`, slots are
 `SlotWidget`s and tooltips come from the document-wide `TooltipManager`. The
@@ -100,8 +103,17 @@ fixed-size scrollbar thumb, persistent tabs, bindable survival/hotbar rows, the
 creative picker click matrix, a per-tab quick-move provider and the destroy slot);
 the recipe book reconstructs the 147×166 book (five category tabs, 5×4 grid,
 craftable toggle with highlighted sprites, alternatives popup with 3×3 ingredient
-previews, fill on click, ponder on hold, and an optional self-applying placement
-policy). Full docs: `docs/en/presets-ui.md`.
+previews, click to place, and an optional self-applying placement policy that
+defaults to `'preset'` when `inventory` + `gridSlots` are supplied). The book has
+no long-press gesture: a click selects and places, and every string (including the
+tab names, via `itemframe.recipe_book.category.*`) goes through `uiText`; count
+badges are opt-in with `showCounts` (the original page shows no quantities).
+
+The creative preset takes `CreativeTab[]` and reads no data file itself. A site
+that keeps the original page's curated `data/creative-tabs.json`
+(`tabs[].key/title/icon/items`) maps `key → id`, `title` (a vanilla `itemGroup.*`
+category key) → a translated `title`, `icon → icon`, `items → items`. Full docs:
+`docs/en/presets-ui.md`.
 
 ## Recipe book and calculator
 

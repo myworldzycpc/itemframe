@@ -58,7 +58,7 @@ ItemFrame 把它重建成一个有类型的库，并从根源上修复这些问�
 | `@itemframe/render` | Canvas 与 CSS 3D 后端、纯 TS 软件光栅化器、纹理动画、位图字体、图标、静态 `style.css` | 是 |
 | `@itemframe/inventory` | 不依赖 DOM 的状态机 + `Menu`/`Cursor`：槽位、容器、携带堆叠、完整点击矩阵、选择/销毁槽 | 否 |
 | `@itemframe/recipes` | 解析、匹配（含镜像）、放置、依赖图、补丁、确定性规划器 | 否 |
-| `@itemframe/ui` | 声明式界面、槽位控件、共享工具提示/手持层、字体、搜索、分页、标签页、模态框、ponder | 是 |
+| `@itemframe/ui` | 声明式界面、槽位控件、共享工具提示/手持层、字体、搜索、分页、标签页、模态框、Ponder 提示与引导对话框 | 是 |
 | `@itemframe/presets` | 原版界面：物品栏、工作台、熔炉、创造模式、配方书、计算器 | 是 |
 | `@itemframe/entity-models` | **可选**，为以实体方式渲染的物品（箱子、床、旗帜、头颅）提供几何体 | 否 |
 | `itemframe` | 总包：`createItemFrame()`、再导出、自定义元素 | 是 |
@@ -175,7 +175,7 @@ docs/         guides and design notes
 
 ### 测试
 
-734 个测试，分布在 119 个测试套件中，由 Node 内置运行器直接对 TypeScript 源码执行。测试路径中没有打包器，这让反馈循环保持在一秒以内，并消除了一整类“在 Vite 里能跑、在 CI 里挂”的失败。`npm run typecheck` 也会对测试文件本身做类型检查。
+745 个测试，分布在 122 个测试套件中，由 Node 内置运行器直接对 TypeScript 源码执行。测试路径中没有打包器，这让反馈循环保持在一秒以内，并消除了一整类“在 Vite 里能跑、在 CI 里挂”的失败。`npm run typecheck` 也会对测试文件本身做类型检查。
 
 ## 许可证
 

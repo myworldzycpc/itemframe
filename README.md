@@ -78,7 +78,7 @@ ItemFrame rebuilds that as a typed library with the problems fixed at the root:
 | `@itemframe/render` | Canvas and CSS 3D backends, a pure-TS software rasteriser, texture animation, bitmap font, icons, static `style.css` | yes |
 | `@itemframe/inventory` | DOM-free state machine + `Menu`/`Cursor`: slots, containers, carried stack, full click matrix, picker/destroy slots | no |
 | `@itemframe/recipes` | parse, match (incl. mirroring), place, dependency graph, patches, deterministic planner | no |
-| `@itemframe/ui` | declarative screens, slot widgets, shared tooltip/held layers, fonts, search, paging, tabs, modals, ponder | yes |
+| `@itemframe/ui` | declarative screens, slot widgets, shared tooltip/held layers, fonts, search, paging, tabs, modals, Ponder prompts and instruction dialogs | yes |
 | `@itemframe/presets` | vanilla screens: inventory, crafting table, furnace, creative, recipe book, calculator | yes |
 | `@itemframe/entity-models` | **optional**, opt-in geometry for entity-rendered items (chests, beds, banners, skulls) | no |
 | `itemframe` | umbrella package: `createItemFrame()`, re-exports, custom elements | yes |
@@ -205,7 +205,7 @@ docs/         guides and design notes
 
 ### Tests
 
-734 tests across 119 suites, executed by Node's built-in runner against the
+745 tests across 122 suites, executed by Node's built-in runner against the
 TypeScript sources. There is no bundler in the test path, which keeps the feedback
 loop under a second and removes a whole class of "works in Vite, fails in CI"
 failures. `npm run typecheck` also typechecks the test files themselves.

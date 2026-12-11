@@ -157,6 +157,8 @@ state.setQuickMoveRules(preset.quickMoveRules);   // 激活该界面时
 
 对共享物品栏的实际影响是：它现在只有**一个光标和一套规则**，而且这套规则属于**当前活动的菜单**。切换界面意味着“让那个界面的菜单成为活动菜单”——而不是“在状态上重新安装规则，然后祈祷其他界面不会读到它”。
 
+`createScreenPreset` 的默认菜单把这一步又推进了一点：它的提供者在一次 Shift 点击期间把**本屏的** `definition.quickMove` 规则安装到物品栏上，结束后恢复之前的规则。因此由 `createSharedInventory` 构建（没有规则）的共享物品栏不需要宿主调用 `setQuickMoveRules` 就能按界面正确路由；只有宿主自有的菜单或直接调用 `inventory.quickMove` 时才需要自行安装规则。
+
 ## 菜单：槽位、物品选择槽与销毁槽
 
 菜单是容器和界面之间不依赖 DOM 的一层。原版把 `Menu`（槽位、点击路由、快速移动）和 `Screen`（布局、控件）分开；ItemFrame 过去模糊了这条线——快速移动规则既在状态上，又被界面重新声明一遍。`Menu` 恢复了这种分离：

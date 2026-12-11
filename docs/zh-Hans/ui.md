@@ -1,10 +1,10 @@
 # GUI 系统
 
-`@itemframe/ui` 把 `ScreenDefinition` 渲染成 DOM，把指针和键盘输入绑定到 `Menu`（简单界面也可以直接绑定 `InventoryState`），并拥有界面之上所有浮动内容：光标镜像、工具提示、长按思索手势、对话框和思索场景。它自己既不渲染物品图标也不读取资源包——这些通过一个小型 `UiEnvironment` 注入——因此同一个界面可以跑在 Canvas、CSS 3D、静态图片或测试替身上。
+`@itemframe/ui` 把 `ScreenDefinition` 渲染成 DOM，把指针和键盘输入绑定到 `Menu`（简单界面也可以直接绑定 `InventoryState`），并拥有界面之上所有浮动内容：光标镜像、工具提示、按住触发的 **Ponder** 提示，以及分步 **引导（instruction）** 对话框。它自己既不渲染物品图标也不读取资源包——这些通过一个小型 `UiEnvironment` 注入——因此同一个界面可以跑在 Canvas、CSS 3D、静态图片或测试替身上。
 
 分层方式与原版一致：`@itemframe/inventory` 的 `Menu` 决定点击*意味着什么*（包括物品选择槽和销毁槽），这个包决定它*看起来怎样*。槽位是控件，不是物品栏访问器；浮动层是 document 级单例，而不是每个绑定各一份。
 
-界面即数据；`ScreenDefinition` 的词汇表和原版界面见 [presets.md](presets.md)。本页讲组合与交互：多个界面共用一套缩放、槽位控件、进度挂件、共享浮动层、字体、思索/模态框挂件，以及每个视觉取值都要经过的 CSS 契约。
+界面即数据；`ScreenDefinition` 的词汇表和原版界面见 [presets.md](presets.md)。本页讲组合与交互：多个界面共用一套缩放、槽位控件、进度挂件、共享浮动层、字体、Ponder/引导/模态框挂件、界面文案本地化，以及每个视觉取值都要经过的 CSS 契约。
 
 ## UiEnvironment
 
@@ -78,6 +78,8 @@ const view = new ScreenView({
 
 `ScreenViewOptions` 为 `{ definition, environment?, getStack?, scale?, widgetFactory?, tooltipFor? }`。`widgetFactory` 必须返回 `SlotWidget`（或其子类）；`tooltipFor` 是交给默认控件的工具提示提供者，因此没有 `SlotBinding` 的宿主仍可以把 `view.widgetFor(id)?.tooltip()` 注册到自己的管理器上。
 
+设置了 `ScreenDefinition.title` 时，`ScreenView` 会在面板上方自动绘制窗口标题。把 `titleHidden` 设为 `true` 可以跳过这个标题：原版把站点名作为 label 挂件画在 GUI **内部**（网格上方的“Crafting”/“合成”），因此声明了该 label 的定义不能让 `ScreenView` 再画一次名字——这正是“合成”曾经在屏幕上出现两次的原因。所有内置界面都因这个原因设置了 `titleHidden`，同时保留 `title` 用于无障碍名称和自绘标题栏的宿主。
+
 ### 进度挂件（progress）
 
 `progress` 挂件是一条裁剪精灵进度条——内置使用者是熔炉火焰和烹饪箭头。原版是**裁剪**这些精灵而不是拉伸它们，因此编写的框保持不变，只有可见的那一片在变。填充量是 CSS 变量，而不是 JS 写入的 width/height：`setProgress` 写入 `--if-progress`（`0…1`，无单位），挂件带有 `data-direction`，由样式表计算可见切片——`right` 用 `width: calc(var(--if-progress, 0) * var(--if-w, 16px))`，`up` 用 `height: calc(var(--if-progress, 0) * var(--if-h, 16px))` 并配合 `background-position: 0 100%`。修改编写的 `--if-w`/`--if-h` 仍然会移动这个框；精灵是裁剪，绝不缩放。
@@ -137,10 +139,12 @@ slot.tooltip();                  // SlotTooltip | null
 | `options.size` | 图标框的 GUI 像素尺寸，默认 `16` |
 | `options.environment` | `UiEnvironment`（真正绘制图标需要图标工厂） |
 | `options.tooltip` | `() => SlotTooltip \| null`，每次悬停都读取 |
+| `options.ponderable` | `() => boolean`，悬停和按下按键时读取；默认 `true`（槽位独立于物品注册表选择*加入*可思索状态） |
 | `el` | 定位好的元素：图标、数量标签、悬停高亮、`role="button"` |
 | `setStack(stack)` / `setHighlight(on)` | 重绘图标与数量 / 悬停 |
 | `setTooltip(provider)` | 替换工具提示提供者 |
 | `tooltip()` | 当前工具提示（回退到显示的堆叠） |
+| `ponderable()` / `setPonderable(provider)` | 读取 / 替换可思索谓词（例如在预览槽位上关闭思索） |
 | `setIconFactory(factory)` | 切换图标后端而不重建槽位 |
 | `dispose()` | 停止绘制并移除元素 |
 
@@ -160,7 +164,7 @@ import {
   furnaceScreen,
 } from '@itemframe/presets';
 
-// 两个界面共用一个物品栏：一个光标，快速移动路由由当前活动菜单拥有。
+// 两个界面共用一个物品栏：一个光标，每个预设菜单按自己界面的规则路由 Shift 点击。
 const inventory = createSharedInventory([craftingTableScreen(), furnaceScreen('furnace')]);
 const layer = createGuiLayer({ width: 352, height: 166, scale: 2 });
 const environment = { createIcon, resolveImageUrl, locale };   // 不要设置 scale！
@@ -197,10 +201,13 @@ layer.fitTo(container);                      // 返回实际使用的缩放
 | `add({ el, x, y })` | 绝对定位；对同一元素再次 add 会移动它 |
 | `remove(el)` | 摘掉一个部件，保留图层 |
 | `setScale(scale)` | 整体缩放所有部件；非法值被忽略 |
+| `setSize(width, height)` | 调整编写组合区域的大小；非法值被忽略 |
 | `fitTo(container, maxScale = 4)` | 适配编写的框，夹紧到 `0.25 … maxScale` |
 | `dispose()` | 移除外层元素；不释放部件 |
 
 图层在外层元素上写入 `--if-layer-w`、`--if-layer-h` 和 `--if-scale`；样式表据此同时得到缩放后的占位和内层 `transform: scale()`，因此在普通文档流里，图层占据的正是它实际绘制的面积。`setScale` 只更新变量。
+
+`setSize(width, height)` 用于会失去某个部件的组合：在工作台旁打开配方书会加宽图层，关闭后必须在下一次 `fitTo` 之前把编写区域缩回去，剩余界面才会作为整体居中，而不是留在旧占位的偏心位置。它只写 `--if-layer-w` / `--if-layer-h`（后续 `fitTo` 用新尺寸计算适配），不会改动部件的缩放。
 
 三条规则让组合表现得像一个 GUI：
 
@@ -208,15 +215,15 @@ layer.fitTo(container);                      // 返回实际使用的缩放
 2. **界面以 scale 1 创建。** 在 2× 图层里创建一个 scale 3 的 `ScreenView` 会得到 6×。省略 environment/preset 选项里的 `scale`，交给图层缩放 `view.el`。
 3. **把外层缩放告诉绑定层。** 手持物品和工具提示是视口定位的，因此 `SlotBindingOptions.getScale`（由 `ScreenPresetOptions.getScale` 转发）把 `layer.scale` 喂给它们。没有它，它们会停留在视图自己的（1×）缩放，显得很小。
 
-由于共享物品栏只有一个光标和一套快速移动规则，而规则属于当前活动的菜单，宿主在活动容器变化时切换的是菜单（或按默认委托方式切换状态规则）：
+共享物品栏只有一个光标：预设绑定同一个状态，document 级 `CursorLayer` 只镜像一次。快速移动路由跟随当前**界面**：预设的默认 `Menu` 只在一次 Shift 点击期间把本屏的 `definition.quickMove` 规则安装到物品栏上，因此由 `createSharedInventory` 构建（没有规则）的状态无需宿主做任何事就能正确路由。结果提供者仍然按状态保存，宿主在活动容器变化时切换：
 
 ```ts
-inventory.setQuickMoveRules(furnace.quickMoveRules);
 inventory.setResultProvider(furnace.resultProvider);
-// 关闭熔炉时：恢复工作台的规则和提供者
-inventory.setQuickMoveRules(crafting.quickMoveRules);
+// 关闭熔炉时：恢复工作台的提供者
 inventory.setResultProvider(crafting.resultProvider);
 ```
+
+直接调用 `inventory.quickMove`、或通过 `options.menu` 传入自定义 `Menu` 的宿主，需要自己为活动界面调用 `inventory.setQuickMoveRules(preset.quickMoveRules)`。
 
 `createSharedInventory`、借用物品栏规则以及 `ScreenPreset.quickMoveRules` / `.resultProvider` 的细节见 [presets.md](presets.md)。
 
@@ -241,6 +248,7 @@ const binding = new SlotBinding({
 | `menu` | 定义槽位并拥有点击语义的 `Menu`；优先于 `inventory` |
 | `inventory` | 便捷用法：绑定层会在该状态上构建一个“每个定义一个槽位”的普通菜单 |
 | `keyboard` | 启用 1–9、F、Q 快捷键；默认 `true` |
+| `ponder` | 共享的 `PonderPrompt`；启用悬停提示行和按住思索进度条（见下文 Ponder 一节） |
 | `onInteraction` | 每次用户动作后以 `{ slotId?, kind }` 调用（来自 `menu.events.action`） |
 | `getScale` | 浮动层使用的有效 GUI 缩放；默认 `() => view.currentScale` |
 
@@ -257,8 +265,16 @@ const binding = new SlotBinding({
 | 槽位上按 `1`–`9` | `menu.swapWithHotbar(slot, n - 1)` |
 | 槽位上按 `F` | `menu.swapOffhand(slot)` |
 | `Q` / `Ctrl+Q` | 有悬停槽位时 `menu.dropSlot(slot, all)`，否则 `menu.dropCursor(all)` |
+| 在可思索且已注册的物品上按住 `W` | `ponder.start(item.id, slotId)`；松开/离开时 `ponder.stop()` |
 
 键盘处理限定在 `view.el` 获得焦点时，因此一个页面上的两个物品栏不会让 `Q` 产生歧义。`bindSlots(options)` 创建绑定并返回 `{ binding, dispose }`。
+
+传入 `ponder` 后，绑定层拥有按键状态，`TooltipManager` 负责绘制：
+
+1. 悬停槽位时，**只有**在该槽位的 `ponderable()` 为真且物品已注册时才调用 `ponder.lineFor(item.id)`；得到的“按 [W] 开始思索”行通过 `TooltipManager.setPrompt` 作为工具提示的附加行。
+2. 在该槽位上按下 `W` 会启动提示（keydown；忽略 `event.repeat`），发出 `start` 并隐藏提示行。
+3. 按住期间，`progress` 事件把提示行替换成同一工具提示里的分段进度条（`TooltipManager.setHold`）。工具提示边框通过 `data-accent="true"` 切换到强调色。
+4. 完成时只发出 `registry.events.emit('complete', { itemId, slotId? })`；绑定层清除进度条和提示行，由宿主决定后续动作（打开链接、对话框，或什么都不做）。提前松开则取消并恢复提示行；离开视图取消按住，Escape 隐藏工具提示。
 
 ## 浮动层
 
@@ -305,7 +321,7 @@ attachment.dispose();       // 释放这个绑定的声明
 ```ts
 import { TooltipManager } from '@itemframe/ui';
 
-const tooltips = TooltipManager.for(document, locale, fonts);
+const tooltips = TooltipManager.for(document, locale, environment);
 const registration = tooltips.register(slotEl, () => menu.describe('destroy'));
 
 tooltips.setScale(2);       // 匹配 GUI 缩放
@@ -315,14 +331,19 @@ registration.dispose();     // 注销
 
 | 成员 | 含义 |
 |---|---|
-| `for(document, locale?, fonts?)` | 某个 document 的共享实例；首次调用的 `locale`/`fonts` 生效，后续调用返回同一个 |
+| `for(document, locale?, environment?)` | 某个 document 的共享实例；首次调用的 `locale`/`environment`（字体）生效，后续调用返回同一个 |
 | `register(el, provider)` | 悬停/聚焦注册；返回 `{ dispose() }`，因为控件会随标签页切换创建和销毁 |
 | `unregister(el)` | 注销一个注册（幂等） |
 | `setScale(scale)` | 让工具提示跟随活动 GUI 缩放 |
+| `setCarrying(carrying)` | 告知管理器光标上正携带堆叠：物品工具提示隐藏，槽位描述保留 |
+| `setPrompt(line \| null)` | 设置悬停槽位唯一由控件贡献的提示行（Ponder 行） |
+| `setHold(segments \| null, accent?)` | 绘制分段进度条（并把边框切到强调色）或清除它 |
 | `hide()` | 立即隐藏 |
 | `dispose()` | 忘掉所有注册，释放控制器和元素 |
 
 注册的提供者返回 `SlotTooltip`（`{ stack, description? }`）。管理器先画物品工具提示，再追加控件自己的描述行，因此销毁槽在**玩家携带物品时**仍能解释自己——如果只是普通的按堆叠工具提示，携带的物品会把它盖住。描述在 locale 认识时是本地化键，否则使用内置回退表（`destroy` → 销毁物品）。因为只有一个控制器，悬停第二个槽位会复用同一个元素，而不是叠出第二个工具提示；控件在创建时注册、释放时注销，因此过期元素无法让工具提示继续存在。
+
+Ponder 提示就是这些由控件贡献的附加行之一：`setPrompt` 发布它，`setHold` 把它换成进度条，因此两者都与物品工具提示出现在同一个框里。附加行是控制器内容键的一部分，所以同一堆叠被悬停时提示变化只会重绘一次，不会累积重复行。
 
 ## TooltipController
 
@@ -351,6 +372,7 @@ tooltip.hide();
 | `move({ x, y })` / `hide()` / `isVisible` | 重新定位 / 隐藏 / 查询可见性 |
 | `setScale(scale)` | 缩放整个工具提示；非有限/`<= 0` 变为 `1` |
 | `setHold(segments \| null)` | 在内容下方按段绘制格子，或移除进度条 |
+| `setAccent(on)` | 把边框切换到 Ponder 强调色（元素上的 `data-accent="true"`） |
 | `dispose()` | 移除元素 |
 
 构造选项（`TooltipOptions`）：
@@ -366,13 +388,13 @@ tooltip.hide();
 
 `setScale` 存在的原因是原版在 GUI 空间里绘制工具提示：4× 时文字真的会大四倍，而 64 px 槽位图标旁一个固定的 10 px 标签看起来就像 bug。`SlotBinding` 在悬停时按有效缩放调用它。控制器把 `--if-tooltip-x` / `--if-tooltip-y` / `--if-tooltip-scale` 写到 fixed 定位的元素上；`move()` 和 `setScale()` 从不自己写 `left`/`top`/`transform`，因此宿主可以用一条规则平移或缩放工具提示。可见性是 `data-visible`（`"false"` 时隐藏），同样不是内联 `display` 声明。
 
-`setHold` 接收 `HoldPonder` 给出的 `HoldPonderSegment[]`（或任意 `{ index, filled }[]`），绘制一行 flex 格子；已填充的段会带上 `filled` 类。它放在工具提示上而不是单独元素，是因为它必须跟随与文字相同的锚点；是否显示由宿主决定。
+`setHold` 接收 `HoldPonder` 给出的 `HoldPonderSegment[]`（或任意 `{ index, filled }[]`），绘制一行 flex 格子；已填充的段会带上 `filled` 类。它放在工具提示上而不是单独元素，是因为它必须跟随与文字相同的锚点；是否显示由宿主决定。`setAccent(true)` 在工具提示元素上设置 `data-accent="true"`，样式表用 `--if-ponder-accent`（默认 `#b06cff`）绘制边框，因此主题只要声明该变量就能重设 Ponder 状态的颜色。
 
 工具提示和手持层都挂在 `document.body` 上，位于任何界面根之外。因此它们的调色板变量来自 `--if-*` 的 `:root` 副本（以及它们携带的 `if-root` 类），这就是为什么在没有 `.if-screen` 祖先可继承时，工具提示仍然有背景。
 
 ## HoldPonder
 
-`HoldPonder` 是 Create 思索覆盖层里的按住手势，被做成可测试的形式：指针在目标上停留一秒，跟踪 40 段进度条的填充；提前松开则衰减。
+`HoldPonder` 是 Create 思索覆盖层里的按住手势，被做成可测试的形式：指针在目标上停留一秒，跟踪 40 段进度条的填充；提前松开则衰减。它是底层原语；下文介绍的 `PonderPrompt` 是现成的“悬停 → 按住 → 完成”整合，多数宿主应直接用它，而不是自己接 `HoldPonder`。
 
 ```ts
 import { HoldPonder } from '@itemframe/ui';
@@ -400,14 +422,70 @@ hold.dispose();
 
 事件：`start({ segments })`、`progress({ value, segments })`、每次填满只发一次的 `complete({})`，以及填满前松开时发出的 `interrupt({ value })`。主键 `pointerdown` 开始手势；`pointerup`、`pointerleave` 和 `pointercancel` 结束它。这个类只报告进度而不绘制——把 `segments` 喂给工具提示的 `setHold`，或自己绘制进度条。它不捕获指针，因此同一元素上的点击监听仍然有效（点击 = 执行，按住 = 解释）。完成后循环会继续运行直到进度条排空；`dispose()` 会取消待处理的帧。
 
-## PonderPlayer
+## Ponder（`PonderRegistry` + `PonderPrompt`）
 
-思索是一个小模态框，逐步播放动画解释。场景是数据：标题、可选副标题，以及若干有序步骤（文字、物品“演员”、可选的自动推进延迟）。
+Ponder 是 Create 的**工具提示**功能：悬停在已注册场景的物品上会显示“按 [W] 开始思索”，按住 `W` 会在同一个工具提示里填充分段进度条。填满本身**不会**打开窗口——它只发出事件，由宿主决定做什么（打开链接、显示对话框，或什么都不做）。分步说明对话框是另一个功能——见下文 InstructionPlayer。
+
+与游戏一致，提示由两个条件共同控制：
+
+- **槽位**必须可思索（`SlotWidget` 携带 `ponderable` 提供者），因此 wiki 可以让预览槽位即使物品有场景也不提示；
+- **物品**必须注册在 `PonderRegistry` 中。
 
 ```ts
-import { createPonderScene, ponder } from '@itemframe/ui';
+import { PonderPrompt, PonderRegistry, SlotBinding } from '@itemframe/ui';
 
-const scene = createPonderScene({
+const registry = new PonderRegistry();
+registry.register('minecraft:chest', { title: 'Chest', /* … */ });  // 场景载荷不透明
+registry.events.on('complete', ({ itemId, slotId }) => openScene(itemId, slotId));
+
+const ponder = new PonderPrompt({ registry, keyLabel: 'W', holdMs: 1000, locale });
+const binding = new SlotBinding({ view, menu, ponder });
+```
+
+### PonderRegistry
+
+| 成员 | 含义 |
+|---|---|
+| `register(itemId, scene?)` | 注册（或替换）某个物品的不透明场景载荷；返回 `Disposable` |
+| `has(itemId)` / `scene(itemId)` | 物品是否可思索 / 已注册的载荷 |
+| `clear()` | 丢弃所有注册 |
+| `events.on('complete', { itemId, slotId? })` | 唯一的结果：一次按住完成了 |
+| `dispose()` | 清空并丢弃事件发射器 |
+
+库从不解释 `PonderSceneData`（类型是 `unknown`）：宿主可以存 URL、JSON 动画或自己的类实例。
+
+### PonderPrompt
+
+`PonderPrompt` 拥有一次“悬停 → 按住 → 完成”的生命周期。绑定层从共享注册表创建一个，并转发输入；提示本身只通过事件说话，因此它从不决定场景如何展示。
+
+| 选项 | 默认值 | 含义 |
+|---|---|---|
+| `registry` | — | 该提示所服务的 `PonderRegistry`（必需） |
+| `keyLabel` | `'W'` | 提示行里显示的按键 |
+| `holdMs` | `1000` | 完成所需的按住时长 |
+| `segments` | `40` | 进度条格数 |
+| `locale` | 无 | 为 “Hold [%s] to ponder” 选择英文/中文回退 |
+| `document` | 全局 | 驱动按住的时钟所在的 document |
+
+| 成员 / 事件 | 含义 |
+|---|---|
+| `lineFor(itemId)` | 提示行的 `TextComponent`，物品未注册时为 `null` |
+| `start(itemId, slotId?)` | 开始按住；没有可思索物品或已有按住进行中时返回 `false` |
+| `stop()` | 松开（取消；已经填满的进度条会先完成） |
+| `active` | 按住期间为 `true` |
+| `events` `start` / `progress` / `cancel` | `{ itemId }`、`{ itemId, value, segments }`、`{ itemId }` |
+| `dispose()` | 停止按住并丢弃所有监听器 |
+
+`SlotBinding` 的整合见 [SlotBinding](#slotbinding)；简而言之，悬停槽位的 `ponderable()` 和注册表都必须同意，按住 `W` 时提示行变成进度条，工具提示边框通过 `data-accent="true"` 切换到 `--if-ponder-accent`。进度条本身由工具提示控制器绘制，因此不用 `SlotBinding` 的宿主也可以自己接 `lineFor` / `start` / `stop`，并把进度事件喂给 `TooltipController.setHold` / `setAccent`。
+
+## InstructionPlayer
+
+引导（instruction）是**游戏内教程覆盖层**：一个小模态框，逐步播放动画说明，一次一个场景。它不是 Create 的思索 UI，配方书也不再打开它——由宿主显式打开，例如从“这台机器怎么用”的链接。该模块在提交 `c82b046` 之前叫 `ponder.ts`；导出改名为 `Instruction*`，以区分两个功能。
+
+```ts
+import { createInstructionScene, instruction } from '@itemframe/ui';
+
+const scene = createInstructionScene({
   id: 'mymod:kiln',
   title: { text: 'Kiln' },
   inputs: [{ id: 'minecraft:iron_ore', count: 1 }],
@@ -415,40 +493,50 @@ const scene = createPonderScene({
   station: { id: 'mymod:kiln', count: 1 },
 });
 
-const player = ponder(scene, { environment, scale: 2 });
+const player = instruction(scene, { environment, scale: 2 });
 player.events.on('complete', () => openStationScreen());
 player.events.on('interrupt', ({ index }) => {});
 ```
 
-| 选项 | 含义 |
+| 导出 / 选项 | 含义 |
 |---|---|
-| `scene` | `PonderScene`（`id`、`title`、`subtitle?`、`steps`） |
-| `environment` | `UiEnvironment`，用于文字、图标和模态框 |
-| `onClose` | 模态框关闭后调用 |
-| `startStep` | 起始步骤，默认 `0` |
-| `scale` | 缩放对话框面板；背景仍然覆盖整个视口 |
+| `InstructionScene` | `{ id, title, subtitle?, steps }`；场景是标题加有序的 `InstructionStep` |
+| `InstructionStep` | `{ text, items?, duration? }`——文字、可选的物品“演员”、可选的自动推进延迟（tick，50 ms） |
+| `InstructionPlayerOptions` | `{ scene, environment?, onClose?, startStep?, scale? }` |
+| `InstructionPlayer` | 播放器：`open()`、`next()`、`previous()`、`setStep(index)`、`close()`、`events`、`scene`、`dispose()` |
+| `instruction(scene, options?)` | 构建播放器并一步打开 |
+| `createInstructionScene({ id, title, inputs, output, station?, extraSteps? })` | 推导标准的“收集 → 在工作站使用 → 得到结果”步骤 |
 
-| 方法 / 成员 | 含义 |
-|---|---|
-| `open()` | 打开模态框（可安全地只调用一次） |
-| `next()` / `previous()` | 前进/后退，循环 |
-| `setStep(index)` | 跳转，循环夹紧到范围内 |
-| `close()` / `dispose()` | 关闭 / 释放定时器、图标和模态框 |
-| `scene` | 正在播放的场景 |
-| `events` | 下面四个事件的类型化发射器（`PonderEventMap`） |
+事件为 `start`（`{ sceneId, stepCount }`）、`step`（`{ sceneId, index, count }`）、`complete`（`{ sceneId }`）和 `interrupt`（`{ sceneId, index }`）。自动推进使用 `step.duration` 个 tick，单步场景和 `prefers-reduced-motion` 下禁用；玩家随时可以用 `<` / `>` / `Done` 按钮。**访问过**最后一步就算完成，即使玩家随后在最后一步点“Done”；更早关闭则算中断，并携带当前步骤索引。`createInstructionScene` 发出 `itemframe.instruction.*` 翻译键（`collect`、`craft`、`result`）并带英文回退。
 
-| 事件 | 载荷 |
-|---|---|
-| `start` | `{ sceneId, stepCount }` |
-| `step` | `{ sceneId, index, count }`，每渲染一步都发出 |
-| `complete` | `{ sceneId }`——到达最后一步 |
-| `interrupt` | `{ sceneId, index }`——在最后一步之前关闭 |
+## 界面文案（i18n）
 
-自动推进使用 `step.duration` 个 tick（50 ms），单步场景和 `prefers-reduced-motion` 下禁用；玩家随时可以用 `<` / `>` / `Done` 按钮。**访问过**最后一步就算完成，即使玩家随后在最后一步点“Done”；更早关闭则算中断，并携带当前步骤索引。`createPonderScene` 构建标准的“收集 → 在工作站使用 → 得到结果”步骤（使用 `itemframe.ponder.*` 翻译键和回退文本）。
+库自己的字符串不再硬编码：配方书的过滤/翻页/界面装饰文案和 Ponder 提示都来自一张带英文与简体中文回退的小表，按 locale 解析。
+
+```ts
+import { UI_TEXT, uiText } from '@itemframe/ui';
+
+uiText(locale, UI_TEXT.ponderHold, ['W']);
+// { translate: 'ponder.ui.hold_to_ponder', with: ['W'],
+//   fallback: 'Hold [W] to ponder' }   或 zh_* 时为 '按 [W] 开始思索'
+```
+
+`UiTextSpec` 是 `{ key, en, zh }`，`UI_TEXT` 包含库自己的键：
+
+| 条目 | 键 | 英文回退 |
+|---|---|---|
+| `ponderHold` | `ponder.ui.hold_to_ponder` | `Hold [%s] to ponder` |
+| `recipeBookFilterOn` / `Off` | `itemframe.recipe_book.filter_on` / `filter_off` | `Showing craftable recipes only` / `Showing every recipe` |
+| `recipeBookPrevious` / `Next` | `itemframe.recipe_book.previous_page` / `next_page` | `Previous page` / `Next page` |
+| `destroyItem` | `itemframe.slot.destroy` | `Click to destroy` |
+
+`uiText(locale, spec, values)` 返回一个 `translate` 组件，携带键、`%s` 替换值和与语言匹配的回退。解析顺序是**先查用户包翻译**，再按语言回退（`zh_*` → 中文，其他 → 英文）。要覆盖某个字符串，只需在包的 lang 文件里定义对应键——无需改代码——或者给自己宿主的文案调用 `uiText` 并传入自己的 `{ key, en, zh }`。Ponder 提示和配方书界面装饰通过 `textElement` / `plainTextOf` 渲染，因此用户包的键会生效；销毁槽的工具提示描述目前直接使用内置回退。
+
+配方书自己的界面装饰还加入 `itemframe.recipe_book.*` 规格（标题、搜索占位符/标签、备选配方提示），标签页名使用 `itemframe.recipe_book.category.*` 键，因此整个面板都是可翻译的。
 
 ## 模态框（Modal）
 
-`Modal` 是思索场景和任意宿主详情视图背后的居中对话框。每个 document 只跟踪一个模态框，因此打开第二个会关闭第一个，而不是叠加背景；点击背景会关闭它（除非 `dismissable: false`），Escape 总是关闭它，焦点会恢复到之前活动的元素。
+`Modal` 是引导场景和任意宿主详情视图背后的居中对话框。每个 document 只跟踪一个模态框，因此打开第二个会关闭第一个，而不是叠加背景；点击背景会关闭它（除非 `dismissable: false`），Escape 总是关闭它，焦点会恢复到之前活动的元素。
 
 ```ts
 import { Modal } from '@itemframe/ui';
@@ -563,6 +651,7 @@ resolveFont(fonts, 0x77ff);  // unifont（'矿'）
 | `--if-held-scale` | `CursorLayer.setScale` | 携带物品的缩放 |
 | `--if-tooltip-x`、`--if-tooltip-y` | `TooltipController.move` | 工具提示的 fixed 位置 |
 | `--if-tooltip-scale` | `TooltipController.setScale` | 工具提示缩放 |
+| `--if-ponder-accent` | 宿主 / 主题（样式表回退到 `#b06cff`） | Ponder 按住填充期间工具提示的边框色（`data-accent="true"`） |
 | `--if-modal-scale` | `Modal` | 面板 `transform: scale()` |
 | `--if-layer-w`、`--if-layer-h` | `GuiLayer` | 编写图层尺寸；其占位为 `calc(var(--if-layer-w) * var(--if-scale))` |
 | `--if-icon-size` | `SlotWidget`（`options.size`，默认 `16`）和 `@itemframe/render` 的 `IconElement` | 图标框；也用于配方书的占位图标 |
@@ -637,6 +726,7 @@ height: calc(var(--if-screen-h, 166px) * var(--if-scale, 1));
 | 钩子 | 使用者 |
 |---|---|
 | `data-visible="true" \| "false"` | 手持层、工具提示、创造栏的网格/主物品栏/搜索/滚动条/标签页、配方书弹窗 |
+| `data-accent="true"` | Ponder 按住填充期间的工具提示边框（`--if-ponder-accent`） |
 | `aria-selected="true"` | 标签页（选择精灵变体） |
 | `data-locked`、`data-enabled`、`data-hovered`、`data-highlight`、`data-border`、`data-frame`、`data-sprite` | 预设界面装饰 |
 | `[disabled]`、`:hover`、`:focus-visible` | 原生交互状态 |
@@ -665,7 +755,9 @@ height: calc(var(--if-screen-h, 166px) * var(--if-scale, 1));
 | `TooltipManager` | 注销所有元素并释放工具提示 |
 | `TooltipController` | 移除工具提示元素 |
 | `HoldPonder` | 移除指针监听器并取消待处理的帧 |
-| `PonderPlayer` | 清理定时器、释放图标和模态框 |
+| `PonderPrompt` | 停止按住、丢弃进度订阅和提示发射器 |
+| `PonderRegistry` | 清空所有注册并丢弃 `complete` 发射器 |
+| `InstructionPlayer` | 清理定时器、释放图标和模态框 |
 | `Modal` | 移除背景、恢复焦点、调用 `onClose` |
 
 ## 另见

@@ -56,6 +56,13 @@ const ir = await resolver.bakeItem({ id: 'minecraft:diamond_sword', count: 1 });
 Every failure is a diagnostic, not an exception: a wiki with one broken pack
 should show one wrong icon, not a blank page.
 
+Resolution *probes* several candidate ids per item (`items/`, `models/item/`,
+blockstates, `block/*_inventory`, bare sprites) and most of them miss by design,
+so those misses are quiet. `model/not-found` is emitted **once**, only when the
+whole fallback chain has run out and the item has neither a model nor a sprite
+(the message names the item, not a candidate). A resolver used directly,
+`resolver.resolve()`, still reports a missing model id it was asked for.
+
 ## What is modelled
 
 | Feature | Status |

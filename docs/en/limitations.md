@@ -24,7 +24,7 @@ If a limitation blocks you, the workaround column is the intended path.
 | `minecraft:select` / `range_dispatch` cover the properties an icon can know (`custom_model_data`, `damage`, `count`, `time`) | Properties that need live game context (score, entity, dimension) always take the `fallback` model | Pass `properties` in `ItemModelContext` to inject values |
 | Blockstate support picks a *representative* variant, it does not evaluate world state | A block item shows its default appearance, not its placed state | Correct for inventory icons; use a full blockstate evaluator for world rendering |
 | Multi-part composite definitions that mix sprites and geometry keep only the geometry | A composite of a flat sprite over a 3D model loses the sprite | Rare; split the item into one model |
-| Creative-inventory tabs are pattern-classified by the CLI | Tab membership is approximate versus vanilla's in-code tabs | Ship your own `index/creative-tabs.json`; the runtime prefers it |
+| Creative-inventory tabs are pattern-classified by the CLI | Tab membership is approximate versus vanilla's in-code tabs | Ship your own curated data (the original page's `data/creative-tabs.json` format) and map it to `CreativeTab[]`; the bundled runtime does not read `index/creative-tabs.json` itself (see [presets-ui.md](presets-ui.md#creative-inventory-preset)) |
 | Item names without a language entry fall back to a title-cased path | `minecraft:foo_bar` becomes `Foo Bar` | Provide `lang/en_us.json` in the pack |
 
 ## Inventory

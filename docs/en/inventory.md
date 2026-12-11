@@ -207,6 +207,13 @@ rule set**, and the rule set belongs to the *active menu*. Switching screens is
 "make that screen's menu active" — not "re-install rules on the state and hope no
 other screen still reads them".
 
+`createScreenPreset`'s default menu takes that one step further: its provider
+installs **that screen's** `definition.quickMove` rules on the inventory for the
+duration of the Shift-click and restores the previous rules afterwards. A shared
+inventory built by `createSharedInventory` (which has no rules) therefore routes
+correctly per screen without the host calling `setQuickMoveRules` at all; only a
+host-owned menu or a direct `inventory.quickMove` call needs the rules installed.
+
 ## Menus: slots, pickers and the destroy slot
 
 A menu is the DOM-free layer between a container and a screen. Vanilla separates

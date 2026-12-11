@@ -130,6 +130,7 @@ one field without forking a class.
 ```ts
 type ScreenDefinition = {
   id: string; title?: TextComponent;
+  titleHidden?: boolean;           // skip the auto window title (in-GUI label names it)
   texture?: string; size?: [number, number];
   textureSize?: [number, number];  // measured from the image when omitted
   slots: SlotPlacement[];          // { id, x, y, role?, container? }
@@ -142,6 +143,8 @@ The background fields are CSS inputs, not declarations: `ScreenView` publishes
 `texture` as `--if-texture`, `size` as `--if-screen-w` / `--if-screen-h`,
 `textureSize` as `--if-texture-size`, and the stylesheet crops the sheet at its
 authored size (see the [styling contract](ui.md#styling-the-css-contract)).
+`titleHidden` skips the auto-rendered window title; every built-in screen sets it
+because the station name is already an in-GUI label widget.
 
 ## 4. Decisions worth explaining
 

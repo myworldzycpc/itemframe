@@ -66,6 +66,39 @@ inventory layout helpers produce them); ids the inventory does not define simply
 render as permanently empty slots. Passing the scene's state is what makes the
 rows share stacks *and* the cursor with the other screens.
 
+### Tab data
+
+The preset takes `CreativeTab[]` and does not read any data file itself. A site
+that keeps the original page's curated `data/creative-tabs.json`
+(`tabs[].key/title/icon/items`) maps each entry mechanically:
+
+| Original page field | `CreativeTab` field |
+|---|---|
+| `key` | `id` |
+| `title` | `title` as `{ translate: 'itemGroup.<key>', fallback: <original title> }` |
+| `icon` | `icon` (an item id or stack; optional) |
+| `items` | `items` |
+
+The category keys are the vanilla creative groups, so the tab labels translate
+with the game's own `itemGroup.*` keys. The CLI already writes the same data to
+`index/creative-tabs.json` as `[{ id, name, items }]`, with `name` set to the
+`itemGroup.*` key; that is the other file a host can map from. The classifier in
+`packages/cli/src/indexers.ts` currently emits these keys:
+
+| Bucket id | `name` |
+|---|---|
+| `building_blocks` | `itemGroup.buildingBlocks` |
+| `natural` | `itemGroup.natural` |
+| `combat` | `itemGroup.combat` |
+| `food` | `itemGroup.foodAndDrink` |
+| `ingredients` | `itemGroup.ingredients` |
+| `redstone` | `itemGroup.redstone` |
+| `tools` | `itemGroup.tools` |
+| `misc` | `itemGroup.crafting` (26.4 has no misc tab) |
+
+The site's curated list is the source of truth for the real categories; pass its
+mapped tabs to `createCreativeInventoryPreset({ tabs, … })`.
+
 ### Result
 
 | Member | Meaning |
@@ -215,21 +248,20 @@ const book = createRecipeBookPreset({
   environment: { createIcon, resolveImageUrl, locale: app.locale },
   station: 'minecraft:crafting_table',
   canCraft: (recipe) => canCraftFromInventory(recipe),
-  // Host placement (the default): the preset has already called model.select(recipe).
+  // No inventory/gridSlots: placement defaults to 'host', so onFill does the fill.
   onFill: (recipe) => book.model.placeInto(inventory, gridSlots),
-  onPonder: (recipe) => ponder.open(recipe),
 });
 document.body.append(book.el);
 book.fitTo(container);
 ```
 
-Or let the preset apply the original page's placement policy itself:
+Or let the preset apply the original page's placement policy itself — supplying
+`inventory` **and** `gridSlots` selects `placement: 'preset'` without naming it:
 
 ```ts
 const book = createRecipeBookPreset({
   index: app.recipes.index,
   environment,
-  placement: 'preset',
   inventory,
   gridSlots: ['craft.0', 'craft.1', 'craft.2', 'craft.3', 'craft.4',
     'craft.5', 'craft.6', 'craft.7', 'craft.8'],
@@ -248,16 +280,22 @@ const book = createRecipeBookPreset({
 | `filter` | none | extra predicate applied before pagination |
 | `canCraft` | always `true` | drives the craftable toggle and the slot frames; without it every recipe counts as craftable |
 | `onFill(recipe)` | none | placement callback: every click in `'host'` mode, once per successful cycle in `'preset'` mode |
-| `onPonder(recipe)` | none | pointer-rest callback |
-| `placement` | `'host'` | who applies the placement policy, see below |
-| `inventory` | — | inventory the `'preset'` policy reads/writes (required for `placement: 'preset'`) |
-| `gridSlots` | — | row-major crafting-grid slot ids for the `'preset'` policy (required for it); length decides the shape (4 → 2×2, 9 → 3×3) |
+| `showCounts` | `false` | draw the result count as a badge on recipe icons; the original book shows only the icon, so this is opt-in |
+| `placement` | `'preset'` when `inventory` and at least one `gridSlots` id are supplied, else `'host'` | who applies the placement policy, see below |
+| `inventory` | — | inventory the `'preset'` policy reads/writes; supplying it together with `gridSlots` selects `'preset'` |
+| `gridSlots` | — | row-major crafting-grid slot ids for the `'preset'` policy; length decides the shape (4 → 2×2, 9 → 3×3) |
 | `storageSlots` | player-inventory slots | slots that count as storage for returning displaced grid items and counting ingredients |
 | `stackLimit` | the inventory's resolver | per-item stack limit when adding another set to an occupied grid cell |
 | `onOpenFurnace()` | none | accepted for compatibility; the preset **renders no furnace shortcut** (opening the furnace is the host's affordance) |
 | `scale` | `environment.scale ?? 1` | initial uniform scale |
-| `tabs` | `DEFAULT_RECIPE_BOOK_TABS` | five category tabs; keep it at five, the strip fits no more |
-| `ponderHoldMs` | `900` | rest time that fires `onPonder` |
+| `tabs` | `DEFAULT_RECIPE_BOOK_TABS` | five category tabs, labelled through the `itemframe.recipe_book.category.*` keys; keep it at five, the strip fits no more |
+
+The book's text is localised through [`uiText`](ui.md#ui-text-i18n): the filter
+and pager strings come from the library's `UI_TEXT` table, the book's title and
+search field from its own `itemframe.recipe_book.*` specs, and the five default
+tab names from `itemframe.recipe_book.category.*` (English/Chinese fallbacks; a
+pack can override any key). A host that supplies its own `tabs` may pass plain
+labels, in which case they are used verbatim.
 
 ### Result
 
@@ -297,12 +335,14 @@ edge, and `el` is `role="dialog"` with `data-preset="recipe-book"`.
 
 ### Behaviour
 
-- **Tabs.** Five defaults: 搜索, 装备, 建筑方块, 杂项, 红石 (`DEFAULT_RECIPE_BOOK_TABS`).
-  They are keyed by the model's category ids; the all-recipes tab
-  (`category: null`) clears the category and focuses the search field. Clicking
-  a category the station does not have is rejected and the previous tab stays
-  selected. Labels stay Chinese because the legacy site is the reference and the
-  library has no translation for tab names — pass `tabs` to relabel them. Hover
+- **Tabs.** Five defaults: search, equipment, building, misc, redstone
+  (`DEFAULT_RECIPE_BOOK_TABS`). They are keyed by the model's category ids; the
+  all-recipes tab (`category: null`) clears the category and focuses the search
+  field. Clicking a category the station does not have is rejected and the
+  previous tab stays selected. The default labels are resolved through
+  `uiText()` from the `itemframe.recipe_book.category.*` keys (English/Chinese
+  fallbacks, overridable from a pack), so the legacy site's Chinese-only labels are
+  now just the `zh` fallback; pass `tabs` to replace the strip entirely. Hover
   uses a brightness filter, because the 26.4 pack ships `tab`/`tab_selected` but
   no `tab_highlighted` sprite.
 - **Search.** Filters through the model (`setQuery`) across recipe id, group,
@@ -321,11 +361,16 @@ edge, and `el` is `role="dialog"` with `data-preset="recipe-book"`.
   previous/next buttons, the craftable toggle, recipe cells (item name + count)
   and the alternatives options all register providers on the shared manager, so
   they draw the same box as an item slot instead of a second private tooltip.
-- **Fill and ponder.** Left click selects the recipe (the preset calls
+- **Click to place.** Left click selects the recipe (the preset calls
   `model.select`) and then either calls `onFill(recipe)` (host placement) or runs
-  the placement policy (preset placement). Resting the pointer for `ponderHoldMs`
-  (900 ms) calls `onPonder(recipe)` and suppresses the click that would otherwise
-  follow.
+  the placement policy (preset placement). There is **no long-press gesture** and
+  no ponder timer: holding the pointer down does nothing, and a click places
+  immediately. Explaining a recipe is the host's affordance (for example opening
+  an `InstructionPlayer`).
+- **Count badges are opt-in.** With `showCounts: false` (the default) a recipe
+  cell shows only the result icon, exactly like the original page; the cell
+  tooltip still reports the stack count. `showCounts: true` adds the
+  `__recipe-count` badge and nothing else changes.
 - **Alternatives popup.** Right-clicking a recipe lists every recipe with the same
   output, craftable variants first, as 24×24 buttons. Each button is a **3×3
   ingredient-grid preview**: shaped recipes are cropped to their non-empty
@@ -342,9 +387,12 @@ edge, and `el` is `role="dialog"` with `data-preset="recipe-book"`.
 
 ### Placement policy
 
-`placement: 'host'` (the default) keeps the original contract: the book selects
-the recipe and calls `onFill(recipe)`; the host fills its own grid, usually with
-`model.placeInto`.
+`placement` defaults to **`'preset'` when both `inventory` and at least one
+`gridSlots` id are supplied**, which reproduces the original page out of the box,
+and to **`'host'` otherwise** (without a grid there is nothing to place into).
+
+`placement: 'host'` keeps the original contract: the book selects the recipe and
+calls `onFill(recipe)`; the host fills its own grid, usually with `model.placeInto`.
 
 `placement: 'preset'` moves the original page's crafting-grid policy into the
 preset. It requires `inventory` and `gridSlots` (construction throws otherwise)
@@ -376,7 +424,14 @@ storage.
 - **Hover sprites depend on the pack.** The preset prefers the real 26.4
   `*_highlighted` sprites and falls back to `brightness()` on older packs; tab
   hover never had a highlighted sprite and always uses the brightness filter.
-- The five Chinese tab labels are the legacy reference; pass `tabs` to relabel.
+- **The long-press gesture is gone.** The legacy rewrite fired `onPonder` after
+  a 900 ms rest and suppressed the click that followed. The original page only
+  places a recipe on click, so the preset has no timer and no `onPonder` /
+  `ponderHoldMs` options; use an `InstructionPlayer` from the host if you want an
+  explanation.
+- **Default tab labels are translated.** The legacy Chinese labels remain as the
+  `zh` fallback of the `itemframe.recipe_book.category.*` keys; pass `tabs` for a
+  different strip.
 
 ## Styling the presets
 

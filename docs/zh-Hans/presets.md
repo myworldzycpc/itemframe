@@ -1,6 +1,6 @@
 # 预设界面（Presets）
 
-`@itemframe/presets` 包含原版界面、熔炉模拟、创造模式物品栏、配方书和合成计算器。几何数据位于 `src/definitions.ts`，是普通的 `ScreenDefinition` 数据；行为位于 `screens.ts` 和四个模型里。创造模式物品栏和配方书还各有一个完整的 DOM 面板（`creative-inventory.ts`、`recipe-book-preset.ts`），见 [presets-ui.md](presets-ui.md)；它们的界面装饰是 CSS，由 `preset-styles.ts` 从 `creative-styles.ts` / `recipe-book-styles.ts` 按 document 注入一次。
+`@itemframe/presets` 包含原版界面、熔炉模拟、创造模式物品栏、配方书和合成计算器。几何数据位于 `src/definitions.ts`，是普通的 `ScreenDefinition` 数据；行为位于 `screens.ts` 和四个模型里。创造模式物品栏和配方书还各有一个完整的 DOM 面板（`creative-inventory.ts`、`recipe-book-preset.ts`），见 [presets-ui.md](presets-ui.md)；它们的界面装饰是静态 CSS，位于 `@itemframe/presets/style.css`（由 `src/presets.css` 构建）。
 
 两条规则塑造了这个包：
 
@@ -30,7 +30,7 @@
 | `minecraft:hopper` | `minecraft:gui/container/hopper` | 41 | 5 个槽位；`size` 是 `[176, 133]` |
 | `minecraft:chest` | `minecraft:gui/container/generic_54` | 90 | `rows` 参数（默认 6），`size` 为 `[176, 114 + rows*18]` |
 
-几何数据按原版 176×166 的 GUI 网格（`GUI_W`、`GUI_H`）编写，槽距为原版的 18 px，这正是预设槽位能与真实 GUI 纹理逐像素对齐的原因。界面标题和 GUI 内标签都是基于原版 `container.*` 键（带英文回退）的 `translate` 组件，因此 `zh_cn` 包会显示中文标题，而不是写死的英文字符串。内置定义都不声明 `textureSize`，因此每个图集在加载时测量；知道自己资源包的宿主可以声明它来跳过解码。熔炉家族定义还声明两个裁剪精灵进度挂件：`furnace.lit`（火焰，向上生长）和 `furnace.cook`（箭头，向右生长）；`createFurnacePreset` 会在每次 tick 时通过 `--if-progress` 从模拟中填充它们。
+几何数据按原版 176×166 的 GUI 网格（`GUI_W`、`GUI_H`）编写，槽距为原版的 18 px，这正是预设槽位能与真实 GUI 纹理逐像素对齐的原因。界面标题和 GUI 内标签都是基于原版 `container.*` 键（带英文回退）的 `translate` 组件，因此 `zh_cn` 包会显示中文标题，而不是写死的英文字符串。全部十六个内置定义都设置了 `titleHidden: true`，因为原版把站点名作为 label 挂件画在 GUI **内部**；否则 `ScreenView` 也会在面板上方再画一次名字——“合成”出现两次正是这样来的。`title` 仍然保留：它既是无障碍名称，也供自绘标题栏的宿主使用。内置定义都不声明 `textureSize`，因此每个图集在加载时测量；知道自己资源包的宿主可以声明它来跳过解码。熔炉家族定义还声明两个裁剪精灵进度挂件：`furnace.lit`（火焰，向上生长）和 `furnace.cook`（箭头，向右生长）；`createFurnacePreset` 会在每次 tick 时通过 `--if-progress` 从模拟中填充它们。
 
 **没有引擎的界面上，结果槽位只用于显示**：`createScreenModel` 只为合成网格和熔炉家族界面安装结果提供者，因此例如铁砧的结果槽位会一直为空，除非你自己提供行为。
 
@@ -65,12 +65,13 @@ preset.dispose();                  // disposes binding, view and owned inventory
 | `environment` | `UiEnvironment`（document、图标工厂、URL 解析器、locale、缩放、字体） |
 | `getScale` | 浮动层使用的有效 GUI 缩放；由 `GuiLayer` 缩放界面时转发给 `SlotBinding` |
 | `menu` | 用这个 `Menu` 代替默认的普通菜单来绑定 |
+| `ponder` | 转发给 `SlotBinding` 的共享 `PonderPrompt`（悬停提示 + 按住思索进度条） |
 | `onToggleRecipeBook` | 在容器左上角显示原版配方书开关，按下时调用它 |
 | `onInteraction` | 每次用户交互后以 `{ slotId?, kind }` 调用 |
 
 `menu` 选项是“槽位并非全部绑定到容器”的界面的接缝：传入带 `picker`/`destroy`
 槽位的 `Menu`（见 [inventory.md](inventory.md#菜单槽位物品选择槽与销毁槽)），预设会原样绑定它，包括它的快速移动提供者。不传 `menu` 时，预设会在
-`model.inventory` 之上构建一个“每个定义一个槽位”的普通菜单，其快速移动提供者委托给 `inventory.quickMove`。视图仍然从 `model.inventory.get` 读取槽位堆叠，因此自定义菜单的选择槽虽然可交互，但预设不会绘制它们——给视图一个 `widgetFactory`、由宿主刷新它们，或者对目录类界面使用独立面板（`createCreativeInventoryPreset`）。
+`model.inventory` 之上构建一个“每个定义一个槽位”的普通菜单，并且该菜单的快速移动提供者会**在每次 Shift 点击期间临时把本屏自己的 `definition.quickMove` 规则安装到物品栏上**，调用结束后恢复原有规则。这就是为什么一个没有规则的共享物品栏仍然能按玩家当前查看的界面来路由。视图仍然从 `model.inventory.get` 读取槽位堆叠，因此自定义菜单的选择槽虽然可交互，但预设不会绘制它们——给视图一个 `widgetFactory`、由宿主刷新它们，或者对目录类界面使用独立面板（`createCreativeInventoryPreset`）。
 
 `onToggleRecipeBook` 刻意是可选项：没有关联配方书的工作台不该显示一个死按钮。按钮是原版 20×18 精灵，位于编写网格的 `(5, 5)`，悬停时切换到
 `recipe_book/button_highlighted`，而 `preset.setRecipeBookOpen(open)` 会翻转 `aria-pressed`，并在书打开时把它下移一个像素。
@@ -79,7 +80,7 @@ preset.dispose();                  // disposes binding, view and owned inventory
 
 借用有两点容易忽略的后果：
 
-- **快速移动路由跟随当前活动的菜单。** 被借用的状态保留自己的 `quickMove` 规则，供默认菜单使用；用自定义 `menu` 创建的界面使用那个菜单的提供者。在多个界面间共享一个物品栏的宿主，要么切换状态规则（`inventory.setQuickMoveRules(...)`），要么——更推荐——给每个界面自己的 `Menu`，让活动菜单就是活动规则。快速移动规则不再是需要重新安装到物品栏上的界面状态。
+- **快速移动路由跟随当前界面。** 使用默认预设菜单时，预设只在每次 Shift 点击前后临时安装本屏的 `definition.quickMove` 规则，然后恢复之前的规则，因此没有规则集的共享物品栏仍会按玩家当前查看的界面路由。用自定义 `menu` 创建的界面则使用那个菜单的提供者；不经过预设菜单、直接调用 `inventory.quickMove` 的宿主仍需为活动界面设置状态规则。
 - **提供者是“安装”而非“推送”。** 在同一个状态上打开第二个有引擎的界面会覆盖第一个的提供者。关闭时用 `inventory.setResultProvider(preset.resultProvider)` 恢复。
 
 路由和提供者都暴露在每个预设上：
@@ -119,18 +120,18 @@ const inventory = createSharedInventory([craftingTableScreen(), furnaceScreen('f
 const crafting = createCraftingTablePreset({ inventory, recipeIndex });
 const furnace = createFurnacePreset('furnace', { inventory, recipeIndex });
 
-// 激活熔炉覆盖层：当前活动菜单决定快速移动路由，活动界面的结果提供者被安装到共享状态上。
-inventory.setQuickMoveRules(furnace.quickMoveRules);
+// 激活熔炉覆盖层：它的菜单按熔炉自己的规则路由 Shift 点击，
+// 并且它的结果提供者被安装到共享状态上。
 inventory.setResultProvider(furnace.resultProvider);
 
-// 关闭时恢复工作台界面。
-inventory.setQuickMoveRules(crafting.quickMoveRules);
+// 关闭时恢复工作台界面的提供者。默认预设菜单不需要切换规则——
+// 每次点击时它们会自己安装本屏的规则。
 inventory.setResultProvider(crafting.resultProvider);
 ```
 
-共享状态拥有**一个光标**，因此无论同时挂载多少个界面，玩家恰好携带一个堆叠。两个预设都绑定到它（`menu.cursor === inventory.cursor`），document 的 `CursorLayer` 只镜像一次；打开覆盖层永远不会产生第二个手持物品。快速移动不同：共享状态保留一套*规则集*，它属于当前活动的 `Menu`。上面的代码切换状态自己的规则，默认菜单会委托给它；如果宿主为每个界面构建 `Menu` 并通过 `options.menu` 传入，那么切换的是活动菜单——无需重新安装规则。
+共享状态拥有**一个光标**，因此无论同时挂载多少个界面，玩家恰好携带一个堆叠。两个预设都绑定到它（`menu.cursor === inventory.cursor`），document 的 `CursorLayer` 只镜像一次；打开覆盖层永远不会产生第二个手持物品。快速移动不同：共享状态构建时不带规则，每个预设的默认 `Menu` 只在一次 Shift 点击期间安装本屏的 `definition.quickMove` 规则（结束后恢复之前的规则）。因此切换活动界面就切换了路由，无需重新安装。为每个界面构建自定义 `Menu` 并通过 `options.menu` 传入的宿主，提供的是那个菜单的 `quickMove`；直接调用 `inventory.quickMove` 的宿主则需为活动界面设置状态规则。
 
-选项：`items`（初始内容）、`limits`、`hotbar`（槽位 id；默认是各定义 hotbar 槽位的并集）、`offhand`（默认取第一个声明了副手槽的定义）。重复槽位 id 保留第一次出现的 container/role。共享状态构建时不带快速移动规则和结果提供者：宿主按活动界面安装它们，如上所示。`setQuickMoveRules`、`setResultProvider` 以及 `Cursor`/`Menu` 模型的细节见 [inventory.md](inventory.md)。
+选项：`items`（初始内容）、`limits`、`hotbar`（槽位 id；默认是各定义 hotbar 槽位的并集）、`offhand`（默认取第一个声明了副手槽的定义）。重复槽位 id 保留第一次出现的 container/role。共享状态构建时**不带快速移动规则**——预设的默认菜单会在每次 Shift 点击时提供各屏自己的规则——也不带结果提供者，宿主仍需按活动的有引擎界面安装它。`setQuickMoveRules`、`setResultProvider` 以及 `Cursor`/`Menu` 模型的细节见 [inventory.md](inventory.md)。
 
 ## 合成结果提供者
 
@@ -171,6 +172,8 @@ import { FurnaceSimulation, createFuelLookup, createSmeltLookup } from '@itemfra
 ## 创造模式物品栏
 
 `CreativeInventoryModel({ tabs, locale?, initialTab? })` 是一个标签条加上 9×5 分页、可搜索的目录。`CREATIVE_COLUMNS = 9`、`CREATIVE_ROWS = 5`、`CREATIVE_PAGE_SIZE = 45`；`tabs[i].items` 可以是 id 或堆叠，每个条目都会规范化为单个单位。对应的 DOM 面板是 `createCreativeInventoryPreset`，见 [presets-ui.md](presets-ui.md)。
+
+**站点**的精选创造标签页数据保留原页面的形状——`tabs[].key/title/icon/items`——而库接收的是 `CreativeTab[]`（`{ id, title, icon?, items }`）。映射是机械的：`key → id`、`title → { translate: 'itemGroup.<key>', fallback: <原标题> }`、`icon → icon`、`items → items`，于是分类通过原版 `itemGroup.*` 键翻译。CLI 生成的 `index/creative-tabs.json`（`[{ id, name, items }]`）是同一份数据，其中 `name` 已经是该 `itemGroup.*` 键。预设本身不读取任何文件：宿主把其中一个映射成 `CreativeTab[]`。见[创造模式物品栏预设](presets-ui.md#创造模式物品栏预设)。
 
 ```ts
 import { CreativeInventoryModel } from '@itemframe/presets';
@@ -228,6 +231,7 @@ render(calc.toRows(), calc.summary);
 interface ScreenDefinition {
   id: string;                    // namespace:path
   title?: TextComponent;
+  titleHidden?: boolean;         // 跳过自动窗口标题（GUI 内 label 已命名）
   texture?: string;              // GUI background texture id
   size?: readonly [number, number];        // authored pixels, default 176×166
   textureSize?: readonly [number, number]; // source sheet size, measured when omitted
@@ -238,6 +242,8 @@ interface ScreenDefinition {
   flags?: Readonly<Record<string, unknown>>; // crafting / furnace / host tags
 }
 ```
+
+`titleHidden: true` 会跳过 `ScreenView` 原本要画在面板上方的自动窗口标题。原版把站点名作为 label 挂件放在 GUI 内部，因此每个内置定义都设置了它；没有这个 label 的自定义界面可以让标题保持可见。无论是否隐藏，`title` 都仍然有用——它是对话框的无障碍名称。
 
 三个背景字段是交给 CSS 的输入，而不是 JS 写入的声明：`texture` 变成 `--if-texture`，`size` 变成 `--if-screen-w` / `--if-screen-h`（缩放后占位与 `.if-gui` 的框），`textureSize` 变成 `--if-texture-size`。容器图集是 256×256、GUI 画面在左上角，因此背景是**裁剪**而不是拉伸；`textureSize` 是可选的——省略时会从加载后的图片测量（多一次解码），声明它可以跳过这次解码。完整契约见 [ui.md](ui.md#样式契约)。
 

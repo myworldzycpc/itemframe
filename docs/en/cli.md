@@ -171,7 +171,7 @@ present when a filter was used, so unfiltered builds stay byte-comparable):
 | `names` | tooltips, recipe book | one fetch instead of per-namespace lang files |
 | `tags` | recipe matching | expands nested tags once, offline |
 | `stack-limits` | inventory | avoids walking every item definition |
-| `creative-tabs` | creative inventory | vanilla tabs live in code, not data |
+| `creative-tabs` | creative inventory | vanilla tabs live in code, not data; each entry's `name` is the `itemGroup.*` key a host maps to `CreativeTab[]` |
 | `recipes` | recipe book, planner | parsing 1,400 files at load is seconds |
 
 `index/recipes.json` stores the **raw** recipe JSON (plus tags), not normalised

@@ -41,6 +41,7 @@ assemble them. [Architecture](architecture.md) explains the boundaries.
 | `ASSETS_ROOT = 'assets/'` | `createFetchSource({ baseUrl })` / `createDirectorySource(root)` |
 | `window.inventoryApp` + `setInterval` polling | per-instance `InventoryState.events` / `ScreenHandle.on(...)` |
 | `.render-switch` + `setMode('css3d')` | `IconElement.setBackend('css3d')`, `ItemRenderer({ backend })`, `app.openScreen(id, { renderer })` |
+| `createPonderScene` / `ponder()` / `PonderPlayer` | `createInstructionScene` / `instruction()` / `InstructionPlayer` for the step-through dialog; the hover-to-ponder tooltip feature is `PonderRegistry` + `PonderPrompt` (not the same thing) |
 | `ITEM_TINTS` | tint sources in the model layer (`resolveTint`, item components) |
 | `SPECIAL_ITEM_MODEL_FALLBACKS` | pack data: add the missing `item/*` models or item definitions; see the note below |
 

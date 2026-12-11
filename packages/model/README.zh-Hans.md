@@ -48,6 +48,8 @@ const ir = await resolver.bakeItem({ id: 'minecraft:diamond_sword', count: 1 });
 
 每次失败都是诊断而不是异常：一个包损坏的 wiki 应该显示一个错误图标，而不是白屏。
 
+解析会为每个物品**探测**多个候选 id（`items/`、`models/item/`、方块状态、`block/*_inventory`、裸精灵图），其中大多数按设计就是缺失的，因此这些缺失不会报诊断。`model/not-found` 只在整条回退链都走完、物品既没有模型也没有精灵图时**发一次**（消息里是物品，而不是某个候选）。直接调用 `resolver.resolve()` 时，它请求的那个模型 id 缺失仍会报告。
+
 ## 建模了什么
 
 | 特性 | 状态 |

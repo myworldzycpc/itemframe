@@ -434,14 +434,14 @@
     cursor: default;
   }
 
-  .if-ponder {
+  .if-instruction {
     display: flex;
     flex-direction: column;
     gap: 6px;
     color: #404040;
   }
 
-  .if-ponder-scene {
+  .if-instruction-scene {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -452,14 +452,14 @@
     padding: 8px;
   }
 
-  .if-ponder-step {
+  .if-instruction-step {
     font-size: 8px;
     line-height: 11px;
     color: #404040;
     min-height: 22px;
   }
 
-  .if-ponder-controls {
+  .if-instruction-controls {
     display: flex;
     gap: 4px;
     justify-content: flex-end;

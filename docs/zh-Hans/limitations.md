@@ -22,7 +22,7 @@
 | `minecraft:select` / `range_dispatch` 覆盖了图标能知道的属性（`custom_model_data`、`damage`、`count`、`time`） | 需要实时游戏上下文的属性（分数、实体、维度）总是取 `fallback` 模型 | 在 `ItemModelContext` 中传 `properties` 来注入值 |
 | 方块状态支持挑选一个*代表性*变体，不评估世界状态 | 方块物品显示其默认外观，而不是被放置后的状态 | 对物品栏图标是正确的；世界渲染请用完整的方块状态求值器 |
 | 混合精灵图和几何体的多部分复合定义只保留几何体 | 3D 模型上叠加平面精灵的复合会丢掉精灵 | 很少见；把该物品拆成单一模型 |
-| 创造模式物品栏的标签页由 CLI 按模式分类 | 标签页归属相对原版代码内的标签页是近似的 | 自带 `index/creative-tabs.json`；运行时会优先使用它 |
+| 创造模式物品栏的标签页由 CLI 按模式分类 | 标签页归属相对原版代码内的标签页是近似的 | 自带精选数据（原页面的 `data/creative-tabs.json` 格式）并映射成 `CreativeTab[]`；捆绑运行时本身不读取 `index/creative-tabs.json`（见 [presets-ui.md](presets-ui.md#创造模式物品栏预设)） |
 | 没有语言条目的物品名称回退到首字母大写的路径 | `minecraft:foo_bar` 变成 `Foo Bar` | 在包中提供 `lang/en_us.json` |
 
 ## 物品栏

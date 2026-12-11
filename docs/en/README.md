@@ -12,7 +12,7 @@ Everything else is reference or rationale.
 | [Getting started](getting-started.md) | install, build a pack, render a first icon, open a screen |
 | [Packs](packs.md) | pack sources, override order, `pack.json`, index files, diagnostics |
 | [Rendering](rendering.md) | `ModelIR`, projection, Canvas/CSS 3D/software surfaces, textures, fonts, icons, the static icon stylesheet |
-| [The GUI system](ui.md) | `ScreenView`, slot widgets, `GuiLayer`, progress widgets, `CursorLayer`, `TooltipManager`, fonts, the CSS styling contract, input binding, hold-to-ponder, modals |
+| [The GUI system](ui.md) | `ScreenView`, slot widgets, `GuiLayer`, progress widgets, `CursorLayer`, `TooltipManager`, fonts, the CSS styling contract, input binding, Ponder prompts, instruction dialogs, modals, UI text |
 | [Inventory](inventory.md) | slots, containers, the cursor, `Menu` (pickers/destroy), the click matrix, quick-move, result providers, events |
 | [Recipes and the planner](recipes.md) | parsing, matching, placement, dependency graph, patches, `planCrafting` |
 | [Presets](presets.md) | every vanilla screen, the furnace simulation, shared inventories, the data models |

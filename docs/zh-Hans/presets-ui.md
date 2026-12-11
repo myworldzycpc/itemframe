@@ -47,6 +47,32 @@ creative.menu.cursor.stack;                   // 玩家携带的东西
 
 `inventory` 必须暴露标准的 `main.N` / `hotbar.N` id（玩家物品栏布局辅助函数会生成它们）；该物品栏没有定义的 id 只会渲染为永久空槽位。传入场景的状态，才能让这些行与其他界面共享堆叠**和光标**。
 
+### 标签页数据
+
+预设只接收 `CreativeTab[]`，自己不读取任何数据文件。若站点保留原页面的精选 `data/creative-tabs.json`（`tabs[].key/title/icon/items`），逐项机械映射即可：
+
+| 原页面字段 | `CreativeTab` 字段 |
+|---|---|
+| `key` | `id` |
+| `title` | 作为 `title`：`{ translate: 'itemGroup.<key>', fallback: <原标题> }` |
+| `icon` | `icon`（物品 id 或堆叠；可选） |
+| `items` | `items` |
+
+分类键就是原版创造模式分组，因此标签名会随游戏自己的 `itemGroup.*` 键翻译。CLI 已经把同样的数据写成 `index/creative-tabs.json` 的 `[{ id, name, items }]`，其中 `name` 就是 `itemGroup.*` 键；这是宿主可以映射的另一份文件。`packages/cli/src/indexers.ts` 里的分类器目前会产出这些键：
+
+| 桶 id | `name` |
+|---|---|
+| `building_blocks` | `itemGroup.buildingBlocks` |
+| `natural` | `itemGroup.natural` |
+| `combat` | `itemGroup.combat` |
+| `food` | `itemGroup.foodAndDrink` |
+| `ingredients` | `itemGroup.ingredients` |
+| `redstone` | `itemGroup.redstone` |
+| `tools` | `itemGroup.tools` |
+| `misc` | `itemGroup.crafting`（26.4 没有杂项标签页） |
+
+站点自己的精选列表才是真实分类的来源；把映射后的标签页传给 `createCreativeInventoryPreset({ tabs, … })`。
+
 ### 返回值
 
 | 成员 | 含义 |
@@ -145,21 +171,19 @@ const book = createRecipeBookPreset({
   environment: { createIcon, resolveImageUrl, locale: app.locale },
   station: 'minecraft:crafting_table',
   canCraft: (recipe) => canCraftFromInventory(recipe),
-  // 宿主放置（默认）：预设已经调用了 model.select(recipe)。
+  // 没有 inventory/gridSlots：placement 默认是 'host'，由 onFill 执行填充。
   onFill: (recipe) => book.model.placeInto(inventory, gridSlots),
-  onPonder: (recipe) => ponder.open(recipe),
 });
 document.body.append(book.el);
 book.fitTo(container);
 ```
 
-或者让预设自己应用原站的放置策略：
+或者让预设自己应用原站的放置策略——同时提供 `inventory` **和** `gridSlots` 就会默认选中 `placement: 'preset'`，不必显式写出：
 
 ```ts
 const book = createRecipeBookPreset({
   index: app.recipes.index,
   environment,
-  placement: 'preset',
   inventory,
   gridSlots: ['craft.0', 'craft.1', 'craft.2', 'craft.3', 'craft.4',
     'craft.5', 'craft.6', 'craft.7', 'craft.8'],
@@ -178,16 +202,17 @@ const book = createRecipeBookPreset({
 | `filter` | 无 | 在分页之前应用的额外谓词 |
 | `canCraft` | 恒为 `true` | 驱动仅可合成开关和槽位边框；不传时每个配方都算可合成 |
 | `onFill(recipe)` | 无 | 放置回调：`'host'` 模式每次点击都调用，`'preset'` 模式每个成功周期调用一次 |
-| `onPonder(recipe)` | 无 | 指针停留回调 |
-| `placement` | `'host'` | 由谁应用放置策略，见下 |
-| `inventory` | — | `'preset'` 策略读写所用的物品栏（`placement: 'preset'` 必需） |
-| `gridSlots` | — | `'preset'` 策略使用的行优先合成网格槽位 id（该模式必需）；长度决定形状（4 → 2×2，9 → 3×3） |
+| `showCounts` | `false` | 在配方图标上绘制结果数量角标；原版书只显示图标，所以这是可选项 |
+| `placement` | 提供 `inventory` 和至少一个 `gridSlots` id 时 `'preset'`，否则 `'host'` | 由谁应用放置策略，见下 |
+| `inventory` | — | `'preset'` 策略读写所用的物品栏；与 `gridSlots` 一起提供时会选中 `'preset'` |
+| `gridSlots` | — | `'preset'` 策略使用的行优先合成网格槽位 id；长度决定形状（4 → 2×2，9 → 3×3） |
 | `storageSlots` | 玩家物品栏槽位 | 在归还被顶替的网格物品、统计原料时算作存储的槽位 |
 | `stackLimit` | 物品栏的 resolver | 向已占用网格格子再添加一套时的按物品堆叠上限 |
 | `onOpenFurnace()` | 无 | 为兼容性接受；预设**不渲染熔炉快捷按钮**（打开熔炉是宿主的职责） |
 | `scale` | `environment.scale ?? 1` | 初始统一缩放 |
-| `tabs` | `DEFAULT_RECIPE_BOOK_TABS` | 五个分类标签页；保持五个，标签条放不下更多 |
-| `ponderHoldMs` | `900` | 触发 `onPonder` 的停留时间 |
+| `tabs` | `DEFAULT_RECIPE_BOOK_TABS` | 五个分类标签页，通过 `itemframe.recipe_book.category.*` 键命名；保持五个，标签条放不下更多 |
+
+书的文案通过 [`uiText`](ui.md#界面文案i18n) 本地化：过滤和翻页字符串来自库的 `UI_TEXT` 表，书名和搜索框来自它自己的 `itemframe.recipe_book.*` 规格，五个默认标签页名来自 `itemframe.recipe_book.category.*`（英文/中文回退；资源包可以覆盖任意键）。宿主传入自己的 `tabs` 时可以直接给纯文本标签，此时会原样使用。
 
 ### 返回值
 
@@ -221,18 +246,21 @@ const book = createRecipeBookPreset({
 
 ### 行为
 
-- **标签页。** 五个默认值：搜索、装备、建筑方块、杂项、红石（`DEFAULT_RECIPE_BOOK_TABS`）。它们以模型的分类 id 为键；全配方标签页（`category: null`）清除分类并聚焦搜索框。点击该站点没有的分类会被拒绝，上一个标签页保持选中。标签保持中文，因为原站是参照，而库没有标签名的翻译——传入 `tabs` 可改名。悬停使用亮度滤镜，因为 26.4 资源包有 `tab`/`tab_selected` 但没有 `tab_highlighted` 精灵。
+- **标签页。** 五个默认值：搜索、装备、建筑方块、杂项、红石（`DEFAULT_RECIPE_BOOK_TABS`）。它们以模型的分类 id 为键；全配方标签页（`category: null`）清除分类并聚焦搜索框。点击该站点没有的分类会被拒绝，上一个标签页保持选中。默认标签名通过 `uiText()` 从 `itemframe.recipe_book.category.*` 键解析（英文/中文回退，资源包可覆盖），因此原站只有中文的标签现在只是 `zh` 回退；传入 `tabs` 可以整体替换标签条。悬停使用亮度滤镜，因为 26.4 资源包有 `tab`/`tab_selected` 但没有 `tab_highlighted` 精灵。
 - **搜索。** 通过模型（`setQuery`）在配方 id、组、分类以及输出/副产物 id 上过滤。
 - **仅可合成开关。** 调用 `model.setFilter`（清空缓存、回到第 0 页并重新分页），并切换 `filter_enabled` / `filter_disabled`（熔炉/烟熏炉站点用 `furnace_filter_*` 变体）。悬停时使用 26.4 的 `filter_enabled_highlighted` / `filter_disabled_highlighted` 精灵，资源包缺少它们时回退到 `brightness(1.12)` 滤镜。它根据 `canCraft` 为每个配方显示绿色对勾 / 灰色叉的槽位边框。
 - **翻页器。** 标签为 `page+1 / maxPage+1`；到两端时箭头隐藏，单页时标签隐藏。悬停切换为 `page_forward_highlighted` / `page_backward_highlighted`，同样带亮度回退。
 - **所有工具提示都走 document 的 `TooltipManager`。** 标签名、上一页/下一页按钮、仅可合成开关、配方格子（物品名 + 数量）和备选配方选项都向共享管理器注册提供者，因此它们画出的框与物品槽位一致，而不是第二个私有工具提示。
-- **填充与思索。** 左键选中配方（预设调用 `model.select`），然后要么调用 `onFill(recipe)`（宿主放置），要么执行放置策略（预设放置）。指针停留 `ponderHoldMs`（900 ms）会调用 `onPonder(recipe)`，并抑制随后本应触发的点击。
+- **点击即放置。** 左键选中配方（预设调用 `model.select`），然后要么调用 `onFill(recipe)`（宿主放置），要么执行放置策略（预设放置）。**没有长按手势**，也没有思索计时器：按住指针不会发生任何事，点击立即放置。解释配方是宿主的职责（例如打开 `InstructionPlayer`）。
+- **数量角标是可选项。** `showCounts: false`（默认）时配方格子只显示结果图标，与原页面完全一致；格子工具提示仍会报告堆叠数量。`showCounts: true` 会添加 `__recipe-count` 角标，其他行为不变。
 - **备选配方弹窗。** 右键配方会列出所有产出相同结果的配方，可合成的在前，每个都是 24×24 按钮。每个按钮是一个 **3×3 原料网格预览**：有序配方裁剪到非空包围盒，并且只在小于网格一半时居中（因此 2×2 靠左上，与原版一致）；无序/烹饪配方按顺序摆放原料，每个原料画一个迷你图标。按钮背景是 `crafting_overlay` 精灵，烹饪变体用 `furnace_overlay`（资源包缺少时用灰色平面）。弹窗被夹紧在面板内，可用时使用 `overlay_recipe` 九宫格边框，并拥有自己的图标和工具提示注册，直到关闭（选择变体、点击外部、Escape 或下一次渲染）。
 - **物品栏变化后刷新。** 模型缓存过滤后的列表；移动物品后调用 `refresh()`，让仅可合成视图重新求值。
 
 ### 放置策略
 
-`placement: 'host'`（默认）保留原契约：书选中配方并调用 `onFill(recipe)`；宿主填充自己的网格，通常用 `model.placeInto`。
+同时提供 `inventory` 和至少一个 `gridSlots` id 时，`placement` 默认是 **`'preset'`**，开箱即复现原页面的行为；否则默认是 **`'host'`**（没有网格就没有可放置的目标）。
+
+`placement: 'host'` 保留原契约：书选中配方并调用 `onFill(recipe)`；宿主填充自己的网格，通常用 `model.placeInto`。
 
 `placement: 'preset'` 把原站的合成网格策略移进预设。它需要 `inventory` 和 `gridSlots`（否则构造时抛异常），按以下顺序工作：
 
@@ -247,7 +275,8 @@ const book = createRecipeBookPreset({
 
 - **熔炉快捷按钮已移除。** 旧重写版在面板右下角画了一个 24×24 按钮；原站没有这条规则，因此预设不再渲染它。`onOpenFurnace` 仅为 API 兼容而接受——打开熔炉现在是宿主的职责。
 - **悬停精灵取决于资源包。** 预设优先使用真正的 26.4 `*_highlighted` 精灵，旧资源包上回退到 `brightness()`；标签页悬停从来没有高亮精灵，始终使用亮度滤镜。
-- 五个中文标签是原站参照；传入 `tabs` 可改名。
+- **长按手势已移除。** 旧重写版在 900 ms 停留后触发 `onPonder` 并抑制随后的点击。原页面只在点击时放置配方，因此预设不再有计时器，也没有 `onPonder` / `ponderHoldMs` 选项；如果需要解释，从宿主打开一个 `InstructionPlayer`。
+- **默认标签名是翻译过的。** 原来的中文标签现在是 `itemframe.recipe_book.category.*` 键的 `zh` 回退；传入 `tabs` 可以换成别的标签条。
 
 ## 样式预设
 

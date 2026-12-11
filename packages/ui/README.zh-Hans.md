@@ -56,7 +56,7 @@ slot.setHighlight(true);
 slot.tooltip();
 ```
 
-`ScreenView` 会替你构建它们，也接受 `widgetFactory`；`widgetFor(slotId)` 读回一个，`tooltipFor` 提供工具提示提供者。完整接口见 `docs/zh-Hans/ui.md` 的槽位控件一节。
+`ScreenView` 会替你构建它们，也接受 `widgetFactory`；`widgetFor(slotId)` 读回一个，`tooltipFor` 提供工具提示提供者。`options.ponderable`（以及 `setPonderable(provider)`）让槽位独立于物品注册表选择加入或退出 Ponder 提示。完整接口见 `docs/zh-Hans/ui.md` 的槽位控件一节。
 
 ## 界面即数据
 
@@ -91,7 +91,7 @@ layer.add({ el: screen.view.el, x: 0, y: 0 });
 layer.fitTo(container);
 ```
 
-`add/remove/setScale/fitTo/dispose` 就是全部接口；`el` 是外层定尺寸元素，`layer` 是编写尺寸的层，`scale` 是当前统一缩放。
+`add/remove/setScale/setSize/fitTo/dispose` 就是全部接口；`el` 是外层定尺寸元素，`layer` 是编写尺寸的层，`scale` 是当前统一缩放。`setSize(width, height)` 调整编写组合区域的大小（例如配方书关闭后），在 `fitTo` 之前调用，让剩余界面作为整体保持居中。
 
 ## 进度挂件
 
@@ -112,15 +112,18 @@ layer.fitTo(container);
 | 在槽位上按 `1`–`9` | `menu.swapWithHotbar(slot, n - 1)` |
 | 在槽位上按 `F` | `menu.swapOffhand(slot)` |
 | `Q` / `Ctrl+Q` | `menu.dropSlot` / `menu.dropCursor` |
+| 在可思索且已注册的物品上按住 `W` | `PonderPrompt.start` / `stop` |
 
 键盘处理只在界面元素获得焦点时作用于它，因此同一页面的两个物品栏不会让 `Q` 变得有歧义。绑定层不拥有任何浮动层：它把每个槽位注册到 document 的 `TooltipManager`，并附到 `CursorLayer` 上，因此多个界面共享一个工具提示和一个手持物品。
+
+把 `PonderPrompt` 作为 `ponder` 传入即可启用 Create 风格的工具提示功能：悬停槽位的 `ponderable()` 和共享的 `PonderRegistry` 都必须接受该物品，悬停时显示“按 [W] 开始思索”，按住 `W` 在同一个工具提示里填充分段进度条（边框切换到 `--if-ponder-accent`）。完成时只发出 `registry.events.on('complete', { itemId, slotId? })`；由宿主决定打开什么。
 
 ## 浮动层
 
 无论挂载多少个绑定，每个 document 只有一个手持物品层和一个工具提示元素：
 
 - `CursorLayer.for(document)` 镜像一个 `Cursor`，并做引用计数：`attach(cursor, iconFactory)` 返回一个 disposable。这消除了“每个绑定各建一个 `.if-held-layer`”导致的手持物品重复 bug。`move(x, y)` 跟随指针，`setScale(scale)` 通过写入 `--if-held-x`/`--if-held-y`/`--if-held-scale` 匹配当前 GUI；显示和隐藏通过 `data-visible` 完成，由 CSS 转成 `display`。
-- `TooltipManager.for(document, locale?, fonts)` 返回共享工具提示；`register(el, provider)` 返回 disposable，因此会随标签页创建/销毁的控件不会留下过期注册。提供者在每次悬停时重新读取，控件的描述行在携带物品时仍然可见（销毁槽）。位置、缩放和可见性通过 `--if-tooltip-x`、`--if-tooltip-y`、`--if-tooltip-scale` 和 `data-visible` 传递。
+- `TooltipManager.for(document, locale?, environment)` 返回共享工具提示；`register(el, provider)` 返回 disposable，因此会随标签页创建/销毁的控件不会留下过期注册。提供者在每次悬停时重新读取，控件的描述行在携带物品时仍然可见（销毁槽）。位置、缩放和可见性通过 `--if-tooltip-x`、`--if-tooltip-y`、`--if-tooltip-scale` 和 `data-visible` 传递。
 
 ## 控件
 
@@ -130,7 +133,9 @@ layer.fitTo(container);
 | `Pagination` | 钳制而不是循环；暴露 `page`/`maxPage` |
 | `TabBar` | 支持创造模式物品栏的第二行 |
 | `Modal` | 每个 document 一个；`scale` 缩放面板而背景覆盖视口；关闭时恢复焦点 |
-| `PonderPlayer` | 按 tick 自动推进的分步场景；`start`/`step`/`complete`/`interrupt` 事件；`scale` 转发给模态框 |
+| `InstructionPlayer` | 分步说明对话框（`InstructionScene`/`InstructionStep`、`createInstructionScene`、`instruction()`）；按 tick 自动推进；`start`/`step`/`complete`/`interrupt` 事件；由宿主显式打开（配方书不会打开它） |
+| `PonderRegistry` | 物品 id → 不透明场景载荷（`register`/`has`/`scene`/`clear`）；`events.on('complete', { itemId, slotId? })` |
+| `PonderPrompt` | 注册表之上的“悬停 → 按住 → 完成”提示：`lineFor`、`start`/`stop`、`active`、`start`/`progress`/`cancel` 事件；选项 `keyLabel`（W）、`holdMs`（1000）、`segments`、`locale`、`document` |
 | `HoldPonder` | 默认按住 1000 ms，40 段，松开后衰减；`start`/`progress`/`complete`/`interrupt` |
 | `createButton` | 原版双色边框 |
 
@@ -138,9 +143,22 @@ layer.fitTo(container);
 
 `TooltipController` 是每个 document 一个元素，移动并重新填充它，而不是每个槽位一个：否则快速移动指针会造成 DOM 抖动，界面卸载时还会留下孤儿节点。内容顺序与原版一致：自定义名称或物品名称，然后是 id/数量、耐久、lore，最后是宿主提供的额外行。
 
-`setScale(scale)` 让工具提示匹配 GUI 的缩放（原版在 GUI 空间里绘制工具提示），`setHold(segments | null)` 在内容下方绘制分段的按住思索进度条。`TooltipOptions.fonts` 让工具提示文字使用与界面其余部分相同的字体栈。工具提示和手持物品都挂在 `document.body` 上、位于任何界面根之外，因此调色板同时声明在 `:root` 和 `.if-root` 上，保证它们的背景仍能绘制。
+`setScale(scale)` 让工具提示匹配 GUI 的缩放（原版在 GUI 空间里绘制工具提示），`setHold(segments | null)` 在内容下方绘制分段的按住思索进度条。`setAccent(on)` 通过 `data-accent="true"` 把边框切换到 `--if-ponder-accent`（可从 CSS 换主题），管理器的 `setPrompt(line)` 发布唯一由控件贡献的 Ponder 行。`TooltipOptions.fonts` 让工具提示文字使用与界面其余部分相同的字体栈。工具提示和手持物品都挂在 `document.body` 上、位于任何界面根之外，因此调色板同时声明在 `:root` 和 `.if-root` 上，保证它们的背景仍能绘制。
 
 控件通过 `TooltipManager` 走工具提示（每个 document 一个共享工具提示，每个元素一个注册）；`SlotBinding` 用 `() => menu.describe(slotId)` 注册每个槽位，手持物品由 `CursorLayer` 而不是绑定层镜像，因此多个界面共享一层。外层 `GuiLayer` 拥有缩放时传入 `getScale`。
+
+## 界面文案
+
+库加到界面上的字符串不是硬编码的。`UiTextSpec` 是 `{ key, en, zh }`，`UI_TEXT` 保存内置表（`ponderHold` = `ponder.ui.hold_to_ponder`、`recipeBookFilterOn`/`Off`、`recipeBookPrevious`/`Next`、`destroyItem`），`uiText(locale, spec, values)` 返回带 `%s` 替换的 `translate` 组件：
+
+```ts
+import { UI_TEXT, uiText } from '@itemframe/ui';
+
+uiText(locale, UI_TEXT.ponderHold, ['W']);
+// { translate: 'ponder.ui.hold_to_ponder', with: ['W'], fallback: 'Hold [W] to ponder' }
+```
+
+解析顺序是**先查用户包翻译**，再按语言回退（`zh_*` → 中文，其他 → 英文）。要覆盖字符串，只需在包的 lang 文件里定义对应键——无需改代码——或者给自己宿主的文案调用 `uiText` 并传入自己的 `{ key, en, zh }`。
 
 ## 样式
 

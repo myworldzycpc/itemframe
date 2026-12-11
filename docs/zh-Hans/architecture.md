@@ -109,6 +109,7 @@ reader.recipe('minecraft:oak_planks')             // data/minecraft/recipe/oak_p
 ```ts
 type ScreenDefinition = {
   id: string; title?: TextComponent;
+  titleHidden?: boolean;           // 跳过自动窗口标题（GUI 内 label 已命名）
   texture?: string; size?: [number, number];
   textureSize?: [number, number];  // 省略时从图片测量
   slots: SlotPlacement[];          // { id, x, y, role?, container? }
@@ -117,7 +118,7 @@ type ScreenDefinition = {
 };
 ```
 
-背景字段是交给 CSS 的输入，而不是声明：`ScreenView` 把 `texture` 发布为 `--if-texture`，把 `size` 发布为 `--if-screen-w` / `--if-screen-h`，把 `textureSize` 发布为 `--if-texture-size`，由样式表按编写尺寸裁剪图集（见[样式契约](ui.md#样式契约)）。
+背景字段是交给 CSS 的输入，而不是声明：`ScreenView` 把 `texture` 发布为 `--if-texture`，把 `size` 发布为 `--if-screen-w` / `--if-screen-h`，把 `textureSize` 发布为 `--if-texture-size`，由样式表按编写尺寸裁剪图集（见[样式契约](ui.md#样式契约)）。`titleHidden` 跳过自动绘制的窗口标题；每个内置界面都设置了它，因为站点名已经是 GUI 内的 label 挂件。
 
 ## 4. 值得解释的决策
 

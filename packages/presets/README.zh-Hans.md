@@ -54,11 +54,13 @@ model.inventory.get('furnace.output'); // { id: 'minecraft:iron_ingot', count: 1
 
 `createScreenPreset` 再叠加交互层：`ScreenView`、`Menu`（或通过 `options.menu` 传入的那个）以及 `SlotBinding`。选择槽/销毁槽和快速移动都在 `preset.menu` 上；`options.onToggleRecipeBook` 会在容器左上角加上原版 20×18 配方书开关，`preset.setRecipeBookOpen(open)` 反映它的打开状态。
 
-有引擎的界面可以**借用**物品栏而不是自己构建：模型会检查状态包含定义声明的每个槽位，并通过 `setResultProvider` 安装自己的结果提供者。用 `createSharedInventory(definitions)` 构建共享状态（多个界面槽位的并集），并在活动容器变化时切换 `inventory.setQuickMoveRules(preset.quickMoveRules)` / `inventory.setResultProvider(preset.resultProvider)`。共享状态只有**一个光标**，因此每个界面显示同一个携带堆叠；路由方面，活动菜单的 `setQuickMove` 提供者是首选的接缝（菜单的默认提供者会委托给物品栏的规则）。`getScale` 和 `onInteraction` 会转发给 `SlotBinding`（当 `GuiLayer` 缩放界面时用 `getScale: () => layer.scale`）。
+有引擎的界面可以**借用**物品栏而不是自己构建：模型会检查状态包含定义声明的每个槽位，并通过 `setResultProvider` 安装自己的结果提供者。用 `createSharedInventory(definitions)` 构建共享状态（多个界面槽位的并集）。共享状态构建时不带快速移动规则：每个预设的默认 `Menu` 只在一次 Shift 点击期间安装本屏的 `definition.quickMove` 规则，因此路由跟随活动界面，无需重新安装规则。不经过预设菜单、直接调用 `inventory.quickMove` 的宿主仍需为活动界面调用 `inventory.setQuickMoveRules(preset.quickMoveRules)`。活动容器变化时切换 `inventory.setResultProvider(preset.resultProvider)`。共享状态只有**一个光标**，因此每个界面显示同一个携带堆叠。`getScale` 和 `onInteraction` 会转发给 `SlotBinding`（当 `GuiLayer` 缩放界面时用 `getScale: () => layer.scale`），`options.ponder` 转发共享的 `PonderPrompt`。
 
 ## 创造模式物品栏与配方书预设
 
-`createCreativeInventoryPreset({ tabs, environment, inventory?, onPick, ... })` 和 `createRecipeBookPreset({ index, environment, canCraft, onFill, onPonder, placement?, ... })` 是建立在上述模型之上的自包含、可交互 DOM 面板。点击经由带共享 `Cursor` 的 `Menu` 路由，槽位是 `SlotWidget`，工具提示来自 document 级的 `TooltipManager`。创造菜单重建原站的 195×216 布局（可翻页标签条、固定尺寸滚动条滑块、持久标签页、可绑定的生存/快捷栏行、创造模式选择槽点击矩阵、按标签页切换的快速移动提供者，以及销毁槽）；配方书重建 147×166 的书（五个分类标签页、5×4 网格、带高亮精灵的仅可合成开关、3×3 原料预览的备选配方弹窗、点击填充、按住思索，以及可选的自我放置策略）。完整文档：`docs/zh-Hans/presets-ui.md`。
+`createCreativeInventoryPreset({ tabs, environment, inventory?, onPick, ... })` 和 `createRecipeBookPreset({ index, environment, canCraft, onFill, showCounts?, placement?, ... })` 是建立在上述模型之上的自包含、可交互 DOM 面板。点击经由带共享 `Cursor` 的 `Menu` 路由，槽位是 `SlotWidget`，工具提示来自 document 级的 `TooltipManager`。创造菜单重建原站的 195×216 布局（可翻页标签条、固定尺寸滚动条滑块、持久标签页、可绑定的生存/快捷栏行、创造模式选择槽点击矩阵、按标签页切换的快速移动提供者，以及销毁槽）；配方书重建 147×166 的书（五个分类标签页、5×4 网格、带高亮精灵的仅可合成开关、3×3 原料预览的备选配方弹窗、点击放置，以及同时提供 `inventory` + `gridSlots` 时默认 `'preset'` 的自我放置策略）。配方书没有长按手势：点击即选中并放置，所有文案（包括通过 `itemframe.recipe_book.category.*` 命名的标签页）都走 `uiText`；数量角标通过 `showCounts` 选择加入（原页面不显示数量）。
+
+创造预设只接收 `CreativeTab[]`，自己不读取数据文件。若站点保留原页面的精选 `data/creative-tabs.json`（`tabs[].key/title/icon/items`），映射为 `key → id`、`title`（原版 `itemGroup.*` 分类键）→ 翻译后的 `title`、`icon → icon`、`items → items`。完整文档：`docs/zh-Hans/presets-ui.md`。
 
 ## 配方书与计算器
 

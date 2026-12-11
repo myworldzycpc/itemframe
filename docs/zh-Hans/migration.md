@@ -33,6 +33,7 @@
 | `ASSETS_ROOT = 'assets/'` | `createFetchSource({ baseUrl })` / `createDirectorySource(root)` |
 | `window.inventoryApp` + `setInterval` 轮询 | 按实例的 `InventoryState.events` / `ScreenHandle.on(...)` |
 | `.render-switch` + `setMode('css3d')` | `IconElement.setBackend('css3d')`、`ItemRenderer({ backend })`、`app.openScreen(id, { renderer })` |
+| `createPonderScene` / `ponder()` / `PonderPlayer` | 分步对话框改为 `createInstructionScene` / `instruction()` / `InstructionPlayer`；悬停触发的思索工具提示是另一个功能，用 `PonderRegistry` + `PonderPrompt` |
 | `ITEM_TINTS` | 模型层中的着色来源（`resolveTint`、物品组件） |
 | `SPECIAL_ITEM_MODEL_FALLBACKS` | 包数据：补上缺失的 `item/*` 模型或物品定义；见下面的说明 |
 

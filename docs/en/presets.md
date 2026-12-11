@@ -45,6 +45,11 @@ the vanilla 18 px slot pitch, and is what makes a preset slot line up with a rea
 GUI texture pixel-for-pixel. Screen titles and the in-GUI labels are `translate`
 components built from the vanilla `container.*` keys (with English fallbacks), so
 a `zh_cn` pack shows the translated title instead of a baked-in English string.
+All sixteen built-in definitions set `titleHidden: true` because vanilla draws the
+station name *inside* the GUI as a label widget; without it `ScreenView` would also
+draw the name above the panel, which is how "合成" ended up on screen twice. The
+`title` is still present — it names the dialog for assistive technology and for
+hosts that render their own header.
 The built-in definitions leave `textureSize` unset, so each sheet is measured when
 it loads; a host that knows its pack can declare it to skip the decode.
 Furnace-family definitions also declare two cropped-sprite widgets,
@@ -98,6 +103,7 @@ preset.dispose();                  // disposes binding, view and owned inventory
 | `environment` | `UiEnvironment` (document, icon factory, URL resolver, locale, scale, fonts) |
 | `getScale` | effective GUI scale for the floating layers; forwarded to the `SlotBinding` when a `GuiLayer` scales the screen |
 | `menu` | use this `Menu` for the binding instead of the default plain one |
+| `ponder` | a shared `PonderPrompt` forwarded to the `SlotBinding` (hover prompt + hold-to-ponder bar) |
 | `onToggleRecipeBook` | show the vanilla recipe-book toggle at the container's top-left and call this when pressed |
 | `onInteraction` | called after every user interaction with `{ slotId?, kind }` |
 
@@ -105,9 +111,12 @@ The `menu` option is the seam for screens whose slots are not all bound to the
 container: pass a `Menu` with `picker`/`destroy` slots (see
 [inventory.md](inventory.md#menus-slots-pickers-and-the-destroy-slot)) and the
 preset binds it verbatim, including its quick-move provider. Without `menu`, the
-preset builds a plain one-slot-per-definition menu over `model.inventory`, whose
-quick-move provider delegates to `inventory.quickMove`. The view still reads
-`model.inventory.get` for slot stacks, so a custom menu's picker slots are
+preset builds a plain one-slot-per-definition menu over `model.inventory`, and
+that menu's quick-move provider installs **this screen's own `definition.quickMove`
+rules on the inventory for the duration of the Shift-click**, restoring whatever
+rules were there afterwards. That is what lets a shared inventory — built without
+any rules — still route per the screen the player is looking at. The view still
+reads `model.inventory.get` for slot stacks, so a custom menu's picker slots are
 interactive but not painted by the preset — give the view a `widgetFactory` /
 refresh them from the host, or use the standalone panels
 (`createCreativeInventoryPreset`) for catalogue screens.
@@ -128,13 +137,13 @@ screen also accepts a borrowed inventory, but only uses its stacks.
 
 Two consequences of borrowing are easy to miss:
 
-- **Shift-click routing follows the active menu.** The borrowed state keeps its
-  own `quickMove` rules, used by the default menu; a screen created with a custom
-  `menu` uses that menu's provider. A host that shares one inventory between
-  screens either swaps the state's rules (`inventory.setQuickMoveRules(...)`) or —
-  preferably — gives each screen its own `Menu` and makes the active menu the
-  active rule. Quick-move rules are no longer screen state that has to be
-  re-installed on the inventory.
+- **Shift-click routing follows the active screen.** With the default preset menu,
+  the preset installs its own `definition.quickMove` rules only around each
+  Shift-click and restores the previous rules afterwards, so a shared inventory
+  built without rules still routes per the screen the player is using. A screen
+  created with a custom `menu` uses that menu's provider instead; a host that
+  drives `inventory.quickMove` directly (without a preset menu) still sets the
+  state's rules for the active screen.
 - **The provider is installed, not pushed.** Opening a second engine screen over
   the same state replaces the first one's provider. Restore it on close with
   `inventory.setResultProvider(preset.resultProvider)`.
@@ -181,13 +190,12 @@ const inventory = createSharedInventory([craftingTableScreen(), furnaceScreen('f
 const crafting = createCraftingTablePreset({ inventory, recipeIndex });
 const furnace = createFurnacePreset('furnace', { inventory, recipeIndex });
 
-// Activate the furnace overlay: the active menu decides shift-click routing, and
-// the active screen's result provider is installed on the shared state.
-inventory.setQuickMoveRules(furnace.quickMoveRules);
+// Activate the furnace overlay: its menu routes Shift-click with the furnace's
+// own rules, and its result provider is installed on the shared state.
 inventory.setResultProvider(furnace.resultProvider);
 
-// On close, restore the crafting screen.
-inventory.setQuickMoveRules(crafting.quickMoveRules);
+// On close, restore the crafting screen's provider. The default preset menus need
+// no rule switching — each one applies its screen's rules around the click.
 inventory.setResultProvider(crafting.resultProvider);
 ```
 
@@ -195,16 +203,20 @@ The shared state owns **one cursor**, so the player carries exactly one stack
 while any number of screens are mounted. Both presets bind to it
 (`menu.cursor === inventory.cursor`) and the document's `CursorLayer` mirrors it
 once; opening an overlay never produces a second held item. Quick-move is
-different: the shared state keeps one *rule set*, and it belongs to whichever
-`Menu` is active. The snippet above switches the state's own rules, which the
-default menu delegates to; a host that builds a `Menu` per screen and passes it
-via `options.menu` swaps the active menu instead — no rule re-installation.
+different: the shared state is built with no rules, and each preset's default
+`Menu` installs its own screen's `definition.quickMove` rules for the duration of
+a Shift-click (restoring the previous rules afterwards). Switching the active
+screen therefore switches routing with no re-installation. A host that builds a
+custom `Menu` per screen and passes it via `options.menu` provides that menu's
+`quickMove`; a host that calls `inventory.quickMove` directly sets the state's
+rules for the active screen.
 
 Options: `items` (initial contents), `limits`, `hotbar` (slot ids; default is
 the union of the definitions' hotbar slots), `offhand` (default: the first
 definition that declares one). Duplicate slot ids keep their first occurrence's
-container/role. The shared state is built with no quick-move rules and no result
-provider: the host installs them per active screen, as above. See
+container/role. The shared state is built with **no quick-move rules** — the
+presets' default menus supply each screen's rules around a Shift-click — and no
+result provider, which the host still installs per active engine screen. See
 [inventory.md](inventory.md) for `setQuickMoveRules`, `setResultProvider` and the
 `Cursor`/`Menu` model.
 
@@ -277,6 +289,16 @@ Furnace definitions declare the two cropped-sprite `progress` widgets from
 `CREATIVE_ROWS = 5`, `CREATIVE_PAGE_SIZE = 45`; `tabs[i].items` may be ids or
 stacks and every entry is normalised to a single unit. The matching DOM panel is
 `createCreativeInventoryPreset`, documented in [presets-ui.md](presets-ui.md).
+
+The **site's** curated creative-tab data keeps the original page's shape —
+`tabs[].key/title/icon/items` — while the library takes `CreativeTab[]`
+(`{ id, title, icon?, items }`). The mapping is mechanical: `key → id`,
+`title → { translate: 'itemGroup.<key>', fallback: <original title> }`,
+`icon → icon`, `items → items`, so the categories are translated by the vanilla
+`itemGroup.*` keys. The CLI's `index/creative-tabs.json` (`[{ id, name, items }]`)
+carries the same data with `name` already set to that `itemGroup.*` key. The
+preset reads neither file: the host maps one of them to `CreativeTab[]`. See the
+[creative inventory preset](presets-ui.md#creative-inventory-preset).
 
 ```ts
 import { CreativeInventoryModel } from '@itemframe/presets';
@@ -367,6 +389,7 @@ A screen is data. In `@itemframe/ui`, `ScreenDefinition` is:
 interface ScreenDefinition {
   id: string;                    // namespace:path
   title?: TextComponent;
+  titleHidden?: boolean;         // skip the auto window title (an in-GUI label names it)
   texture?: string;              // GUI background texture id
   size?: readonly [number, number];        // authored pixels, default 176×166
   textureSize?: readonly [number, number]; // source sheet size, measured when omitted
@@ -377,6 +400,12 @@ interface ScreenDefinition {
   flags?: Readonly<Record<string, unknown>>; // crafting / furnace / host tags
 }
 ```
+
+`titleHidden: true` skips the automatic window title that `ScreenView` would
+otherwise draw above the panel. Vanilla puts the station name inside the GUI as a
+label widget, so every built-in definition sets it; a custom screen without that
+label can leave the title visible. `title` stays useful either way — it is the
+dialog's accessible name.
 
 The three background fields are inputs to CSS, not declarations written by JS:
 `texture` becomes `--if-texture`, `size` becomes `--if-screen-w` / `--if-screen-h`

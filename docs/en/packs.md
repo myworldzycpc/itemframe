@@ -211,7 +211,10 @@ Current runtime consumption should be stated plainly: `createItemFrame` reads
 `index/stack-limits.json` and `index/recipes.json`. The `items`, `models`,
 `tags` and `creative-tabs` indexes are produced and validated but not yet read by
 the bundled runtime; treat them as build artifacts/tooling inputs, and pass
-`items` into the preset models yourself if you want them.
+`items` into the preset models yourself if you want them. In `creative-tabs.json`
+each entry's `name` is a vanilla `itemGroup.*` translation key; map the array to
+`CreativeTab[]` yourself when building `createCreativeInventoryPreset` (see
+[presets-ui.md](presets-ui.md#creative-inventory-preset)).
 
 Minecraft does not ship stack sizes as data (they live in item components, which
 are code), so a pack may have no useful `stack-limits` index. `createItemFrame`

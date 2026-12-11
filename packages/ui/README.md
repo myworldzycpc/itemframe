@@ -72,7 +72,9 @@ slot.tooltip();
 
 `ScreenView` builds these for you, or takes a `widgetFactory`; its
 `widgetFor(slotId)` reads one back, and `tooltipFor` provides the tooltip
-provider. See the slots section of `docs/en/ui.md` for the full surface.
+provider. `options.ponderable` (and `setPonderable(provider)`) opts a slot in or
+out of the Ponder prompt regardless of the item registry. See the slots section
+of `docs/en/ui.md` for the full surface.
 
 ## A screen is data
 
@@ -116,8 +118,11 @@ layer.add({ el: screen.view.el, x: 0, y: 0 });
 layer.fitTo(container);
 ```
 
-`add/remove/setScale/fitTo/dispose` are the whole surface; `el` is the outer
-sized element, `layer` the authored box and `scale` the current unified scale.
+`add/remove/setScale/setSize/fitTo/dispose` are the whole surface; `el` is the
+outer sized element, `layer` the authored box and `scale` the current unified
+scale. `setSize(width, height)` resizes the authored composition area (e.g. the
+recipe book toggled off) before `fitTo`, so the remaining screens stay centred as
+a group.
 
 ## Progress widgets
 
@@ -147,11 +152,19 @@ plain one-slot-per-definition menu over the state.
 | `1`–`9` over a slot | `menu.swapWithHotbar(slot, n - 1)` |
 | `F` over a slot | `menu.swapOffhand(slot)` |
 | `Q` / `Ctrl+Q` | `menu.dropSlot` / `menu.dropCursor` |
+| hold `W` over a ponderable registered item | `PonderPrompt.start` / `stop` |
 
 Keyboard handling is scoped to the screen element while it is focused, so two
 inventories on one page do not make `Q` ambiguous. The binding owns no floating
 layers: it registers each slot with the document's `TooltipManager` and attaches
 to the `CursorLayer`, so several screens share one tooltip and one held item.
+
+Pass a `PonderPrompt` as `ponder` to enable the Create-style tooltip feature: the
+hovered slot's `ponderable()` and the shared `PonderRegistry` both have to accept
+the item, hovering then shows "Hold [W] to ponder", and holding `W` fills a
+segmented bar in the same tooltip (the frame switches to `--if-ponder-accent`).
+Completing only emits `registry.events.on('complete', { itemId, slotId? })`; the
+host decides what to open.
 
 ## Floating layers
 
@@ -164,7 +177,7 @@ matter how many bindings are mounted:
   `move(x, y)` follows the pointer and `setScale(scale)` matches the active GUI by
   writing `--if-held-x`/`--if-held-y`/`--if-held-scale`; the layer is shown and
   hidden through `data-visible`, which CSS turns into `display`.
-- `TooltipManager.for(document, locale?, fonts)` returns the shared tooltip;
+- `TooltipManager.for(document, locale?, environment)` returns the shared tooltip;
   `register(el, provider)` returns a disposable so widgets that come and go (tabs)
   do not leave stale registrations. Providers are re-read on every hover, and a
   widget's description line stays visible while an item is carried (the destroy
@@ -179,7 +192,9 @@ matter how many bindings are mounted:
 | `Pagination` | clamps instead of wrapping; exposes `page`/`maxPage` |
 | `TabBar` | supports a second row for the creative inventory |
 | `Modal` | one per document; `scale` scales the panel while the backdrop covers the viewport; restores focus on close |
-| `PonderPlayer` | step-through scenes with auto-advance in ticks; `start`/`step`/`complete`/`interrupt` events; `scale` forwarded to the modal |
+| `InstructionPlayer` | step-through explanation dialog (`InstructionScene`/`InstructionStep`, `createInstructionScene`, `instruction()`); auto-advance in ticks; `start`/`step`/`complete`/`interrupt` events; explicitly opened by the host (the recipe book does not open it) |
+| `PonderRegistry` | item id → opaque scene payload (`register`/`has`/`scene`/`clear`); `events.on('complete', { itemId, slotId? })` |
+| `PonderPrompt` | the hover → hold → complete prompt over a registry: `lineFor`, `start`/`stop`, `active`, `start`/`progress`/`cancel` events; options `keyLabel` (W), `holdMs` (1000), `segments`, `locale`, `document` |
 | `HoldPonder` | 1000 ms default hold, 40 segments, decays after release; `start`/`progress`/`complete`/`interrupt` |
 | `createButton` | the vanilla two-tone border |
 
@@ -192,16 +207,38 @@ then id/count, durability, lore, then host-provided extra lines.
 
 `setScale(scale)` matches the tooltip to the GUI's scale (vanilla draws tooltips
 in GUI space), and `setHold(segments | null)` paints the segmented hold-to-ponder
-bar under the content. `TooltipOptions.fonts` gives tooltip text the same font
-stack as the rest of the UI. Both the tooltip and the held item are appended to
-`document.body`, outside any screen root, so the palette is declared on `:root`
-as well as `.if-root` to keep their backgrounds painted.
+bar under the content. `setAccent(on)` switches the frame to `--if-ponder-accent`
+via `data-accent="true"` (themeable from CSS), and the manager's `setPrompt(line)`
+publishes the single widget-contributed Ponder line. `TooltipOptions.fonts` gives
+tooltip text the same font stack as the rest of the UI. Both the tooltip and the
+held item are appended to `document.body`, outside any screen root, so the palette
+is declared on `:root` as well as `.if-root` to keep their backgrounds painted.
 
 Widgets go through `TooltipManager` (one shared tooltip per document, one
 registration per element); `SlotBinding` registers every slot with
 `() => menu.describe(slotId)`, and the held item is mirrored by `CursorLayer`
 rather than by the binding, so several screens share one layer. Pass `getScale`
 when an outer `GuiLayer` owns the scale.
+
+## UI text
+
+Strings the library adds to a screen are not hard-coded. `UiTextSpec` is
+`{ key, en, zh }`, `UI_TEXT` holds the built-in table (`ponderHold` =
+`ponder.ui.hold_to_ponder`, `recipeBookFilterOn`/`Off`, `recipeBookPrevious`/`Next`,
+`destroyItem`), and `uiText(locale, spec, values)` returns a `translate`
+component with `%s` substitution:
+
+```ts
+import { UI_TEXT, uiText } from '@itemframe/ui';
+
+uiText(locale, UI_TEXT.ponderHold, ['W']);
+// { translate: 'ponder.ui.hold_to_ponder', with: ['W'], fallback: 'Hold [W] to ponder' }
+```
+
+Resolution is **pack translation first**, then the language fallback (`zh_*` →
+Chinese, else English). Override a string by defining its key in a pack's lang
+file — no code change — or pass your own `{ key, en, zh }` specs to `uiText` for
+host-only copy.
 
 ## Styling
 

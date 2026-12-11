@@ -115,6 +115,7 @@ export {
   InstructionPlayer,
   createInstructionScene,
   instruction,
+  type InstructionEventMap,
   type InstructionPlayerOptions,
   type InstructionScene,
   type InstructionStep,
