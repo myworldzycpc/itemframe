@@ -20,13 +20,20 @@ ModelIR --projectQuads()--> DrawList --renderToSurface()--> PixelSurface
 ```
 
 - `src/pipeline.ts` — display transforms, view-space backface culling, painter sort,
-  front/side gui lighting, tint resolution. Pure and deterministic.
+  front/side gui lighting, tint resolution. Shading keys off the **authored**
+  model-space face direction (`quad.face`), so an element/blockstate rotation moves
+  geometry but not brightness; culling still uses the rotation-moved normal.
+- `src/banner.ts` — `BANNER_BASE_TEXTURE`, `BANNER_DYE_COLORS`,
+  `bannerTextureAlias()`: per-colour banner faces alias to the single white
+  `entity/banner_base` sheet plus their dye tint during projection.
 - `src/surface/` — the only rasterisation primitive: `drawImage({ image, sourceRect,
   matrix, clip, shade, tint })`. `SoftwareSurface` samples RGBA directly (node/CLI/tests);
   `Canvas2DSurface` caches shaded+tinted frame sprites and uses `clip`/`setTransform`.
 - `src/texture.ts` — `TextureProvider` over a structural
   `{ texture(id), textureMeta(id) }` source (satisfied by `PackReader`), `.png.mcmeta`
-  animation, tick-based frame selection and `interpolate` blending.
+  animation, tick-based frame selection and `interpolate` blending. `.mcmeta` is
+  requested only for strip-shaped textures (`height > width`); a square texture is
+  static, so the old one-404-per-static-texture cost is gone.
 - `src/image/png.ts` — dependency-free PNG decode/encode via `DecompressionStream` /
   `CompressionStream` (8-bit, colour types 0/2/3/4/6, `tRNS`).
 - `src/backends/canvas.ts` — executes a `DrawList` on any `PixelSurface`.

@@ -195,7 +195,7 @@ plain JSON, deterministic, and (per `pack.json.indexes`) referenced by name:
 | File | JSON shape | Written for |
 |---|---|---|
 | `index/items.json` | `string[]` of item ids with a model or item definition | creative inventory, recipe book |
-| `index/models.json` | `string[]` of model ids (`ns:item/...`, `ns:block/...`) | resolver fallbacks |
+| `index/models.json` | `string[]` of model ids (`ns:item/...`, `ns:block/...`) | `ModelResolverOptions.knownModels`: skip probing model ids the pack does not ship |
 | `index/names.<locale>.json` | `{ "translation.key": "text" }` | tooltips, recipe book |
 | `index/tags.json` | `{ "minecraft:planks": ["minecraft:oak_planks", ...] }` | recipe matching |
 | `index/stack-limits.json` | `{ "minecraft:ender_pearl": 16 }` | inventory stack sizes |
@@ -208,7 +208,10 @@ parser's output shape.
 
 Current runtime consumption should be stated plainly: `createItemFrame` reads
 `index/names.<locale>.json` (falling back to per-namespace lang files),
-`index/stack-limits.json` and `index/recipes.json`. The `items`, `models`,
+`index/stack-limits.json`, `index/recipes.json` and `index/models.json`. The models
+index is passed to `ModelResolver` as `knownModels`, so the item fallback chain
+skips candidates the pack does not contain instead of requesting each one and
+paying a 404; packs without the index keep the old probing behaviour. The `items`,
 `tags` and `creative-tabs` indexes are produced and validated but not yet read by
 the bundled runtime; treat them as build artifacts/tooling inputs, and pass
 `items` into the preset models yourself if you want them. In `creative-tabs.json`

@@ -321,6 +321,11 @@ id or index, and `iconFor(tab)` returns the tab's icon (or its first item).
 `changed` carries `reason: 'tab' | 'query' | 'page'`, `tabId`, `page`, `query`
 and `itemCount`.
 
+The DOM preset does not page the catalogue: it renders a *row window* from
+`filteredItems` (`scrollRow`/`scrollByRows`) so the scrollbar and wheel reveal one
+row at a time. The model's page API remains available for a host that wants a
+paged rendering, but `createCreativeInventoryPreset` uses the row window instead.
+
 ## Recipe book
 
 `RecipeBookModel({ index, station?, columns = 4, rows = 5, initialCategory?,

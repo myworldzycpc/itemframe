@@ -23,8 +23,10 @@ them (slot widgets, tooltips, menu, cursor, fonts) in [ui.md](ui.md) and
 `createCreativeInventoryPreset(options)` reconstructs the original site's
 creative menu as one self-contained widget: a tab strip of five top + five bottom
 item tabs, NeoForge-style page buttons for the **tab strip**, a right-hand
-draggable scrollbar for the **item grid**, the survival/hotbar slot rows, a
-search field, persistent tabs and the destroy slot.
+draggable scrollbar that scrolls the **item grid a whole row at a time**, the
+survival/hotbar slot rows, a search field with an inset bevel, persistent tabs and
+the destroy slot. An optional unlock mode adds the original's "只显示已有物品" filter
+and gates picks through `isUnlocked`.
 
 ```ts
 import { createCreativeInventoryPreset } from '@itemframe/presets';
@@ -32,10 +34,12 @@ import { createCreativeInventoryPreset } from '@itemframe/presets';
 const creative = createCreativeInventoryPreset({
   tabs: [
     { id: 'building_blocks', title: { text: 'Building Blocks' }, items: ['minecraft:stone'] },
-    { id: 'tools', title: { text: 'Tools' }, items: ['minecraft:diamond_pickaxe'] },
+    { id: 'tools', title: { text: 'Tools' }, icon: 'minecraft:iron_pickaxe', items: ['minecraft:diamond_pickaxe'] },
   ],
   environment: { createIcon, resolveImageUrl, locale },
   inventory: playerInventory,                 // optional; shares stacks and the cursor
+  unlockable: true,                           // adds the "show only unlocked" toggle
+  isUnlocked: (id) => unlockedItems.has(id),  // host owns the unlock list
   onPick: (stack, action) => {
     if (action === 'take') playPickSound();   // the click is already applied to the cursor
     else playDestroySound();
@@ -45,16 +49,19 @@ const creative = createCreativeInventoryPreset({
 document.body.append(creative.el);
 creative.fitTo(container);
 creative.menu.cursor.stack;                   // what the player is carrying
+creative.scrollByRows(1);                     // row-based catalogue scrolling
 ```
 
 ### Options
 
 | Option | Meaning |
 |---|---|
-| `tabs` | item tabs in display order (`CreativeTab`: `id`, `title`, `icon?`, `items`); they fill the top row first, then the bottom |
+| `tabs` | item tabs in display order (`CreativeTab`: `id`, `title`, `icon?`, `items`); they fill the top row first, then the bottom. `icon` wins over the first item |
 | `environment` | `UiEnvironment`; `createIcon` falls back to a text placeholder and a missing `resolveImageUrl` means no sprites |
-| `mode` | `'all'` (default, vanilla creative) or `'unlocked'` (draw every item, allow only `isUnlocked` picks) |
-| `isUnlocked` | predicate for `mode: 'unlocked'`; default "everything is unlocked" |
+| `mode` | legacy: `'all'` (default) or `'unlocked'` (draw every item, gate picks on `isUnlocked`) |
+| `isUnlocked` | `(id) => boolean`, default "everything is unlocked"; only consulted when the preset is `unlockable` (or legacy `mode: 'unlocked'`) |
+| `unlockable` | `true` adds the "只显示已有物品" checkbox and makes items rejected by `isUnlocked` untakeable; default `false` (vanilla creative) |
+| `columns` / `rows` | item-grid shape; default the authored `9` / `5`. Row arithmetic is `ceil(itemCount / columns) - rows` |
 | `showPersistentTabs` | ids of the persistent tabs to show; default every tab except `admin` |
 | `inventory` | player `InventoryState` the hotbar row and survival-inventory tab bind to; omit it and the preset owns an empty one with the standard `main.0…26` / `hotbar.0…8` ids |
 | `onPick` | `(stack \| null, 'take' \| 'destroy') => void`, fired after a catalogue or destroy-slot action has been applied to the cursor |
@@ -65,6 +72,11 @@ creative.menu.cursor.stack;                   // what the player is carrying
 inventory layout helpers produce them); ids the inventory does not define simply
 render as permanently empty slots. Passing the scene's state is what makes the
 rows share stacks *and* the cursor with the other screens.
+
+The `unlockable` / `showOnlyUnlocked` state is preset-local and starts off: a host
+that keeps one preset alive across opens should call
+`setShowOnlyUnlocked(false)` (or rebuild it, which resets anyway). `isUnlocked`
+alone does not restrict anything — the `unlockable` switch is the opt-in.
 
 ### Tab data
 
@@ -107,6 +119,10 @@ mapped tabs to `createCreativeInventoryPreset({ tabs, … })`.
 | `model` | the `CreativeInventoryModel`; `tab`, `page`, `setTab`, `setPage`, `setQuery` are available |
 | `menu` | the `Menu` that decides what every click means; read `menu.cursor` for the carried stack |
 | `inventory` | the player inventory behind the hotbar/survival rows (the host's instance when supplied) |
+| `scrollRow` / `maxScrollRow` | first visible item row (0-based) and its clamp; `maxScrollRow` is 0 when everything fits |
+| `scrollByRows(rows)` | scroll by whole rows; clamped, negative scrolls up. Reset to 0 on tab/query change |
+| `showOnlyUnlocked` | `true` while the "show only unlocked" filter is active |
+| `setShowOnlyUnlocked(on)` | set the filter (mirrors the checkbox; no-op when not `unlockable`) |
 | `setScale(scale)` | scale the whole widget; invalid values are ignored |
 | `fitTo(container, maxScale = 4)` | fit `195×216`, clamped to `0.5 … maxScale`; returns the scale used |
 | `refresh()` | repaint from current model state (e.g. after `isUnlocked` changed) |
@@ -141,11 +157,10 @@ those numbers as custom properties per part (`--if-x`, `--if-y`, `--if-w`,
 - **Item tabs page as a strip.** Ten item tabs are visible at a time; the page
   buttons above the stage page the strip (`n / m` label, disabled at the ends) and
   the tab strip itself is never scrolled by the wheel.
-- **The scrollbar and the wheel page the selected tab's items.** The thumb keeps
-  its native 12×15 size; `renderScroller` only changes `top` proportionally across
-  the remaining 97 px, uses the `scroller_disabled` sprite when there is a single
-  page, and drag/click maps the pointer back into authored space so it works at
-  any scale.
+- **Each tab draws its own `icon`.** `CreativeTab.icon` (from the curated
+  `tabs[].icon`) wins over the tab's first catalogue item; a tab without one falls
+  back to its first item. The icon is built at one slot size and lives inside the
+  tab button.
 - **Persistent tabs are preset chrome.** Four built-in tabs live in
   `DEFAULT_PERSISTENT_TABS`: `hotbar` (top row, column 5), `search` (top, 6),
   `admin` (bottom, 5) and `inventory` (bottom, 6). Their titles are translatable
@@ -156,8 +171,8 @@ those numbers as custom properties per part (`--if-x`, `--if-y`, `--if-w`,
   removed the admin tab in commit `79a6341`.
 - **The search tab** shows the search field (focused on entry, Escape clears it)
   and reuses `CreativeInventoryModel` over a synthetic catalogue that is the union
-  of every supplied tab's items, so the ranked prefix-then-substring search, paging
-  and changes are the model's, not a second implementation.
+  of every supplied tab's items, so the ranked prefix-then-substring search, row
+  window and changes are the model's, not a second implementation.
 - **The survival-inventory tab** shows the `tab_inventory` panel sheet, the 27
   `main.*` slots, the always-visible hotbar row and the destroy slot; its title is
   empty because the vanilla sheet carries it.
@@ -166,6 +181,44 @@ those numbers as custom properties per part (`--if-x`, `--if-y`, `--if-w`,
   source of its own (see [Remaining gaps](#remaining-gaps)).
 - **The admin tab**, when configured, is a 9×5 grid of empty picker slots with the
   disabled scrollbar; there is no admin item pool.
+- **The destroy slot stays empty.** The vanilla sheet already paints the X, so the
+  preset wraps the icon environment so a factory that draws a fallback for `null`
+  cannot put an item there; clicking it still discards the carried stack.
+
+### Row scrolling
+
+The item grid scrolls a whole row at a time, exactly like the original page —
+there is no item pager. `scrollRow` is the first visible row and the grid renders
+the window starting at `scrollRow * columns`. The row count follows the view's
+item list (the active tab, the search union, or the unlocked-only filter):
+
+```
+maxScrollRow = max(0, ceil(itemCount / columns) - rows)
+```
+
+so the last partial row is reachable and the wheel/scrollbar clamp at both ends.
+`scrollByRows(n)` (and the wheel, one row per notch) is the API; a tab switch or a
+query change resets the row to 0. The scrollbar thumb keeps its native 12×15 size:
+only `--if-scroller-top` travels the 97 px the thumb does not occupy, and
+`scroller_disabled` is used when `maxScrollRow` is 0. `columns`/`rows` let a host
+with a differently shaped panel sheet keep the arithmetic correct.
+
+### Unlock mode
+
+`unlockable: true` mirrors the original page's "只显示已有物品" filter. The host
+owns the unlock list through `isUnlocked(id)`; the preset:
+
+- marks items the predicate rejects with the dimmed `__lock` overlay
+  (`data-locked="true"`, `is-locked`) and refuses every pick path on them (left,
+  right, middle, shift and number keys);
+- adds a checkbox to the chrome (left of the title, beside the search field on the
+  search tab) that hides locked items from the grid entirely when checked;
+- resets the row to 0 when the filter changes and reports the state through
+  `showOnlyUnlocked` / `setShowOnlyUnlocked` (the latter mirrors the checkbox and
+  is a no-op when the preset is not unlockable).
+
+`isUnlocked` is never consulted when `unlockable` is false; legacy
+`mode: 'unlocked'` implies the same gating (but not the checkbox).
 
 ### Click semantics
 
@@ -187,6 +240,12 @@ vanilla creative rules:
 The catalogue is never consumed. `onPick` fires *after* the click is applied, with
 `'take'` for a pick and `'destroy'` for a destroy; hosts use it for sound and
 analytics, and to mirror the cursor themselves.
+
+With `unlockable` on, a picker showing a locked item is inert: every take path
+(left, right, middle, shift, number keys) is refused until `isUnlocked` accepts
+it. A double-click on a bound survival/hotbar slot collects matching player
+stacks as vanilla does; the virtual result/output slots are excluded from that
+scan and picker slots are not inventory slots, so nothing is ever conjured.
 
 ### Quick move per tab
 
@@ -230,6 +289,9 @@ that is no longer true. What is still true:
   hook for hosts that draw their own.
 - **The survival rows are only as full as the inventory you give it.** Without an
   `inventory` option the preset owns an empty state, so the rows start empty.
+- **The unlock list is host data.** There is no persisted unlock store in the
+  preset; `isUnlocked` is a predicate you own, and the show-only filter is
+  preset-local session state.
 - The admin icon is a `barrier` because the original's `command_block` is not in
   the 26.4 item catalogue.
 
@@ -278,7 +340,7 @@ const book = createRecipeBookPreset({
 | `columns` / `rows` | `5` / `4` | visible grid; larger grids keep the authored origin and 25 px pitch and overflow the 147 px frame |
 | `tags` | `index.tags` | tag expansion for ingredient matching and the preset placement policy |
 | `filter` | none | extra predicate applied before pagination |
-| `canCraft` | always `true` | drives the craftable toggle and the slot frames; without it every recipe counts as craftable |
+| `canCraft` | always `true` | drives the craftable toggle, the slot frames and the uncraftable ghost; without it every recipe counts as craftable |
 | `onFill(recipe)` | none | placement callback: every click in `'host'` mode, once per successful cycle in `'preset'` mode |
 | `showCounts` | `false` | draw the result count as a badge on recipe icons; the original book shows only the icon, so this is opt-in |
 | `placement` | `'preset'` when `inventory` and at least one `gridSlots` id are supplied, else `'host'` | who applies the placement policy, see below |
@@ -291,11 +353,12 @@ const book = createRecipeBookPreset({
 | `tabs` | `DEFAULT_RECIPE_BOOK_TABS` | five category tabs, labelled through the `itemframe.recipe_book.category.*` keys; keep it at five, the strip fits no more |
 
 The book's text is localised through [`uiText`](ui.md#ui-text-i18n): the filter
-and pager strings come from the library's `UI_TEXT` table, the book's title and
-search field from its own `itemframe.recipe_book.*` specs, and the five default
-tab names from `itemframe.recipe_book.category.*` (English/Chinese fallbacks; a
-pack can override any key). A host that supplies its own `tabs` may pass plain
-labels, in which case they are used verbatim.
+and pager strings come from the library's `UI_TEXT` table, the book's title, search
+field and multi-recipe count line from its own `itemframe.recipe_book.*` specs, the
+vanilla `gui.recipebook.moreRecipes` hint, and the five default tab names from
+`itemframe.recipe_book.category.*` (English/Chinese fallbacks; a pack can override
+any key). A host that supplies its own `tabs` may pass plain labels, in which case
+they are used verbatim.
 
 ### Result
 
@@ -358,9 +421,21 @@ edge, and `el` is `role="dialog"` with `data-preset="recipe-book"`.
   `page_forward_highlighted` / `page_backward_highlighted` with the same
   brightness fallback.
 - **Every tooltip goes through the document's `TooltipManager`.** Tab labels, the
-  previous/next buttons, the craftable toggle, recipe cells (item name + count)
-  and the alternatives options all register providers on the shared manager, so
-  they draw the same box as an item slot instead of a second private tooltip.
+  previous/next buttons, the craftable toggle, recipe cells and the alternatives
+  options all register providers on the shared manager, so they draw the same box
+  as an item slot instead of a second private tooltip. A result produced by more
+  than one recipe gets two extra lore lines: a gray
+  `itemframe.recipe_book.recipe_count` (`共 X 个配方`) and a white
+  `gui.recipebook.moreRecipes` hint. A single-recipe result shows neither. The
+  alternatives popup options describe the same result and carry the same two
+  lines.
+- **Uncraftable recipes become ghosts.** When the craftable-only filter is off,
+  cells whose `canCraft` is `false` stay visible but receive the static
+  `__recipe-uncraftable` class (`data-craftable="false"`): the stylesheet dims
+  them (`opacity` + `grayscale`), matching the original page's faded recipe.
+  They are still buttons — a click runs placement, which may legitimately fail
+  when the materials are missing. With the craftable-only filter on they are
+  hidden instead of ghosted.
 - **Click to place.** Left click selects the recipe (the preset calls
   `model.select`) and then either calls `onFill(recipe)` (host placement) or runs
   the placement policy (preset placement). There is **no long-press gesture** and
@@ -477,8 +552,14 @@ One BEM block per panel, every selector scoped under it:
 
 | Block | Parts |
 |---|---|
-| `.if-preset-creative` | `__layer`, `__shell`, `__pager`, `__page-label`, `__page-button`, `__stage`, `__panel`, `__title`, `__search`, `__grid`, `__main`, `__hotbar`, `__tab`, `__tab-icon`, `__scroller`, `__scroller-handle`, `__slot`, `__slot-highlight`, `__lock`, `__destroy` |
-| `.if-preset-recipe-book` | `__book`, `__background`, `__icon-fallback`, `__tabs`, `__tab`, `__tab-icon`, `__search`, `__filter`, `__grid`, `__recipe`, `__recipe-icon`, `__recipe-count`, `__pager`, `__page-button`, `__page-label`, `__alternatives`, `__alternatives-option`, `__alternatives-grid`, `__alternatives-cell` |
+| `.if-preset-creative` | `__layer`, `__shell`, `__pager`, `__page-label`, `__page-button`, `__stage`, `__panel`, `__title`, `__search`, `__grid`, `__main`, `__hotbar`, `__tab`, `__tab-icon`, `__scroller`, `__scroller-handle`, `__slot`, `__slot-highlight`, `__lock`, `__destroy`, `__only-toggle`, `__only-label`, `__only-input` |
+| `.if-preset-recipe-book` | `__book`, `__background`, `__icon-fallback`, `__tabs`, `__tab`, `__tab-icon`, `__search`, `__filter`, `__grid`, `__recipe`, `__recipe-icon`, `__recipe-count`, `__recipe-uncraftable`, `__pager`, `__page-button`, `__page-label`, `__alternatives`, `__alternatives-option`, `__alternatives-grid`, `__alternatives-cell` |
+
+The creative search field's sunken bevel is a static `box-shadow: inset …` rule
+(and a stronger one on `:focus`), not an inline style, so a host can remove or
+retheme it. The unlock checkbox/toggle is likewise CSS-sized and positioned
+(`data-mode` moves it beside the search field), while JS only owns `checked` /
+`data-visible` state.
 
 Both roots also carry the shared `.if-preset` marker class; the recipe book sets
 `data-preset="recipe-book"`, while the creative root is `.if-preset-creative`.

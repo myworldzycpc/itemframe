@@ -141,7 +141,7 @@ dataPath('recipe', 'minecraft:oak_planks', 'json');
 | 文件 | JSON 形状 | 用途 |
 |---|---|---|
 | `index/items.json` | 有模型或物品定义的物品 id 组成的 `string[]` | 创造模式物品栏、配方书 |
-| `index/models.json` | 模型 id（`ns:item/...`、`ns:block/...`）组成的 `string[]` | 解析器的回退路径 |
+| `index/models.json` | 模型 id（`ns:item/...`、`ns:block/...`）组成的 `string[]` | `ModelResolverOptions.knownModels`：跳过探测包中不存在的模型 id |
 | `index/names.<locale>.json` | `{ "translation.key": "text" }` | 工具提示、配方书 |
 | `index/tags.json` | `{ "minecraft:planks": ["minecraft:oak_planks", ...] }` | 配方匹配 |
 | `index/stack-limits.json` | `{ "minecraft:ender_pearl": 16 }` | 物品栏堆叠上限 |
@@ -150,7 +150,7 @@ dataPath('recipe', 'minecraft:oak_planks', 'json');
 
 `index/recipes.json` 存的是**原始**配方 JSON，而非规范化后的配方：运行时用 `buildRecipeIndex` 重新解析，因此该文件永远不会冻结解析器的输出模型。
 
-当前运行时的消费情况应当直说：`createItemFrame` 会读取 `index/names.<locale>.json`（回退到按命名空间的 lang 文件）、`index/stack-limits.json` 和 `index/recipes.json`。`items`、`models`、`tags`、`creative-tabs` 索引会被生成和校验，但捆绑的运行时尚未读取；把它们当作构建产物/工具输入，如果你需要，就自己把 `items` 传给预设模型。`creative-tabs.json` 里每个条目的 `name` 是原版 `itemGroup.*` 翻译键；构建 `createCreativeInventoryPreset` 时自行把数组映射成 `CreativeTab[]`（见 [presets-ui.md](presets-ui.md#创造模式物品栏预设)）。
+当前运行时的消费情况应当直说：`createItemFrame` 会读取 `index/names.<locale>.json`（回退到按命名空间的 lang 文件）、`index/stack-limits.json`、`index/recipes.json` 和 `index/models.json`。模型索引会作为 `knownModels` 传给 `ModelResolver`，因此物品回退链会跳过包中不存在的候选，而不是逐个请求并付出 404 代价；没有索引的包保持旧的探测行为。`items`、`tags`、`creative-tabs` 索引会被生成和校验，但捆绑的运行时尚未读取；把它们当作构建产物/工具输入，如果你需要，就自己把 `items` 传给预设模型。`creative-tabs.json` 里每个条目的 `name` 是原版 `itemGroup.*` 翻译键；构建 `createCreativeInventoryPreset` 时自行把数组映射成 `CreativeTab[]`（见 [presets-ui.md](presets-ui.md#创造模式物品栏预设)）。
 
 Minecraft 不以数据形式提供堆叠上限（它们在物品组件里，也就是代码里），因此包可能没有有用的 `stack-limits` 索引。`createItemFrame` 接受一张宿主表叠加在索引之上：`createItemFrame({ stackLimits: { diamond_sword: 1, snowball: 16 } })` —— 键可以是裸 id，会补全为 `minecraft:<path>`，非正/非有限值被丢弃，同一 id 上宿主值覆盖索引值。`itemframe-cli pack build --stack-limits <json>` 则把同样的表写进索引。
 

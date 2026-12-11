@@ -191,6 +191,8 @@ model.dispose();
 
 搜索对物品 id、其路径和本地化名称不区分大小写；前缀匹配排在子串匹配之前，过滤在标签页内是稳定的。`setQuery` 重置到第 0 页，`setPage` 夹紧，`setTab` 接受 id 或索引，`iconFor(tab)` 返回标签页的图标（或它的第一个物品）。`changed` 携带 `reason: 'tab' | 'query' | 'page'`、`tabId`、`page`、`query` 和 `itemCount`。
 
+DOM 预设不对目录分页：它从 `filteredItems` 渲染一个*行窗口*（`scrollRow`/`scrollByRows`），让滚动条和滚轮每次揭示一行。模型的 page API 仍可供想要分页渲染的宿主使用，但 `createCreativeInventoryPreset` 使用的是行窗口。
+
 ## 配方书
 
 `RecipeBookModel({ index, station?, columns = 4, rows = 5, initialCategory?, initialQuery?, filter? })` 是 `RecipeIndex` 之上一个经过过滤、分页的浏览器。对应的 DOM 面板是 `createRecipeBookPreset`，见 [presets-ui.md](presets-ui.md)。

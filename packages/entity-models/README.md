@@ -42,7 +42,7 @@ same application still renders chests when the pack does not.
 
 | Family | Count | Notes |
 |---|---:|---|
-| Banners | 16 | one geometry, `entity/banner/<colour>` |
+| Banners | 16 | one geometry; names `entity/banner/<colour>`, aliased to the single white `entity/banner_base` + dye tint by `@itemframe/render` |
 | Beds | 16 | one geometry, `block/<colour>_bed_*` |
 | Chests | 7 | normal, trapped, ender, copper ×4 weathering states |
 | Misc | 5 | `conduit`, `decorated_pot`, `shield`, `straw_bed`, `template_shulker_box_3d` |
@@ -63,7 +63,10 @@ console.log(describeEntityModels());
 This package ships **no textures**. The models reference ids such as
 `entity/chest/normal` and `block/red_bed_head_up`; those must come from the pack
 you load. A client jar has them; a block-only resource pack may not, in which case
-that icon shows the missing-texture placeholder.
+that icon shows the missing-texture placeholder. Banners are the exception: the
+geometry names per-colour paths, but vanilla ships the single white
+`entity/banner_base`, so the renderer aliases the id and applies the dye tint — you
+only need the base texture.
 
 ## Filtering
 

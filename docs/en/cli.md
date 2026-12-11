@@ -167,7 +167,7 @@ present when a filter was used, so unfiltered builds stay byte-comparable):
 | Index | Consumer | Why precomputed |
 |---|---|---|
 | `items` | creative inventory, recipe book | avoids probing 1,400 model paths |
-| `models` | model resolver fallbacks | lets the resolver skip 404s |
+| `models` | model resolver fallbacks | fed to `ModelResolverOptions.knownModels` so the item chain skips 404s |
 | `names` | tooltips, recipe book | one fetch instead of per-namespace lang files |
 | `tags` | recipe matching | expands nested tags once, offline |
 | `stack-limits` | inventory | avoids walking every item definition |

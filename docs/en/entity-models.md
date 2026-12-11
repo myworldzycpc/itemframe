@@ -67,7 +67,7 @@ that render nothing.
 
 | Family | Count | Textures it expects |
 |---|---:|---|
-| Banners | 16 | `entity/banner/<colour>` |
+| Banners | 16 | `entity/banner/<colour>`, aliased by the renderer to the single `entity/banner_base` sheet plus the dye tint |
 | Beds | 16 | `block/<colour>_bed_*` plus shared `block/bed_*` |
 | Chests | 7 | `entity/chest/{normal,trapped,ender,copper*}` |
 | Misc | 5 | `conduit`, `decorated_pot`, `shield`, `straw_bed`, `template_shulker_box_3d` |
@@ -75,6 +75,12 @@ that render nothing.
 The sixteen coloured **shulker boxes** render as a side effect: each
 `<colour>_shulker_box` model in your pack already parents to
 `item/template_shulker_box_3d`, so the overlay only has to provide that template.
+
+The banner models name a per-colour texture path, but vanilla has no such files:
+it ships one white `entity/banner_base` and colourises it with the dye colour.
+`projectQuads` resolves that (`bannerTextureAlias` → `BANNER_BASE_TEXTURE` +
+`BANNER_DYE_COLORS`) and every backend tints the same texels, so a banner icon
+needs only the base texture from your pack.
 
 ### Missing textures
 

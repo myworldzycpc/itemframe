@@ -93,21 +93,25 @@ carried stack. `getScale` and `onInteraction` are forwarded to the `SlotBinding`
 
 ## Creative inventory and recipe book presets
 
-`createCreativeInventoryPreset({ tabs, environment, inventory?, onPick, ... })`
-and `createRecipeBookPreset({ index, environment, canCraft, onFill, showCounts?,
-placement?, ... })` are self-contained, interactive DOM panels built on the
-models above. Clicks are routed through a `Menu` with a shared `Cursor`, slots are
-`SlotWidget`s and tooltips come from the document-wide `TooltipManager`. The
-creative menu reconstructs the original site's 195×216 layout (paged tab strip,
-fixed-size scrollbar thumb, persistent tabs, bindable survival/hotbar rows, the
-creative picker click matrix, a per-tab quick-move provider and the destroy slot);
-the recipe book reconstructs the 147×166 book (five category tabs, 5×4 grid,
-craftable toggle with highlighted sprites, alternatives popup with 3×3 ingredient
-previews, click to place, and an optional self-applying placement policy that
-defaults to `'preset'` when `inventory` + `gridSlots` are supplied). The book has
-no long-press gesture: a click selects and places, and every string (including the
-tab names, via `itemframe.recipe_book.category.*`) goes through `uiText`; count
-badges are opt-in with `showCounts` (the original page shows no quantities).
+`createCreativeInventoryPreset({ tabs, environment, inventory?, unlockable?,
+onPick, ... })` and `createRecipeBookPreset({ index, environment, canCraft,
+onFill, showCounts?, placement?, ... })` are self-contained, interactive DOM
+panels built on the models above. Clicks are routed through a `Menu` with a
+shared `Cursor`, slots are `SlotWidget`s and tooltips come from the
+document-wide `TooltipManager`. The creative menu reconstructs the original
+site's 195×216 layout (paged tab strip, row-scrolled item grid, fixed-size
+scrollbar thumb, persistent tabs, bindable survival/hotbar rows, the creative
+picker click matrix, a per-tab quick-move provider, the destroy slot, and an
+optional unlock mode with its "show only unlocked" filter); the recipe book
+reconstructs the 147×166 book (five category tabs, 5×4 grid, craftable toggle
+with highlighted sprites and an uncraftable ghost, alternatives popup with 3×3
+ingredient previews and the two-line multi-recipe tooltip, click to place, and an
+optional self-applying placement policy that defaults to `'preset'` when
+`inventory` + `gridSlots` are supplied). The book has no long-press gesture: a
+click selects and places, and every string (including the tab names, via
+`itemframe.recipe_book.category.*`, and the vanilla
+`gui.recipebook.moreRecipes` hint) goes through `uiText`; count badges are opt-in
+with `showCounts` (the original page shows no quantities).
 
 The creative preset takes `CreativeTab[]` and reads no data file itself. A site
 that keeps the original page's curated `data/creative-tabs.json`

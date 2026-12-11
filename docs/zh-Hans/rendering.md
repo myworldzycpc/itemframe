@@ -38,7 +38,11 @@ const drawList = projectQuads(ir, {
 });
 ```
 
-投影是**正交**的：`projection = min(viewport) * zoom`；一个点变成 `view = matrix * scale * (point - 8) + translation`，围绕视口中心映射。没有透视除法，意味着平面四边形按仿射映射，因此两个后端都不需要深度缓冲。`Camera` 是 `{ matrix, scale, translation, viewport, zoom? }`；想要转盘的宿主可以自己提供矩阵。`projectQuads` 随后为 `kind: 'flat'` 平铺填充视口（忽略相机，按 `depth` = 层索引保持层顺序，应用 `flatTint`），剔除背面，投影角点，着色，并做画家排序。剔除在视图空间进行：当 `applyMat3(camera.matrix, quad.normal)[2] > 1e-9` 时保留该四边形。着色：`flatShaded` 四边形，或 `shade: false` 的模型，明暗取 `1`；`gui_light: "front"` 在视图空间法线上使用 `0.4 + 0.6 * clamp(normal.z, 0, 1)`，因此正对观察者的面是全亮，侧面轮廓保持 0.4；`gui_light: "side"` 使用烘焙好的 `FACE_SHADE`（`up = 1`、`down/north/south = 0.4`、`east/west = 0.7`），这些是原版物品渲染的 GUI 光照值，而非世界光照。画家排序按 `depth` 升序（远的先画），平局按元素索引决定，因此重复调用的结果深度相等，快照测试稳定。
+投影是**正交**的：`projection = min(viewport) * zoom`；一个点变成 `view = matrix * scale * (point - 8) + translation`，围绕视口中心映射。没有透视除法，意味着平面四边形按仿射映射，因此两个后端都不需要深度缓冲。`Camera` 是 `{ matrix, scale, translation, viewport, zoom? }`；想要转盘的宿主可以自己提供矩阵。`projectQuads` 随后为 `kind: 'flat'` 平铺填充视口（忽略相机，按 `depth` = 层索引保持层顺序，应用 `flatTint`），剔除背面，投影角点，着色，并做画家排序。剔除在视图空间进行：当 `applyMat3(camera.matrix, quad.normal)[2] > 1e-9` 时保留该四边形。
+
+着色使用**编写时的模型空间面朝向**，而不是旋转后的法线：`elements[].rotation` 或方块状态旋转会移动几何，但绝不能把顶面渲染成侧面。`flatShaded` 四边形，或 `shade: false` 的模型，明暗取 `1`；`gui_light: "side"` 使用按 `quad.face` 查的 `FACE_SHADE` 表（`up = 1`、`down/north/south = 0.4`、`east/west = 0.7`），这些是原版物品渲染的 GUI 光照值，而非世界光照。`gui_light: "front"` 把编写时的面法线与旋转**进模型空间**的观察方向做点积（`0.4 + 0.6 * clamp(dot, 0, 1)`），因此未旋转元素与旧的视图空间公式一致，旋转过的元素亮度不变。画家排序按 `depth` 升序（远的先画），平局按元素索引决定，因此重复调用的结果深度相等，快照测试稳定。
+
+逐颜色的旗帜面在投影阶段被别名：实体模型叠加层引用 `entity/banner/<colour>`，但原版只有一张白色的 `entity/banner_base` 图集，再按染料色染色。因此 draw-list 条目改为指向 `BANNER_BASE_TEXTURE`，并把 `BANNER_DYE_COLORS` 的取值作为 `tint` 携带，两个后端都对同一批纹素应用它。导出的辅助有 `BANNER_BASE_TEXTURE`、`BANNER_DYE_COLORS` 和 `bannerTextureAlias(id)`（返回 `{ texture, tint } | null`）。
 
 结果是 `DrawList`：`kind`（`'model' | 'flat'`）、`viewport`、`projection`（每方块单位的设备像素）、`transform`（`matrix`、`scale`、`translation`）和 `entries`。每个 `DrawListEntry` 有 `key`、`screen`（四个投影后的 `Vec2`）、`uv`、`corners`（模型空间，CSS 3D 使用）、`texture`、`shade`、`tint`（`0xRRGGBB` 或 `null`）和 `depth`；`drawListTextureIds` 按首次使用顺序列出不重复的纹理，供预加载使用。
 
@@ -91,6 +95,8 @@ renderToSurface(surface, drawList, (id) => textures.peek(id), 0);
 | `onDiagnostic` | 无 | 接收 `TextureDiagnostic`；`decode` 可覆盖 PNG 解码器 |
 
 方法：`load(id)`（按 Promise 缓存，失败返回 `null`）、`loadAll(ids)`、`peek(id)`（从不加载）、`invalidate(id)`、`size`、`isDisposed` 和 `dispose()`，后者会撤销所有 object URL 并清空缓存；淘汰时也做同样的事。诊断 code：`texture/not-found`、`texture/read-error`、`texture/decode-error`、`texture/meta-error`。
+
+`.png.mcmeta` **只为纵向条带纹理**（解码后 `height > width`）而请求，因为动画图集是方形帧的纵向条带；方形纹理按定义就是静态的，元数据没有可描述的内容。这消除了旧构建里每张静态纹理一次 404 的开销，但也意味着形状不寻常（高于宽）的静态纹理会按帧处理——这与原版动画加载器的规则一致。条带的 `.mcmeta` 不可读时仍会发 `texture/meta-error`；`.mcmeta` 缺失只是让纹理保持非动画。
 
 ### 动画
 

@@ -14,14 +14,14 @@ If a limitation blocks you, the workaround column is the intended path.
 | `builtin/entity` models (chests, beds, banners, heads, shields) have no vanilla geometry, so a pack alone renders them blank or flat | Icons for ~44 entity-rendered items are empty without extra content | Install the opt-in [`@itemframe/entity-models`](entity-models.md) overlay; it is a fallback layer, so your pack still wins wherever it has real geometry |
 | Transparent and cutout materials are blended with painter's sorting, not per-pixel depth | Two intersecting translucent surfaces can render in the wrong order | Rare for GUI item icons; the software and Canvas backends share the same limitation as the original implementation |
 | CSS 3D cannot interpolate animated textures | `interpolate: true` animations step instead of cross-fading in that backend | Use the Canvas backend when smooth animation matters |
-| `gui_light: 'front'` uses a documented approximation (`0.4 + 0.6·max(0, n_view.z)`) | Front-lit models are shaded plausibly but not pixel-identically to the game | Override the shade via a custom backend if exact parity is required |
+| `gui_light: 'front'` uses a documented approximation (`0.4 + 0.6·max(0, dot(authored normal, model-space viewer))`) | Front-lit models are shaded plausibly but not pixel-identically to the game; rotation no longer changes brightness | Override the shade via a custom backend if exact parity is required |
 | Canvas rasterisation is not tested in CI | No browser in the test environment; the software surface covers the same pipeline | `npm run demo` for manual verification |
 
 ## Models and data
 
 | Limitation | Impact | Workaround / plan |
 |---|---|---|
-| `minecraft:select` / `range_dispatch` cover the properties an icon can know (`custom_model_data`, `damage`, `count`, `time`) | Properties that need live game context (score, entity, dimension) always take the `fallback` model | Pass `properties` in `ItemModelContext` to inject values |
+| `minecraft:select` / `range_dispatch` cover the properties an icon can know (`custom_model_data`, `damage`, `count`, `time`, `display_context` → `gui`) | Properties that need live game context (score, entity, dimension) always take the `fallback` model | Pass `properties` in `ItemModelContext` to inject values |
 | Blockstate support picks a *representative* variant, it does not evaluate world state | A block item shows its default appearance, not its placed state | Correct for inventory icons; use a full blockstate evaluator for world rendering |
 | Multi-part composite definitions that mix sprites and geometry keep only the geometry | A composite of a flat sprite over a 3D model loses the sprite | Rare; split the item into one model |
 | Creative-inventory tabs are pattern-classified by the CLI | Tab membership is approximate versus vanilla's in-code tabs | Ship your own curated data (the original page's `data/creative-tabs.json` format) and map it to `CreativeTab[]`; the bundled runtime does not read `index/creative-tabs.json` itself (see [presets-ui.md](presets-ui.md#creative-inventory-preset)) |

@@ -98,5 +98,6 @@ menu.setQuickMove((slotId) => inventory.quickMove(slotId));
 - 虚拟的 `result` 和 `output` 槽位从 `resultProvider.get()` 读取；取走一个会调用 `resultProvider.consume()`，shift 点击会在整个结果都放得下时反复合成。
 - 每次公开修改最多发出一个 `changed` 事件，加上每个最终内容不同的槽位一个 `slot:change`（无操作不发事件）。
 - `readOnly` 只阻止插入。对既不能被取空的槽位用 `canTake`；每次交互都会遵守 `canPlace` 和槽位级 `maxStack`。读取（`get`、`held`、`snapshot`、`findSlots`）返回副本。
+- `collectable: false` 只把槽位排除在双击收集扫描之外（默认 `true`）。`screenSlots()` 会对 `result`/`output` 设为 false，因此双击永远不会取走虚拟合成输出；普通点击、快速移动和拖拽仍遵循它们各自的规则。
 - 右键输出槽位是空操作，而不是取走半个合成结果；配方输出改变时“全部合成”会停止。
 - 没有经验、副手/盔甲自动装备、配方书或触屏长按。

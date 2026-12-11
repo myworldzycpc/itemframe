@@ -112,15 +112,17 @@ accessible name and for hosts that render their own header.
 ### Progress widgets
 
 A `progress` widget is a cropped sprite bar — the furnace flame and cook arrow
-are the built-in users. Vanilla crops these sprites instead of stretching them,
-so the authored box stays fixed and only the visible slice changes. The fill is a
+are the built-in users. Vanilla clips these sprites instead of stretching them, so
+the authored box always keeps its size and only the *visible slice* changes: the
+stylesheet applies `clip-path: inset(...)` to the full sprite. The fill is still a
 CSS variable, not a width/height written from JS: `setProgress` writes
-`--if-progress` (`0…1`, unitless), the widget carries `data-direction`, and the
-stylesheet computes the visible slice — `width: calc(var(--if-progress, 0) *
-var(--if-w, 16px))` for `right`, `height: calc(var(--if-progress, 0) *
-var(--if-h, 16px))` with `background-position: 0 100%` for `up`. Setting the
-authored `--if-w`/`--if-h` still moves the box; the sprite is cropped, never
-scaled.
+`--if-progress` (`0…1`, unitless) and the widget carries `data-direction`.
+`right` clips the sprite from the right (`inset(0 calc((1 - progress) * 100%) 0 0)`);
+`up` reveals it from the bottom (`inset(calc((1 - progress) * 100%) 0 0 0)`), which
+is the direction the furnace flame burns. Because clipping never rotates or scales
+the bitmap, the flame no longer grows away from its box and the arrow never looks
+stretched. Hosts that drive the variable themselves may keep setting
+`--if-progress` on the widget element (`0…1`); the stylesheet rule consumes it.
 
 ```ts
 import type { ScreenDefinition } from '@itemframe/ui';
@@ -138,16 +140,16 @@ const definition: ScreenDefinition = {
 };
 
 const view = new ScreenView({ definition, environment });
-view.setProgress('kiln.lit', 0.5);   // half a flame, anchored to the bottom
+view.setProgress('kiln.lit', 0.5);   // bottom half of the flame sprite is visible
 view.progress('kiln.cook');          // 0 (initial value; null for an unknown id)
 ```
 
 | Field | Meaning |
 |---|---|
 | `id` | looks up the widget for `setProgress` / `progress` / `widget` |
-| `x`, `y`, `width`, `height` | authored box; the sprite is drawn at this size |
+| `x`, `y`, `width`, `height` | authored box; the sprite is drawn at this size and clipped |
 | `texture` | sprite id resolved through `resolveImageUrl`; missing → `ui/missing-background` |
-| `direction` | written to `data-direction`: `'up'` grows from the bottom (the visible height is `--if-progress × height`, anchored to the bottom); `'right'` grows from the left (the visible width is `--if-progress × width`) |
+| `direction` | written to `data-direction`: `'up'` reveals the sprite from the bottom (the lower `progress × height` of it); `'right'` reveals it from the left (the left `progress × width`) |
 
 `setProgress(id, value)` clamps: `value` is forced into `0…1` and a non-finite
 value becomes `0`, so a host whose frame delta jumps several ticks still shows
@@ -200,6 +202,15 @@ The subclass `ItemPickerSlotWidget` adds `setItem(stack)` / `getItemId()` for th
 catalogue (the "fake item") case, and `DestroyItemSlotWidget` renders an empty slot
 whose tooltip is the destroy description. Neither has a click handler: the screen
 delegates pointer events to its menu, which is where the semantics live.
+
+A slot created empty starts with a lightweight placeholder icon (the item id's
+initials, or whatever the host factory returns for `null`). The first real stack
+swaps it for an icon built from that stack by the host's `createIcon` factory;
+later `setStack` calls reuse that icon. This is what lets a recycled scrolling grid
+(the creative catalogue) show real item art instead of placeholders after its first
+paint. The flag is internal to `SlotWidget`: a slot that never receives a stack
+keeps whatever the factory drew for `null`, which is why the creative preset wraps
+its environment so the destroy slot stays visually empty.
 
 ## Composing screens: GuiLayer
 
@@ -438,7 +449,9 @@ a slot can change its description without re-registering.
 import { TooltipManager } from '@itemframe/ui';
 
 const tooltips = TooltipManager.for(document, locale, environment);
-const registration = tooltips.register(slotEl, () => menu.describe('destroy'));
+const registration = tooltips.register(slotEl, () => menu.describe('destroy'), {
+  scale: () => layer.scale,     // read on every hover, not cached at registration
+});
 
 tooltips.setScale(2);       // match the GUI scale
 tooltips.hide();            // e.g. on Escape
@@ -448,7 +461,7 @@ registration.dispose();     // unregister
 | Member | Meaning |
 |---|---|
 | `for(document, locale?, environment?)` | the shared instance for a document; the first call's `locale`/`environment` (fonts) win, later calls return it |
-| `register(el, provider)` | hover/focus registration; returns `{ dispose() }`, because widgets come and go as tabs change |
+| `register(el, provider, { scale? })` | hover/focus registration; `scale` is a `() => number` read on every hover so the tooltip uses the **owning screen's** current scale; returns `{ dispose() }`, because widgets come and go as tabs change |
 | `unregister(el)` | drop a registration (idempotent) |
 | `setScale(scale)` | scale the tooltip with the active GUI |
 | `setCarrying(carrying)` | tell the manager a stack is on the cursor, so item tooltips hide while slot descriptions stay |
@@ -461,11 +474,19 @@ A registration's provider returns `SlotTooltip` (`{ stack, description? }`). The
 manager draws the item tooltip and then appends the widget's description line, so
 the destroy slot keeps explaining itself **while the player carries an item** —
 with a plain per-stack tooltip the carried item would otherwise hide it.
-Descriptions are localisation keys when the locale knows them, with a built-in
-fallback table (`destroy` → 销毁物品). Because there is one controller, hovering a
+Descriptions are localisation keys when the locale knows them; the built-in
+destroy description uses vanilla's `inventory.binSlot` key and its localized
+wording (`Destroy Item` / `摧毁物品`). Because there is one controller, hovering a
 second slot reuses the same element instead of stacking a second tooltip; widgets
 register on creation and unregister on disposal so a stale element cannot keep a
 tooltip alive.
+
+The scale is read from the registration at hover time, not cached when the widget
+was created: a page with several screens at different scales shares one tooltip,
+and hovering a slot after closing a zoomed overlay must not keep the overlay's
+scale. `SlotBinding` passes `{ scale: () => this.scale() }`, which follows
+`SlotBindingOptions.getScale` (the `GuiLayer`'s scale for presets placed inside a
+layer).
 
 The Ponder prompt is one of those widget-contributed lines: `setPrompt` publishes
 it and `setHold` swaps it for the hold bar, so both appear in the same box as the
@@ -477,12 +498,14 @@ of accumulating duplicate lines.
 
 One controller per document: a single element that is moved and refilled rather
 than one tooltip per slot. Content order mirrors vanilla: custom name or item
-name, id/count line, durability, lore, then host-provided extra lines.
+name, the optional id/count line, durability, lore, then host-provided extra
+lines. The id/count line is **off by default** (real tooltips show the name, not
+`minecraft:black_dye`); pass `showItemId: true` to add it.
 
 ```ts
 import { TooltipController, HoldPonder } from '@itemframe/ui';
 
-const tooltip = new TooltipController({ locale, extraLines: (stack) => [{ text: stack.id }] });
+const tooltip = new TooltipController({ locale, showItemId: false });
 
 const hold = new HoldPonder(recipeButton, { holdMs: 1000, segments: 40 });
 hold.events.on('progress', ({ segments }) => tooltip.setHold(segments));
@@ -497,7 +520,7 @@ tooltip.hide();
 
 | Member | Meaning |
 |---|---|
-| `show(stack, { x, y })` | render and place; idempotent for the same stack, so `pointermove` stays cheap |
+| `show(stack, { x, y })` | render and place; idempotent for the same content, so `pointermove` stays cheap |
 | `showContent(title, lines, { x, y })` | arbitrary components (search results, ponder text) |
 | `move({ x, y })` / `hide()` / `isVisible` | reposition / hide / query |
 | `setScale(scale)` | scale the whole tooltip; non-finite/`<= 0` becomes `1` |
@@ -512,9 +535,10 @@ Constructor options (`TooltipOptions`):
 | `locale` | translations for item names and `translatable` content |
 | `fonts` | `FontStack` for tooltip text; defaults to the vanilla pair (see [Fonts](#fonts)) |
 | `iconFactory` | renders item icons inline when `showIcons` is set |
-| `extraLines` | `(stack) => TextComponent[]` appended to every tooltip (e.g. the id) |
+| `extraLines` | `(stack) => TextComponent[]` appended to every tooltip (host content such as a wiki note) |
 | `maxWidth` | maximum width in CSS pixels, default `240` |
 | `showIcons` | draw item icons inline at 16 px each |
+| `showItemId` | draw the raw `id` / `id × count` line under the name; default `false` |
 
 `setScale` exists because vanilla draws tooltips in GUI space: at 4× the text
 really is four times bigger, and a fixed 10 px label next to 64 px slot icons
@@ -525,11 +549,12 @@ fixed-position element; `move()` and `setScale()` never write `left`/`top`/
 Visibility is `data-visible` (`"false"` hides it), again not an inline `display`
 declaration.
 
-`setHold` takes the `HoldPonderSegment[]` from a `HoldPonder` (or any
-`{ index, filled }[]`) and paints a flex row of cells; a filled segment gets the
-`filled` class. It is on the tooltip rather than a separate element because it
-has to follow the same anchor as the text; the host decides whether to show it
-at all. `setAccent(true)` sets `data-accent="true"` on the tooltip element and the
+`setHold` takes a `HoldPonderSegment[]` — `{ index, filled }` entries, as
+`HoldPonder` reports them — and paints a flex row of cells; a filled segment gets
+the `if-tooltip-hold-cell-filled` class, which the stylesheet uses for the lit
+colour. It is on the tooltip rather than a separate element because it has to
+follow the same anchor as the text; the host decides whether to show it at all.
+`setAccent(true)` sets `data-accent="true"` on the tooltip element and the
 stylesheet paints the frame with `--if-ponder-accent` (default `#b06cff`), so a
 theme can recolour the Ponder state by declaring that variable.
 
@@ -715,7 +740,7 @@ uiText(locale, UI_TEXT.ponderHold, ['W']);
 | `ponderHold` | `ponder.ui.hold_to_ponder` | `Hold [%s] to ponder` |
 | `recipeBookFilterOn` / `Off` | `itemframe.recipe_book.filter_on` / `filter_off` | `Showing craftable recipes only` / `Showing every recipe` |
 | `recipeBookPrevious` / `Next` | `itemframe.recipe_book.previous_page` / `next_page` | `Previous page` / `Next page` |
-| `destroyItem` | `itemframe.slot.destroy` | `Click to destroy` |
+| `destroyItem` | `inventory.binSlot` (vanilla's destroy-slot key) | `Destroy Item` (zh: `摧毁物品`) |
 
 `uiText(locale, spec, values)` returns a `translate` component carrying the key,
 the `%s` substitutions and the language-appropriate fallback. Resolution order is
@@ -727,8 +752,12 @@ host-only copy. The Ponder prompt and the recipe-book chrome are rendered throug
 description is currently flattened straight from the built-in fallback.
 
 The recipe book's own chrome adds `itemframe.recipe_book.*` specs (title, search
-placeholder/label, alternatives hint), and its tab labels use the
-`itemframe.recipe_book.category.*` keys, so the whole panel is translatable.
+placeholder/label, the multi-recipe count line) plus the vanilla
+`gui.recipebook.moreRecipes` hint, and its tab labels use the
+`itemframe.recipe_book.category.*` keys, so the whole panel is translatable. The
+multi-recipe tooltip is two lore lines on the synthetic display stack: gray
+`itemframe.recipe_book.recipe_count` (`共 X 个配方`) above white
+`gui.recipebook.moreRecipes`; a single-recipe result adds neither.
 
 ## Modal
 

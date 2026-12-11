@@ -37,7 +37,7 @@ const app = await createItemFrame({
 
 | 家族 | 数量 | 备注 |
 |---|---:|---|
-| 旗帜 | 16 | 一套几何体，`entity/banner/<colour>` |
+| 旗帜 | 16 | 一套几何体；写的是 `entity/banner/<colour>`，由 `@itemframe/render` 别名到唯一的白色 `entity/banner_base` 并叠加染料染色 |
 | 床 | 16 | 一套几何体，`block/<colour>_bed_*` |
 | 箱子 | 7 | 普通、陷阱、末影、铜 ×4 个风化状态 |
 | 杂项 | 5 | `conduit`、`decorated_pot`、`shield`、`straw_bed`、`template_shulker_box_3d` |
@@ -53,7 +53,7 @@ console.log(describeEntityModels());
 
 ## 纹理归你
 
-这个包**不附带纹理**。模型引用诸如 `entity/chest/normal` 和 `block/red_bed_head_up` 的 id；这些必须来自你加载的包。客户端 jar 里有它们；只包含方块的资源包可能没有，此时该图标显示缺失纹理占位符。
+这个包**不附带纹理**。模型引用诸如 `entity/chest/normal` 和 `block/red_bed_head_up` 的 id；这些必须来自你加载的包。客户端 jar 里有它们；只包含方块的资源包可能没有，此时该图标显示缺失纹理占位符。旗帜是例外：几何体写的是逐颜色路径，但原版只有一张白色 `entity/banner_base`，渲染时按染料色染色，因此你只需要提供那张基础纹理。
 
 ## 过滤
 

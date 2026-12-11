@@ -56,7 +56,7 @@ slot.setHighlight(true);
 slot.tooltip();
 ```
 
-`ScreenView` 会替你构建它们，也接受 `widgetFactory`；`widgetFor(slotId)` 读回一个，`tooltipFor` 提供工具提示提供者。`options.ponderable`（以及 `setPonderable(provider)`）让槽位独立于物品注册表选择加入或退出 Ponder 提示。完整接口见 `docs/zh-Hans/ui.md` 的槽位控件一节。
+`ScreenView` 会替你构建它们，也接受 `widgetFactory`；`widgetFor(slotId)` 读回一个，`tooltipFor` 提供工具提示提供者。`options.ponderable`（以及 `setPonderable(provider)`）让槽位独立于物品注册表选择加入或退出 Ponder 提示。空槽位初始使用占位图标（或工厂对 `null` 的图标）；第一次拿到真实堆叠时换成宿主图标，之后的 `setStack` 复用该图标，这正是回收式滚动网格能显示真实物品图的原因。完整接口见 `docs/zh-Hans/ui.md` 的槽位控件一节。
 
 ## 界面即数据
 
@@ -95,7 +95,7 @@ layer.fitTo(container);
 
 ## 进度挂件
 
-`ScreenDefinition.widgets` 包含 `{ type: 'progress', id, x, y, width, height, texture, direction: 'right' | 'up' }`，即熔炉火焰、烹饪箭头这类裁剪精灵进度条。用 `view.setProgress(id, 0..1)` 更新（会夹紧，非有限值 → 0），用 `view.progress(id)` 读取；`view.widget(id)` 返回元素。`setProgress` 写入 `--if-progress`，`direction` 变成 `data-direction`，由样式表裁剪可见切片（`up` 时锚定底部）——编写的框永远不会改变尺寸，精灵也不会被拉伸，这正是原版的做法。
+`ScreenDefinition.widgets` 包含 `{ type: 'progress', id, x, y, width, height, texture, direction: 'right' | 'up' }`，即熔炉火焰、烹饪箭头这类裁剪精灵进度条。用 `view.setProgress(id, 0..1)` 更新（会夹紧，非有限值 → 0），用 `view.progress(id)` 读取；`view.widget(id)` 返回元素。`setProgress` 写入 `--if-progress`，`direction` 变成 `data-direction`，样式表用 `clip-path: inset(...)` 裁剪**整张精灵**——`right` 去掉右侧部分，`up` 从底部显露——因此编写的框永远不会改变尺寸，图也不会被拉伸。宿主仍可自行在挂件元素上驱动 `--if-progress`（0..1）；样式表会消费该变量。
 
 ## 输入绑定
 
@@ -141,15 +141,15 @@ layer.fitTo(container);
 
 ## 工具提示
 
-`TooltipController` 是每个 document 一个元素，移动并重新填充它，而不是每个槽位一个：否则快速移动指针会造成 DOM 抖动，界面卸载时还会留下孤儿节点。内容顺序与原版一致：自定义名称或物品名称，然后是 id/数量、耐久、lore，最后是宿主提供的额外行。
+`TooltipController` 是每个 document 一个元素，移动并重新填充它，而不是每个槽位一个：否则快速移动指针会造成 DOM 抖动，界面卸载时还会留下孤儿节点。内容顺序与原版一致：自定义名称或物品名称、可选的 id/数量行、耐久、lore，最后是宿主提供的额外行。id/数量行默认关闭——wiki/调试场景传 `showItemId: true`；控件仍可以通过 `extraLines` 或管理器的 `setPrompt`/`setExtraLines` 加自己的行。
 
-`setScale(scale)` 让工具提示匹配 GUI 的缩放（原版在 GUI 空间里绘制工具提示），`setHold(segments | null)` 在内容下方绘制分段的按住思索进度条。`setAccent(on)` 通过 `data-accent="true"` 把边框切换到 `--if-ponder-accent`（可从 CSS 换主题），管理器的 `setPrompt(line)` 发布唯一由控件贡献的 Ponder 行。`TooltipOptions.fonts` 让工具提示文字使用与界面其余部分相同的字体栈。工具提示和手持物品都挂在 `document.body` 上、位于任何界面根之外，因此调色板同时声明在 `:root` 和 `.if-root` 上，保证它们的背景仍能绘制。
+`setScale(scale)` 让工具提示匹配 GUI 的缩放（原版在 GUI 空间里绘制工具提示），`setHold(segments | null)` 在内容下方绘制分段的按住思索进度条——填充格带 `if-tooltip-hold-cell-filled`。`setAccent(on)` 通过 `data-accent="true"` 把边框切换到 `--if-ponder-accent`（可从 CSS 换主题），管理器的 `setPrompt(line)` 发布唯一由控件贡献的 Ponder 行。`TooltipOptions.fonts` 让工具提示文字使用与界面其余部分相同的字体栈。工具提示和手持物品都挂在 `document.body` 上、位于任何界面根之外，因此调色板同时声明在 `:root` 和 `.if-root` 上，保证它们的背景仍能绘制。
 
-控件通过 `TooltipManager` 走工具提示（每个 document 一个共享工具提示，每个元素一个注册）；`SlotBinding` 用 `() => menu.describe(slotId)` 注册每个槽位，手持物品由 `CursorLayer` 而不是绑定层镜像，因此多个界面共享一层。外层 `GuiLayer` 拥有缩放时传入 `getScale`。
+控件通过 `TooltipManager` 走工具提示（每个 document 一个共享工具提示，每个元素一个注册）；`SlotBinding` 用 `() => menu.describe(slotId)` 和 `{ scale: () => this.scale() }` 注册每个槽位，让工具提示在悬停时使用**所属界面**的缩放（关闭放大覆盖层后再悬停，不会继续沿用覆盖层的缩放）。手持物品由 `CursorLayer` 而不是绑定层镜像，因此多个界面共享一层。外层 `GuiLayer` 拥有缩放时传入 `getScale`。
 
 ## 界面文案
 
-库加到界面上的字符串不是硬编码的。`UiTextSpec` 是 `{ key, en, zh }`，`UI_TEXT` 保存内置表（`ponderHold` = `ponder.ui.hold_to_ponder`、`recipeBookFilterOn`/`Off`、`recipeBookPrevious`/`Next`、`destroyItem`），`uiText(locale, spec, values)` 返回带 `%s` 替换的 `translate` 组件：
+库加到界面上的字符串不是硬编码的。`UiTextSpec` 是 `{ key, en, zh }`，`UI_TEXT` 保存内置表（`ponderHold` = `ponder.ui.hold_to_ponder`、`recipeBookFilterOn`/`Off`、`recipeBookPrevious`/`Next`、`destroyItem` = `inventory.binSlot`），`uiText(locale, spec, values)` 返回带 `%s` 替换的 `translate` 组件：
 
 ```ts
 import { UI_TEXT, uiText } from '@itemframe/ui';

@@ -123,6 +123,10 @@ screens; a menu's default provider delegates to it.
 - `readOnly` blocks insertion only. Use `canTake` for slots that must not be
   drained either; `canPlace` and per-slot `maxStack` are honoured for every
   interaction. Reads (`get`, `held`, `snapshot`, `findSlots`) return copies.
+- `collectable: false` excludes a slot from the double-click collect scan only
+  (default `true`). `screenSlots()` sets it false for `result`/`output`, so a
+  double-click never pulls a virtual craft output; normal clicks, quick-move and
+  drags keep their own rules.
 - right-click on an output slot does a no-op instead of half-taking a craft; 
   craft-all stops when the recipe output changes.
 - no XP, offhand/armor auto-equip, recipe book or touch long-press.

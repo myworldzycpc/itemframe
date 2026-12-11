@@ -43,6 +43,21 @@ const resolver = new ModelResolver({ reader });
 const ir = await resolver.bakeItem({ id: 'minecraft:diamond_sword', count: 1 });
 ```
 
+Pass `knownModels` when the pack publishes a model index (the CLI writes
+`index/models.json`) to skip fallback candidates the pack does not contain
+instead of issuing a request/404 for each:
+
+```ts
+const knownModels = await reader.readJSON<string[]>('index/models.json');
+const resolver = new ModelResolver({
+  reader,
+  ...(Array.isArray(knownModels) && knownModels.length > 0 ? { knownModels } : {}),
+});
+```
+
+`createItemFrame()` does this automatically; packs without an index keep the old
+probing behaviour.
+
 ## Resolution order
 
 `resolveItem()` follows the same priority the vanilla client uses:
@@ -58,10 +73,16 @@ should show one wrong icon, not a blank page.
 
 Resolution *probes* several candidate ids per item (`items/`, `models/item/`,
 blockstates, `block/*_inventory`, bare sprites) and most of them miss by design,
-so those misses are quiet. `model/not-found` is emitted **once**, only when the
+so those misses are quiet — and with `knownModels` a candidate the index does not
+list is not probed at all. `model/not-found` is emitted **once**, only when the
 whole fallback chain has run out and the item has neither a model nor a sprite
 (the message names the item, not a candidate). A resolver used directly,
 `resolver.resolve()`, still reports a missing model id it was asked for.
+
+`minecraft:display_context` resolves to `'gui'` for icons, so an item definition
+that branches on hand-held vs slot rendering picks the GUI variant (a spear held
+in the hand is a different model). Hosts can override any dispatch property,
+including `display_context`, through `ItemModelContext.properties`.
 
 ## What is modelled
 
@@ -72,6 +93,7 @@ whole fallback chain has run out and the item has neither a model nor a sprite
 | Texture variables (`#all` → `#base` → `minecraft:block/stone`) | yes |
 | `display` per-context defaults and per-field merge | yes |
 | 1.21.4 item definitions: `model`, `range_dispatch`, `select`, `condition`, `composite`, `empty` | yes |
+| `select`/`range_dispatch` properties: `custom_model_data`, `damage`, `count`, `time`, `display_context` (→ `gui`), host overrides | yes |
 | Legacy `overrides` predicates (last match wins, like vanilla) | yes |
 | Blockstate `variants` and `multipart` | representative variant |
 | Tint sources (`grass`, `foliage`, `water`, `dyed`, `custom_model_data`, `constant`) | yes |

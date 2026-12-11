@@ -36,6 +36,18 @@ const resolver = new ModelResolver({ reader });
 const ir = await resolver.bakeItem({ id: 'minecraft:diamond_sword', count: 1 });
 ```
 
+当包发布了模型索引（CLI 会写 `index/models.json`）时，传入 `knownModels`，让回退探测跳过包中不存在的候选，而不是为每个候选发一次请求/404：
+
+```ts
+const knownModels = await reader.readJSON<string[]>('index/models.json');
+const resolver = new ModelResolver({
+  reader,
+  ...(Array.isArray(knownModels) && knownModels.length > 0 ? { knownModels } : {}),
+});
+```
+
+`createItemFrame()` 会自动这样做；没有索引的包保持旧的探测行为。
+
 ## 解析顺序
 
 `resolveItem()` 遵循与原版客户端相同的优先级：
@@ -48,7 +60,9 @@ const ir = await resolver.bakeItem({ id: 'minecraft:diamond_sword', count: 1 });
 
 每次失败都是诊断而不是异常：一个包损坏的 wiki 应该显示一个错误图标，而不是白屏。
 
-解析会为每个物品**探测**多个候选 id（`items/`、`models/item/`、方块状态、`block/*_inventory`、裸精灵图），其中大多数按设计就是缺失的，因此这些缺失不会报诊断。`model/not-found` 只在整条回退链都走完、物品既没有模型也没有精灵图时**发一次**（消息里是物品，而不是某个候选）。直接调用 `resolver.resolve()` 时，它请求的那个模型 id 缺失仍会报告。
+解析会为每个物品**探测**多个候选 id（`items/`、`models/item/`、方块状态、`block/*_inventory`、裸精灵图），其中大多数按设计就是缺失的，因此这些缺失不会报诊断——而有了 `knownModels` 之后，索引中没有列出的候选根本不会被探测。`model/not-found` 只在整条回退链都走完、物品既没有模型也没有精灵图时**发一次**（消息里是物品，而不是某个候选）。直接调用 `resolver.resolve()` 时，它请求的那个模型 id 缺失仍会报告。
+
+`minecraft:display_context` 对图标解析为 `'gui'`，因此按手持/槽位分支的物品定义会选择 GUI 变体（手里拿的长矛是另一个模型）。宿主可以通过 `ItemModelContext.properties` 覆盖任何 dispatch 属性，包括 `display_context`。
 
 ## 建模了什么
 
@@ -59,6 +73,7 @@ const ir = await resolver.bakeItem({ id: 'minecraft:diamond_sword', count: 1 });
 | 纹理变量（`#all` → `#base` → `minecraft:block/stone`） | 支持 |
 | `display` 的逐上下文默认值和逐字段合并 | 支持 |
 | 1.21.4 物品定义：`model`、`range_dispatch`、`select`、`condition`、`composite`、`empty` | 支持 |
+| `select`/`range_dispatch` 属性：`custom_model_data`、`damage`、`count`、`time`、`display_context`（→ `gui`）、宿主覆盖 | 支持 |
 | 旧式 `overrides` 谓词（最后的匹配胜出，与原版一致） | 支持 |
 | 方块状态 `variants` 和 `multipart` | 代表性变体 |
 | 染色来源（`grass`、`foliage`、`water`、`dyed`、`custom_model_data`、`constant`） | 支持 |

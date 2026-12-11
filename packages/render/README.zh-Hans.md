@@ -15,9 +15,10 @@ ModelIR --projectQuads()--> DrawList --renderToSurface()--> PixelSurface
                                      --buildCss3dScene()--> DOM matrix3d faces
 ```
 
-- `src/pipeline.ts` —— 显示变换、视图空间背面剔除、画家排序、front/side GUI 光照、染色解析。纯函数且确定性。
+- `src/pipeline.ts` —— 显示变换、视图空间背面剔除、画家排序、front/side GUI 光照、染色解析。着色按**编写时的**模型空间面朝向（`quad.face`）取，因此元素/方块状态旋转只移动几何、不改变亮度；剔除仍使用旋转后的法线。
+- `src/banner.ts` —— `BANNER_BASE_TEXTURE`、`BANNER_DYE_COLORS`、`bannerTextureAlias()`：逐颜色旗帜面在投影时别名到唯一的白色 `entity/banner_base` 图集并携带染料染色。
 - `src/surface/` —— 唯一的光栅化原语：`drawImage({ image, sourceRect, matrix, clip, shade, tint })`。`SoftwareSurface` 直接采样 RGBA（node/CLI/测试）；`Canvas2DSurface` 缓存着色+染色后的帧精灵，并使用 `clip`/`setTransform`。
-- `src/texture.ts` —— `TextureProvider`，作用于结构化的 `{ texture(id), textureMeta(id) }` 来源（`PackReader` 满足它）、`.png.mcmeta` 动画、基于 tick 的帧选择和 `interpolate` 混合。
+- `src/texture.ts` —— `TextureProvider`，作用于结构化的 `{ texture(id), textureMeta(id) }` 来源（`PackReader` 满足它）、`.png.mcmeta` 动画、基于 tick 的帧选择和 `interpolate` 混合。`.mcmeta` 只为纵向条带纹理（`height > width`）请求；方形纹理按定义是静态的，因此旧版每张静态纹理一次 404 的开销消失了。
 - `src/image/png.ts` —— 无依赖的 PNG 解码/编码，通过 `DecompressionStream` / `CompressionStream`（8 位，颜色类型 0/2/3/4/6，`tRNS`）。
 - `src/backends/canvas.ts` —— 在任意 `PixelSurface` 上执行 `DrawList`。
 - `src/backends/css3d.ts` —— 构建 `.if-css3d-model` 场景，每个四边形一个 `matrix3d` div，使用染色精灵 data URL 和 background-position 动画。

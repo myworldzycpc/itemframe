@@ -8,7 +8,7 @@
 
 ## 创造模式物品栏预设
 
-`createCreativeInventoryPreset(options)` 把原站的创造菜单重建为一个自包含控件：五上五下物品标签页的标签条、为**标签条**翻页的 NeoForge 风格翻页按钮、为**物品网格**翻页的右侧可拖动滚动条、生存/快捷栏槽位行、搜索框、持久标签页和销毁槽。
+`createCreativeInventoryPreset(options)` 把原站的创造菜单重建为一个自包含控件：五上五下物品标签页的标签条、为**标签条**翻页的 NeoForge 风格翻页按钮、按**整行**滚动物品网格的右侧可拖动滚动条、生存/快捷栏槽位行、带内阴影斜面的搜索框、持久标签页和销毁槽。可选的解锁模式加入原站的“只显示已有物品”过滤，并通过 `isUnlocked` 限制拾取。
 
 ```ts
 import { createCreativeInventoryPreset } from '@itemframe/presets';
@@ -16,10 +16,12 @@ import { createCreativeInventoryPreset } from '@itemframe/presets';
 const creative = createCreativeInventoryPreset({
   tabs: [
     { id: 'building_blocks', title: { text: 'Building Blocks' }, items: ['minecraft:stone'] },
-    { id: 'tools', title: { text: 'Tools' }, items: ['minecraft:diamond_pickaxe'] },
+    { id: 'tools', title: { text: 'Tools' }, icon: 'minecraft:iron_pickaxe', items: ['minecraft:diamond_pickaxe'] },
   ],
   environment: { createIcon, resolveImageUrl, locale },
   inventory: playerInventory,                 // 可选；共享堆叠和光标
+  unlockable: true,                           // 加入“只显示已有物品”开关
+  isUnlocked: (id) => unlockedItems.has(id),  // 解锁列表由宿主拥有
   onPick: (stack, action) => {
     if (action === 'take') playPickSound();   // 点击已经作用到光标上了
     else playDestroySound();
@@ -29,16 +31,19 @@ const creative = createCreativeInventoryPreset({
 document.body.append(creative.el);
 creative.fitTo(container);
 creative.menu.cursor.stack;                   // 玩家携带的东西
+creative.scrollByRows(1);                     // 按行滚动目录
 ```
 
 ### 选项
 
 | 选项 | 含义 |
 |---|---|
-| `tabs` | 按显示顺序排列的物品标签页（`CreativeTab`：`id`、`title`、`icon?`、`items`）；先填顶行，再填底行 |
+| `tabs` | 按显示顺序排列的物品标签页（`CreativeTab`：`id`、`title`、`icon?`、`items`）；先填顶行，再填底行。`icon` 优先于第一个物品 |
 | `environment` | `UiEnvironment`；`createIcon` 回退到文字占位，缺少 `resolveImageUrl` 表示没有精灵图 |
-| `mode` | `'all'`（默认，原版创造模式）或 `'unlocked'`（照常绘制，但只允许拾取 `isUnlocked` 的物品） |
-| `isUnlocked` | `mode: 'unlocked'` 的谓词；默认“一切已解锁” |
+| `mode` | 旧接口：`'all'`（默认）或 `'unlocked'`（照常绘制，但按 `isUnlocked` 限制拾取） |
+| `isUnlocked` | `(id) => boolean`，默认“一切已解锁”；仅在预设 `unlockable`（或旧接口 `mode: 'unlocked'`）时生效 |
+| `unlockable` | `true` 加入“只显示已有物品”复选框，并让 `isUnlocked` 拒绝的物品不可拾取；默认 `false`（原版创造模式） |
+| `columns` / `rows` | 物品网格形状；默认编写的 `9` / `5`。行数计算为 `ceil(itemCount / columns) - rows` |
 | `showPersistentTabs` | 要显示的持久标签页 id；默认除 `admin` 外的全部 |
 | `inventory` | 快捷栏行和生存物品栏标签页绑定的玩家 `InventoryState`；省略时预设拥有一个使用标准 `main.0…26` / `hotbar.0…8` id 的空状态 |
 | `onPick` | `(stack \| null, 'take' \| 'destroy') => void`，在目录或销毁槽动作已作用到光标后触发 |
@@ -46,6 +51,8 @@ creative.menu.cursor.stack;                   // 玩家携带的东西
 | `persistentTabs` | 整体替换四个内置持久标签页 |
 
 `inventory` 必须暴露标准的 `main.N` / `hotbar.N` id（玩家物品栏布局辅助函数会生成它们）；该物品栏没有定义的 id 只会渲染为永久空槽位。传入场景的状态，才能让这些行与其他界面共享堆叠**和光标**。
+
+`unlockable` / `showOnlyUnlocked` 状态是预设本地的，初始关闭：跨多次打开复用同一个预设的宿主应调用 `setShowOnlyUnlocked(false)`（或者重建预设，本来也会重置）。只传 `isUnlocked` 不会限制任何东西——`unlockable` 开关才是选项。
 
 ### 标签页数据
 
@@ -81,6 +88,10 @@ creative.menu.cursor.stack;                   // 玩家携带的东西
 | `model` | `CreativeInventoryModel`；可用 `tab`、`page`、`setTab`、`setPage`、`setQuery` |
 | `menu` | 决定每次点击含义的 `Menu`；用 `menu.cursor` 读取携带的堆叠 |
 | `inventory` | 快捷栏/生存行背后的玩家物品栏（传入时为宿主实例） |
+| `scrollRow` / `maxScrollRow` | 首个可见物品行（0 起）及其最大值；全部放得下时 `maxScrollRow` 为 0 |
+| `scrollByRows(rows)` | 按整行滚动；会夹紧，负数向上。切换标签页/查询时重置为 0 |
+| `showOnlyUnlocked` | “只显示已有物品”过滤生效时为 `true` |
+| `setShowOnlyUnlocked(on)` | 设置过滤（同步复选框；非 `unlockable` 时是空操作） |
 | `setScale(scale)` | 缩放整个控件；非法值被忽略 |
 | `fitTo(container, maxScale = 4)` | 适配 `195×216`，夹紧到 `0.5 … maxScale`；返回实际使用的缩放 |
 | `refresh()` | 从当前模型状态重绘（例如 `isUnlocked` 变化后） |
@@ -108,12 +119,33 @@ creative.menu.cursor.stack;                   // 玩家携带的东西
 ### 标签页
 
 - **物品标签页按条翻页。** 一次可见十个物品标签页；舞台上方的翻页按钮翻动标签条（`n / m` 标签，到两端时禁用），标签条本身不会被滚轮滚动。
-- **滚动条和滚轮翻动当前选中标签页的物品。** 滑块保持原生 12×15 尺寸；`renderScroller` 只在剩余的 97 px 内按比例改变 `top`，单页时使用 `scroller_disabled` 精灵，拖动/点击会把指针坐标映射回编写空间，因此任意缩放下都能工作。
+- **每个标签页绘制自己的 `icon`。** `CreativeTab.icon`（来自精选 `tabs[].icon`）优先于标签页的第一个目录物品；没有时回退到第一个物品。图标以一个槽位尺寸构建，并放在标签按钮内部。
 - **持久标签页是预设自带的界面装饰。** 四个内置标签页位于 `DEFAULT_PERSISTENT_TABS`：`hotbar`（顶行第 5 列）、`search`（顶行第 6 列）、`admin`（底行第 5 列）和 `inventory`（底行第 6 列）。标题是可翻译的（`itemframe.creative.*`，回退到原来的中文）。它们不参与翻页：只要被配置，就会在固定槽位中被布局（`display: block`）。`showPersistentTabs` 选择启用哪些；默认包含 `hotbar`、`search` 和 `inventory`，隐藏 `admin`——原站在 commit `79a6341` 中移除了管理员标签页。
-- **搜索标签页**显示搜索框（进入时聚焦，Escape 清空），并在一个由所有已提供标签页物品并集构成的合成目录上复用 `CreativeInventoryModel`，因此排序（前缀优先于子串）、分页和变更事件都是模型的，而不是第二套实现。
+- **搜索标签页**显示搜索框（进入时聚焦，Escape 清空），并在一个由所有已提供标签页物品并集构成的合成目录上复用 `CreativeInventoryModel`，因此排序（前缀优先于子串）、行窗口和变更事件都是模型的，而不是第二套实现。
 - **生存物品栏标签页**显示 `tab_inventory` 面板图集、27 个 `main.*` 槽位、始终可见的快捷栏行和销毁槽；标题为空，因为原版图集本身带有标题。
 - **“已保存的快捷栏”标签页**显示 `tab_items` 图集和始终可见的快捷栏行，隐藏网格和主物品栏层。它没有自己的已保存快捷栏数据源（见[尚存的缺口](#尚存的缺口)）。
 - **管理员标签页**被配置时，是 9×5 的空选择槽网格，滚动条为禁用状态；没有管理员物品池。
+- **销毁槽保持为空。** 原版图集已经画了 X，因此预设包装了图标环境，让对 `null` 绘制回退图的工厂也无法在槽里放入物品；点击它仍会丢弃携带的堆叠。
+
+### 逐行滚动
+
+物品网格按整行滚动，与原页面完全一致——没有物品翻页器。`scrollRow` 是首个可见行，网格从 `scrollRow * columns` 开始的窗口渲染。行数跟随当前视图的物品列表（活动标签页、搜索并集或仅已解锁过滤）：
+
+```
+maxScrollRow = max(0, ceil(itemCount / columns) - rows)
+```
+
+因此最后一行不完整时也能到达，滚轮/滚动条会在两端夹紧。API 是 `scrollByRows(n)`（滚轮每格滚一行）；切换标签页或查询会把行重置为 0。滚动条滑块保持原生 12×15 尺寸：只有 `--if-scroller-top` 在滑块未占用的 97 px 内移动，`maxScrollRow` 为 0 时使用 `scroller_disabled`。`columns`/`rows` 让使用不同面板图集形状的宿主也能保持计算正确。
+
+### 解锁模式
+
+`unlockable: true` 复刻原页面的“只显示已有物品”过滤。解锁列表由宿主通过 `isUnlocked(id)` 提供；预设会：
+
+- 给谓词拒绝的物品加上变暗的 `__lock` 覆盖层（`data-locked="true"`、`is-locked`），并拒绝它们在所有拾取路径上的操作（左键、右键、中键、Shift 和数字键）；
+- 在界面装饰中加入复选框（标题左侧；搜索标签页上移到搜索框旁），勾选后把锁定物品整个从网格中隐藏；
+- 过滤变化时把行重置为 0，并通过 `showOnlyUnlocked` / `setShowOnlyUnlocked` 报告状态（后者同步复选框，非 unlockable 时是空操作）。
+
+`unlockable` 为 false 时从不查询 `isUnlocked`；旧接口 `mode: 'unlocked'` 隐含同样的拾取限制（但没有复选框）。
 
 ### 点击语义
 
@@ -131,6 +163,8 @@ creative.menu.cursor.stack;                   // 玩家携带的东西
 | 任意 | 点击销毁槽 | 丢弃携带的堆叠 |
 
 目录永远不会被消耗。`onPick` 在点击**已经作用之后**触发：拾取为 `'take'`，销毁为 `'destroy'`；宿主用它播放音效、做分析，以及自己镜像光标。
+
+`unlockable` 开启时，显示锁定物品的选择槽是惰性的：所有拾取路径（左键、右键、中键、Shift、数字键）都会被拒绝，直到 `isUnlocked` 接受该物品。双击绑定的生存/快捷栏槽位会像原版一样收集匹配的玩家堆叠；虚拟结果/输出槽位被排除在扫描之外，选择槽也不是物品栏槽位，因此不会凭空生成任何东西。
 
 ### 按标签页的快速移动
 
@@ -157,6 +191,7 @@ Shift 点击行为取决于当前标签页，这正是 `Menu.setQuickMove` 存�
 - **没有管理员物品池。** 管理员标签页被显示时，是一个空的 9×5 选择槽网格。
 - **预设本身不镜像光标。** 预设把拾取作用到 `menu.cursor` 并通过 `onPick` 报告，但不绘制手持物品层。想要原版手持物品的宿主，为同一个光标挂上 document 的 `CursorLayer`（或使用 `SlotBinding`）；`onPick` 仍然是给自绘宿主的钩子。
 - **生存行有多满，取决于你给的物品栏。** 不传 `inventory` 时预设拥有一个空状态，因此这些行一开始是空的。
+- **解锁列表是宿主数据。** 预设中没有持久化的解锁存储；`isUnlocked` 是你拥有的谓词，而仅显示过滤是预设本地的会话状态。
 - 管理员图标是 `barrier`，因为原版的 `command_block` 不在 26.4 物品目录里。
 
 ## 配方书预设
@@ -200,7 +235,7 @@ const book = createRecipeBookPreset({
 | `columns` / `rows` | `5` / `4` | 可见网格；更大的网格保留编写原点与 25 px 间距，会溢出 147 px 的画面 |
 | `tags` | `index.tags` | 用于原料匹配和预设放置策略的标签展开 |
 | `filter` | 无 | 在分页之前应用的额外谓词 |
-| `canCraft` | 恒为 `true` | 驱动仅可合成开关和槽位边框；不传时每个配方都算可合成 |
+| `canCraft` | 恒为 `true` | 驱动仅可合成开关、槽位边框和不可合成虚影；不传时每个配方都算可合成 |
 | `onFill(recipe)` | 无 | 放置回调：`'host'` 模式每次点击都调用，`'preset'` 模式每个成功周期调用一次 |
 | `showCounts` | `false` | 在配方图标上绘制结果数量角标；原版书只显示图标，所以这是可选项 |
 | `placement` | 提供 `inventory` 和至少一个 `gridSlots` id 时 `'preset'`，否则 `'host'` | 由谁应用放置策略，见下 |
@@ -212,7 +247,7 @@ const book = createRecipeBookPreset({
 | `scale` | `environment.scale ?? 1` | 初始统一缩放 |
 | `tabs` | `DEFAULT_RECIPE_BOOK_TABS` | 五个分类标签页，通过 `itemframe.recipe_book.category.*` 键命名；保持五个，标签条放不下更多 |
 
-书的文案通过 [`uiText`](ui.md#界面文案i18n) 本地化：过滤和翻页字符串来自库的 `UI_TEXT` 表，书名和搜索框来自它自己的 `itemframe.recipe_book.*` 规格，五个默认标签页名来自 `itemframe.recipe_book.category.*`（英文/中文回退；资源包可以覆盖任意键）。宿主传入自己的 `tabs` 时可以直接给纯文本标签，此时会原样使用。
+书的文案通过 [`uiText`](ui.md#界面文案i18n) 本地化：过滤和翻页字符串来自库的 `UI_TEXT` 表，书名、搜索框和多配方数量行来自它自己的 `itemframe.recipe_book.*` 规格，另加原版 `gui.recipebook.moreRecipes` 提示，五个默认标签页名来自 `itemframe.recipe_book.category.*`（英文/中文回退；资源包可以覆盖任意键）。宿主传入自己的 `tabs` 时可以直接给纯文本标签，此时会原样使用。
 
 ### 返回值
 
@@ -250,7 +285,8 @@ const book = createRecipeBookPreset({
 - **搜索。** 通过模型（`setQuery`）在配方 id、组、分类以及输出/副产物 id 上过滤。
 - **仅可合成开关。** 调用 `model.setFilter`（清空缓存、回到第 0 页并重新分页），并切换 `filter_enabled` / `filter_disabled`（熔炉/烟熏炉站点用 `furnace_filter_*` 变体）。悬停时使用 26.4 的 `filter_enabled_highlighted` / `filter_disabled_highlighted` 精灵，资源包缺少它们时回退到 `brightness(1.12)` 滤镜。它根据 `canCraft` 为每个配方显示绿色对勾 / 灰色叉的槽位边框。
 - **翻页器。** 标签为 `page+1 / maxPage+1`；到两端时箭头隐藏，单页时标签隐藏。悬停切换为 `page_forward_highlighted` / `page_backward_highlighted`，同样带亮度回退。
-- **所有工具提示都走 document 的 `TooltipManager`。** 标签名、上一页/下一页按钮、仅可合成开关、配方格子（物品名 + 数量）和备选配方选项都向共享管理器注册提供者，因此它们画出的框与物品槽位一致，而不是第二个私有工具提示。
+- **所有工具提示都走 document 的 `TooltipManager`。** 标签名、上一页/下一页按钮、仅可合成开关、配方格子和备选配方选项都向共享管理器注册提供者，因此它们画出的框与物品槽位一致，而不是第二个私有工具提示。由多个配方产出的结果会多出两行 lore：灰色 `itemframe.recipe_book.recipe_count`（`共 X 个配方`）和白色 `gui.recipebook.moreRecipes` 提示。单配方结果两行都不显示。备选配方弹窗的选项描述同一个结果，也带同样两行。
+- **不可合成的配方变虚影。** 仅可合成过滤关闭时，`canCraft` 为 `false` 的格子仍然可见，但会带上静态的 `__recipe-uncraftable` 类（`data-craftable="false"`）：样式表把它变暗（`opacity` + `grayscale`），与原页面褪色的配方一致。它仍然是按钮——点击会执行放置，材料不足时放置可能合理地失败。开启仅可合成过滤时它们会被直接隐藏，而不是变虚影。
 - **点击即放置。** 左键选中配方（预设调用 `model.select`），然后要么调用 `onFill(recipe)`（宿主放置），要么执行放置策略（预设放置）。**没有长按手势**，也没有思索计时器：按住指针不会发生任何事，点击立即放置。解释配方是宿主的职责（例如打开 `InstructionPlayer`）。
 - **数量角标是可选项。** `showCounts: false`（默认）时配方格子只显示结果图标，与原页面完全一致；格子工具提示仍会报告堆叠数量。`showCounts: true` 会添加 `__recipe-count` 角标，其他行为不变。
 - **备选配方弹窗。** 右键配方会列出所有产出相同结果的配方，可合成的在前，每个都是 24×24 按钮。每个按钮是一个 **3×3 原料网格预览**：有序配方裁剪到非空包围盒，并且只在小于网格一半时居中（因此 2×2 靠左上，与原版一致）；无序/烹饪配方按顺序摆放原料，每个原料画一个迷你图标。按钮背景是 `crafting_overlay` 精灵，烹饪变体用 `furnace_overlay`（资源包缺少时用灰色平面）。弹窗被夹紧在面板内，可用时使用 `overlay_recipe` 九宫格边框，并拥有自己的图标和工具提示注册，直到关闭（选择变体、点击外部、Escape 或下一次渲染）。
@@ -302,8 +338,10 @@ import '@itemframe/presets/style.css';
 
 | 块 | 部件 |
 |---|---|
-| `.if-preset-creative` | `__layer`、`__shell`、`__pager`、`__page-label`、`__page-button`、`__stage`、`__panel`、`__title`、`__search`、`__grid`、`__main`、`__hotbar`、`__tab`、`__tab-icon`、`__scroller`、`__scroller-handle`、`__slot`、`__slot-highlight`、`__lock`、`__destroy` |
-| `.if-preset-recipe-book` | `__book`、`__background`、`__icon-fallback`、`__tabs`、`__tab`、`__tab-icon`、`__search`、`__filter`、`__grid`、`__recipe`、`__recipe-icon`、`__recipe-count`、`__pager`、`__page-button`、`__page-label`、`__alternatives`、`__alternatives-option`、`__alternatives-grid`、`__alternatives-cell` |
+| `.if-preset-creative` | `__layer`、`__shell`、`__pager`、`__page-label`、`__page-button`、`__stage`、`__panel`、`__title`、`__search`、`__grid`、`__main`、`__hotbar`、`__tab`、`__tab-icon`、`__scroller`、`__scroller-handle`、`__slot`、`__slot-highlight`、`__lock`、`__destroy`、`__only-toggle`、`__only-label`、`__only-input` |
+| `.if-preset-recipe-book` | `__book`、`__background`、`__icon-fallback`、`__tabs`、`__tab`、`__tab-icon`、`__search`、`__filter`、`__grid`、`__recipe`、`__recipe-icon`、`__recipe-count`、`__recipe-uncraftable`、`__pager`、`__page-button`、`__page-label`、`__alternatives`、`__alternatives-option`、`__alternatives-grid`、`__alternatives-cell` |
+
+创造栏搜索框的凹陷斜面是静态 `box-shadow: inset …` 规则（`:focus` 时更强），不是内联样式，因此宿主可以移除或换主题。解锁复选框/开关同样由 CSS 定尺寸和定位（`data-mode` 把它移到搜索框旁），JS 只拥有 `checked` / `data-visible` 状态。
 
 两个根节点还带有共享的 `.if-preset` 标记类；配方书设置 `data-preset="recipe-book"`，创造栏根节点是 `.if-preset-creative`。创造栏的部件规则是两级类（`.if-preset-creative .if-preset-creative__panel`），因此能压过共享 UI 样式表的单类规则；配方书部件则是各自块内唯一命名的单类元素。
 

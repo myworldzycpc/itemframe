@@ -57,14 +57,26 @@ viewport, zoom? }`; a host wanting a turntable supplies its own matrix.
 camera, keeping layer order from `depth` = layer index, applying `flatTint`),
 culls backfaces, projects corners, shades, and painter-sorts. Culling happens in
 view space: keep a quad when `applyMat3(camera.matrix, quad.normal)[2] > 1e-9`.
-Shading: `flatShaded` quads, or a model with `shade: false`, get `1`;
-`gui_light: "front"` uses `0.4 + 0.6 * clamp(normal.z, 0, 1)` on the view-space
-normal, so a face pointing at the viewer is full-bright and silhouette faces stay
-at 0.4; `gui_light: "side"` uses baked `FACE_SHADE` (`up = 1`,
-`down/north/south = 0.4`, `east/west = 0.7`), the GUI-light values from vanilla
-item rendering, not world lighting. The painter sort is ascending `depth` (far
-first), ties broken by element index, so repeated calls deep-equal and snapshot
-tests are stable.
+
+Shading uses the **authored model-space face direction**, not the rotation-moved
+normal: an `elements[].rotation` or a blockstate rotation moves geometry but must
+never make a top face render as a side face. `flatShaded` quads, or a model with
+`shade: false`, get `1`; `gui_light: "side"` uses the `FACE_SHADE` table keyed by
+`quad.face` (`up = 1`, `down/north/south = 0.4`, `east/west = 0.7`), the GUI-light
+values from vanilla item rendering, not world lighting. `gui_light: "front"` dots
+the authored face normal against the viewer direction rotated *into* model space
+(`0.4 + 0.6 * clamp(dot, 0, 1)`), so an unrotated element matches the old
+view-space formula and a rotated one keeps the same brightness. The painter sort
+is ascending `depth` (far first), ties broken by element index, so repeated calls
+deep-equal and snapshot tests are stable.
+
+Per-colour banner faces are aliased during projection: the entity-model overlay
+references `entity/banner/<colour>`, but vanilla ships one white
+`entity/banner_base` sheet that is tinted with the dye colour. The draw-list entry
+therefore points at `BANNER_BASE_TEXTURE` and carries the `BANNER_DYE_COLORS`
+value as its `tint`, which every backend applies to the same texels. The exported
+helpers are `BANNER_BASE_TEXTURE`, `BANNER_DYE_COLORS` and
+`bannerTextureAlias(id)` (`{ texture, tint } | null`).
 
 The result is a `DrawList`: `kind` (`'model' | 'flat'`), `viewport`, `projection`
 (device pixels per block unit), `transform` (`matrix`, `scale`, `translation`)
@@ -145,6 +157,15 @@ Methods: `load(id)` (promise-cached, `null` on failure), `loadAll(ids)`,
 `peek(id)` (never loads), `invalidate(id)`, `size`, `isDisposed` and `dispose()`,
 which revokes every object URL and drops the cache; evictions do the same.
 Diagnostic codes: `texture/not-found`, `texture/read-error`, `texture/decode-error`, `texture/meta-error`.
+
+`.png.mcmeta` is requested **only for strip-shaped textures** (`height > width`
+after decoding), because an animated sheet is a vertical strip of square frames; a
+square texture is static by definition and has nothing for the metadata to
+describe. This removes the one-404-per-static-texture cost older builds paid, but
+it also means a static texture with an unusual non-square shape is treated as
+frames — that is the same rule vanilla's animation loader uses. `texture/meta-error`
+still fires if a strip's `.mcmeta` is unreadable; a missing `.mcmeta` simply
+leaves the texture non-animated.
 
 ### Animation
 

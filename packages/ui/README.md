@@ -73,8 +73,11 @@ slot.tooltip();
 `ScreenView` builds these for you, or takes a `widgetFactory`; its
 `widgetFor(slotId)` reads one back, and `tooltipFor` provides the tooltip
 provider. `options.ponderable` (and `setPonderable(provider)`) opts a slot in or
-out of the Ponder prompt regardless of the item registry. See the slots section
-of `docs/en/ui.md` for the full surface.
+out of the Ponder prompt regardless of the item registry. A slot created empty
+starts with a placeholder (or the factory's `null` icon); the first real stack
+swaps it for a host icon and later `setStack` calls reuse that icon, which is what
+makes a recycled scrolling grid show real item art. See the slots section of
+`docs/en/ui.md` for the full surface.
 
 ## A screen is data
 
@@ -131,9 +134,11 @@ texture, direction: 'right' | 'up' }`, a cropped-sprite bar like the furnace
 flame and cook arrow. Update it with `view.setProgress(id, 0..1)` (clamped,
 non-finite → 0) and read it with `view.progress(id)`; `view.widget(id)` returns
 the element. `setProgress` writes `--if-progress`, `direction` becomes
-`data-direction`, and the stylesheet crops the visible slice (for `up`, anchored
-to the bottom) — the authored box is never resized and the sprite is never
-stretched, which is how vanilla draws these.
+`data-direction`, and the stylesheet clips the **full sprite** with
+`clip-path: inset(...)` — `right` removes the right part, `up` reveals it from the
+bottom — so the authored box never resizes and the art is never stretched. Hosts
+may still drive `--if-progress` (0..1) on the widget themselves; the stylesheet
+consumes the variable.
 
 ## Input binding
 
@@ -203,12 +208,16 @@ matter how many bindings are mounted:
 `TooltipController` is one element per document that is moved and refilled, not
 one per slot: fast pointer movement otherwise creates DOM churn and orphan nodes
 when a screen unmounts. Content order mirrors vanilla: custom name or item name,
-then id/count, durability, lore, then host-provided extra lines.
+the optional id/count line, durability, lore, then host-provided extra lines. The
+id/count line is off by default — pass `showItemId: true` for the wiki/debug case;
+a widget can still add its own lines through `extraLines` or the manager's
+`setPrompt`/`setExtraLines`.
 
 `setScale(scale)` matches the tooltip to the GUI's scale (vanilla draws tooltips
 in GUI space), and `setHold(segments | null)` paints the segmented hold-to-ponder
-bar under the content. `setAccent(on)` switches the frame to `--if-ponder-accent`
-via `data-accent="true"` (themeable from CSS), and the manager's `setPrompt(line)`
+bar under the content — filled cells carry `if-tooltip-hold-cell-filled`.
+`setAccent(on)` switches the frame to `--if-ponder-accent` via
+`data-accent="true"` (themeable from CSS), and the manager's `setPrompt(line)`
 publishes the single widget-contributed Ponder line. `TooltipOptions.fonts` gives
 tooltip text the same font stack as the rest of the UI. Both the tooltip and the
 held item are appended to `document.body`, outside any screen root, so the palette
@@ -216,17 +225,19 @@ is declared on `:root` as well as `.if-root` to keep their backgrounds painted.
 
 Widgets go through `TooltipManager` (one shared tooltip per document, one
 registration per element); `SlotBinding` registers every slot with
-`() => menu.describe(slotId)`, and the held item is mirrored by `CursorLayer`
-rather than by the binding, so several screens share one layer. Pass `getScale`
-when an outer `GuiLayer` owns the scale.
+`() => menu.describe(slotId)` and `{ scale: () => this.scale() }`, so the tooltip
+uses the **owning screen's** scale at hover time (a hover after closing a zoomed
+overlay is not left at the overlay's scale). The held item is mirrored by
+`CursorLayer` rather than by the binding, so several screens share one layer. Pass
+`getScale` when an outer `GuiLayer` owns the scale.
 
 ## UI text
 
 Strings the library adds to a screen are not hard-coded. `UiTextSpec` is
 `{ key, en, zh }`, `UI_TEXT` holds the built-in table (`ponderHold` =
 `ponder.ui.hold_to_ponder`, `recipeBookFilterOn`/`Off`, `recipeBookPrevious`/`Next`,
-`destroyItem`), and `uiText(locale, spec, values)` returns a `translate`
-component with `%s` substitution:
+`destroyItem` = `inventory.binSlot`), and `uiText(locale, spec, values)` returns a
+`translate` component with `%s` substitution:
 
 ```ts
 import { UI_TEXT, uiText } from '@itemframe/ui';

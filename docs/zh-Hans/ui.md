@@ -82,7 +82,7 @@ const view = new ScreenView({
 
 ### 进度挂件（progress）
 
-`progress` 挂件是一条裁剪精灵进度条——内置使用者是熔炉火焰和烹饪箭头。原版是**裁剪**这些精灵而不是拉伸它们，因此编写的框保持不变，只有可见的那一片在变。填充量是 CSS 变量，而不是 JS 写入的 width/height：`setProgress` 写入 `--if-progress`（`0…1`，无单位），挂件带有 `data-direction`，由样式表计算可见切片——`right` 用 `width: calc(var(--if-progress, 0) * var(--if-w, 16px))`，`up` 用 `height: calc(var(--if-progress, 0) * var(--if-h, 16px))` 并配合 `background-position: 0 100%`。修改编写的 `--if-w`/`--if-h` 仍然会移动这个框；精灵是裁剪，绝不缩放。
+`progress` 挂件是一条裁剪精灵进度条——内置使用者是熔炉火焰和烹饪箭头。原版是**裁剪**这些精灵而不是拉伸它们，因此编写的框始终保持原尺寸，只有可见的那一片在变：样式表对整张精灵应用 `clip-path: inset(...)`。填充量仍然是 CSS 变量，而不是 JS 写入的 width/height：`setProgress` 写入 `--if-progress`（`0…1`，无单位），挂件带有 `data-direction`。`right` 从右侧裁掉精灵（`inset(0 calc((1 - progress) * 100%) 0 0)`）；`up` 从底部向上显露（`inset(calc((1 - progress) * 100%) 0 0 0)`），这正是熔炉火焰燃烧的方向。因为裁剪从不旋转或缩放位图，火焰不会再飘出它的框，箭头也不会看起来被拉伸。自行驱动变量的宿主仍可以在挂件元素上设置 `--if-progress`（`0…1`），样式表规则会消费它。
 
 ```ts
 import type { ScreenDefinition } from '@itemframe/ui';
@@ -100,16 +100,16 @@ const definition: ScreenDefinition = {
 };
 
 const view = new ScreenView({ definition, environment });
-view.setProgress('kiln.lit', 0.5);   // 半团火焰，锚定在底部
+view.setProgress('kiln.lit', 0.5);   // 火焰精灵的下半部分可见
 view.progress('kiln.cook');          // 0（初始值；未知 id 返回 null）
 ```
 
 | 字段 | 含义 |
 |---|---|
 | `id` | `setProgress` / `progress` / `widget` 查找用 |
-| `x`、`y`、`width`、`height` | 编写的框；精灵按这个尺寸绘制 |
+| `x`、`y`、`width`、`height` | 编写的框；精灵按这个尺寸绘制并被裁剪 |
 | `texture` | 通过 `resolveImageUrl` 解析的精灵 id；缺失时产生 `ui/missing-background` |
-| `direction` | 写入 `data-direction`：`'up'` 从底部生长（可见高度为 `--if-progress × height`，锚定底部）；`'right'` 从左侧生长（可见宽度为 `--if-progress × width`） |
+| `direction` | 写入 `data-direction`：`'up'` 从底部显露精灵（下方 `progress × height` 的部分）；`'right'` 从左侧显露（左侧 `progress × width`） |
 
 `setProgress(id, value)` 会夹紧：`value` 被强制到 `0…1`，非有限值变为 `0`，因此帧间隔一次跳过多个 tick 的宿主会显示满/空，而不是弹回上一次的界内值。未知 id 是无操作。精灵纹理加载完成后会重新应用这个值，因此第一帧里设置的进度不会丢失。`progress(id)` 返回保存的比例，未知 id 返回 `null`。`createFurnacePreset` 在每次 `tick` 时用 `burnTime / burnTotal` 驱动 `furnace.lit`、用 `cookProgress / cookTotal` 驱动 `furnace.cook`。
 
@@ -149,6 +149,8 @@ slot.tooltip();                  // SlotTooltip | null
 | `dispose()` | 停止绘制并移除元素 |
 
 子类 `ItemPickerSlotWidget` 增加 `setItem(stack)` / `getItemId()` 用于目录（“假物品”）；`DestroyItemSlotWidget` 渲染一个空槽位，其工具提示是销毁说明。两者都没有点击处理器：界面把指针事件交给它的菜单，语义就在那里。
+
+空槽位初始使用轻量占位图标（物品 id 的首字母，或宿主工厂对 `null` 返回的内容）。第一次拿到真实堆叠时，它会换成由宿主 `createIcon` 工厂基于该堆叠构建的图标；之后的 `setStack` 复用这个图标。这正是回收式滚动网格（创造模式目录）在首次绘制后能显示真实物品图、而不是占位图标的原因。该标记是 `SlotWidget` 内部状态：从不接收堆叠的槽位会保留工厂为 `null` 画出的内容，因此创造模式预设包装了自己的 environment，让销毁槽保持视觉为空。
 
 ## 组合多个界面：GuiLayer
 
@@ -322,7 +324,9 @@ attachment.dispose();       // 释放这个绑定的声明
 import { TooltipManager } from '@itemframe/ui';
 
 const tooltips = TooltipManager.for(document, locale, environment);
-const registration = tooltips.register(slotEl, () => menu.describe('destroy'));
+const registration = tooltips.register(slotEl, () => menu.describe('destroy'), {
+  scale: () => layer.scale,     // 每次悬停读取，不在注册时缓存
+});
 
 tooltips.setScale(2);       // 匹配 GUI 缩放
 tooltips.hide();            // 例如按 Escape 时
@@ -332,7 +336,7 @@ registration.dispose();     // 注销
 | 成员 | 含义 |
 |---|---|
 | `for(document, locale?, environment?)` | 某个 document 的共享实例；首次调用的 `locale`/`environment`（字体）生效，后续调用返回同一个 |
-| `register(el, provider)` | 悬停/聚焦注册；返回 `{ dispose() }`，因为控件会随标签页切换创建和销毁 |
+| `register(el, provider, { scale? })` | 悬停/聚焦注册；`scale` 是每次悬停时读取的 `() => number`，让工具提示使用**所属界面**的当前缩放；返回 `{ dispose() }`，因为控件会随标签页切换创建和销毁 |
 | `unregister(el)` | 注销一个注册（幂等） |
 | `setScale(scale)` | 让工具提示跟随活动 GUI 缩放 |
 | `setCarrying(carrying)` | 告知管理器光标上正携带堆叠：物品工具提示隐藏，槽位描述保留 |
@@ -341,18 +345,20 @@ registration.dispose();     // 注销
 | `hide()` | 立即隐藏 |
 | `dispose()` | 忘掉所有注册，释放控制器和元素 |
 
-注册的提供者返回 `SlotTooltip`（`{ stack, description? }`）。管理器先画物品工具提示，再追加控件自己的描述行，因此销毁槽在**玩家携带物品时**仍能解释自己——如果只是普通的按堆叠工具提示，携带的物品会把它盖住。描述在 locale 认识时是本地化键，否则使用内置回退表（`destroy` → 销毁物品）。因为只有一个控制器，悬停第二个槽位会复用同一个元素，而不是叠出第二个工具提示；控件在创建时注册、释放时注销，因此过期元素无法让工具提示继续存在。
+注册的提供者返回 `SlotTooltip`（`{ stack, description? }`）。管理器先画物品工具提示，再追加控件自己的描述行，因此销毁槽在**玩家携带物品时**仍能解释自己——如果只是普通的按堆叠工具提示，携带的物品会把它盖住。描述在 locale 认识时是本地化键；内置销毁描述使用原版的 `inventory.binSlot` 键及其本地化文案（`Destroy Item` / `摧毁物品`）。因为只有一个控制器，悬停第二个槽位会复用同一个元素，而不是叠出第二个工具提示；控件在创建时注册、释放时注销，因此过期元素无法让工具提示继续存在。
+
+缩放在悬停时从注册信息读取，而不是在控件创建时缓存：一个页面上不同缩放的多个界面共享同一个工具提示，关闭放大覆盖层后再悬停槽位不能继续沿用覆盖层的缩放。`SlotBinding` 传入 `{ scale: () => this.scale() }`，它跟随 `SlotBindingOptions.getScale`（放进 `GuiLayer` 的预设就是该图层的缩放）。
 
 Ponder 提示就是这些由控件贡献的附加行之一：`setPrompt` 发布它，`setHold` 把它换成进度条，因此两者都与物品工具提示出现在同一个框里。附加行是控制器内容键的一部分，所以同一堆叠被悬停时提示变化只会重绘一次，不会累积重复行。
 
 ## TooltipController
 
-每个 document 一个控制器：单个元素被移动和重填，而不是每个槽位一个工具提示。内容顺序与原版一致：自定义名称或物品名称、id/数量行、耐久、lore，然后是宿主提供的额外行。
+每个 document 一个控制器：单个元素被移动和重填，而不是每个槽位一个工具提示。内容顺序与原版一致：自定义名称或物品名称、可选的 id/数量行、耐久、lore，然后是宿主提供的额外行。id/数量行**默认关闭**（真正的工具提示显示名称，而不是 `minecraft:black_dye`）；传 `showItemId: true` 才会显示。
 
 ```ts
 import { TooltipController, HoldPonder } from '@itemframe/ui';
 
-const tooltip = new TooltipController({ locale, extraLines: (stack) => [{ text: stack.id }] });
+const tooltip = new TooltipController({ locale, showItemId: false });
 
 const hold = new HoldPonder(recipeButton, { holdMs: 1000, segments: 40 });
 hold.events.on('progress', ({ segments }) => tooltip.setHold(segments));
@@ -367,7 +373,7 @@ tooltip.hide();
 
 | 成员 | 含义 |
 |---|---|
-| `show(stack, { x, y })` | 渲染并定位；对同一堆叠幂等，因此 `pointermove` 保持廉价 |
+| `show(stack, { x, y })` | 渲染并定位；对相同内容幂等，因此 `pointermove` 保持廉价 |
 | `showContent(title, lines, { x, y })` | 任意组件（搜索结果、思索文字） |
 | `move({ x, y })` / `hide()` / `isVisible` | 重新定位 / 隐藏 / 查询可见性 |
 | `setScale(scale)` | 缩放整个工具提示；非有限/`<= 0` 变为 `1` |
@@ -382,13 +388,14 @@ tooltip.hide();
 | `locale` | 物品名称和 `translatable` 内容的翻译 |
 | `fonts` | 工具提示文字的 `FontStack`；默认原版字体对（见[字体](#字体)） |
 | `iconFactory` | 设置 `showIcons` 时内联绘制物品图标 |
-| `extraLines` | `(stack) => TextComponent[]`，追加到每个工具提示（例如 id） |
+| `extraLines` | `(stack) => TextComponent[]`，追加到每个工具提示（宿主内容，例如 wiki 注记） |
 | `maxWidth` | 最大宽度（CSS 像素），默认 `240` |
 | `showIcons` | 以 16 px 内联绘制物品图标 |
+| `showItemId` | 在名称下绘制原始 `id` / `id × count` 行；默认 `false` |
 
 `setScale` 存在的原因是原版在 GUI 空间里绘制工具提示：4× 时文字真的会大四倍，而 64 px 槽位图标旁一个固定的 10 px 标签看起来就像 bug。`SlotBinding` 在悬停时按有效缩放调用它。控制器把 `--if-tooltip-x` / `--if-tooltip-y` / `--if-tooltip-scale` 写到 fixed 定位的元素上；`move()` 和 `setScale()` 从不自己写 `left`/`top`/`transform`，因此宿主可以用一条规则平移或缩放工具提示。可见性是 `data-visible`（`"false"` 时隐藏），同样不是内联 `display` 声明。
 
-`setHold` 接收 `HoldPonder` 给出的 `HoldPonderSegment[]`（或任意 `{ index, filled }[]`），绘制一行 flex 格子；已填充的段会带上 `filled` 类。它放在工具提示上而不是单独元素，是因为它必须跟随与文字相同的锚点；是否显示由宿主决定。`setAccent(true)` 在工具提示元素上设置 `data-accent="true"`，样式表用 `--if-ponder-accent`（默认 `#b06cff`）绘制边框，因此主题只要声明该变量就能重设 Ponder 状态的颜色。
+`setHold` 接收 `HoldPonderSegment[]`——即 `HoldPonder` 报告的 `{ index, filled }` 条目——绘制一行 flex 格子；已填充的段会带上 `if-tooltip-hold-cell-filled` 类，由样式表决定点亮的颜色。它放在工具提示上而不是单独元素，是因为它必须跟随与文字相同的锚点；是否显示由宿主决定。`setAccent(true)` 在工具提示元素上设置 `data-accent="true"`，样式表用 `--if-ponder-accent`（默认 `#b06cff`）绘制边框，因此主题只要声明该变量就能重设 Ponder 状态的颜色。
 
 工具提示和手持层都挂在 `document.body` 上，位于任何界面根之外。因此它们的调色板变量来自 `--if-*` 的 `:root` 副本（以及它们携带的 `if-root` 类），这就是为什么在没有 `.if-screen` 祖先可继承时，工具提示仍然有背景。
 
@@ -528,11 +535,11 @@ uiText(locale, UI_TEXT.ponderHold, ['W']);
 | `ponderHold` | `ponder.ui.hold_to_ponder` | `Hold [%s] to ponder` |
 | `recipeBookFilterOn` / `Off` | `itemframe.recipe_book.filter_on` / `filter_off` | `Showing craftable recipes only` / `Showing every recipe` |
 | `recipeBookPrevious` / `Next` | `itemframe.recipe_book.previous_page` / `next_page` | `Previous page` / `Next page` |
-| `destroyItem` | `itemframe.slot.destroy` | `Click to destroy` |
+| `destroyItem` | `inventory.binSlot`（原版销毁槽键） | `Destroy Item`（中文：`摧毁物品`） |
 
 `uiText(locale, spec, values)` 返回一个 `translate` 组件，携带键、`%s` 替换值和与语言匹配的回退。解析顺序是**先查用户包翻译**，再按语言回退（`zh_*` → 中文，其他 → 英文）。要覆盖某个字符串，只需在包的 lang 文件里定义对应键——无需改代码——或者给自己宿主的文案调用 `uiText` 并传入自己的 `{ key, en, zh }`。Ponder 提示和配方书界面装饰通过 `textElement` / `plainTextOf` 渲染，因此用户包的键会生效；销毁槽的工具提示描述目前直接使用内置回退。
 
-配方书自己的界面装饰还加入 `itemframe.recipe_book.*` 规格（标题、搜索占位符/标签、备选配方提示），标签页名使用 `itemframe.recipe_book.category.*` 键，因此整个面板都是可翻译的。
+配方书自己的界面装饰还加入 `itemframe.recipe_book.*` 规格（标题、搜索占位符/标签、多配方数量行）以及原版 `gui.recipebook.moreRecipes` 提示，标签页名使用 `itemframe.recipe_book.category.*` 键，因此整个面板都是可翻译的。多配方工具提示是合成显示堆叠上的两行 lore：灰色 `itemframe.recipe_book.recipe_count`（`共 X 个配方`）在上，白色 `gui.recipebook.moreRecipes` 在下；单配方结果两行都不加。
 
 ## 模态框（Modal）
 

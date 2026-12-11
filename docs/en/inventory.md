@@ -109,6 +109,14 @@ belongs to whoever injected it.
 `readOnly: true` rejects insertion but still allows extraction. A result slot is
 both `readOnly` and backed by a provider.
 
+`collectable: false` marks a slot that a double-click may **not** pull stacks out
+of; it defaults to `true`. The preset layer's `screenSlots()` sets it to `false`
+for `result` and `output` roles, so a double-click cannot collect a virtual craft
+output, and a catalogue slot that represents an infinite picker is never a
+collection source (collecting from one would conjure items). It only affects the
+double-click collect scan — normal clicks, quick-move and drags still follow the
+slot's other rules.
+
 ## The click matrix
 
 `click(slotId, modifiers)` implements the vanilla rules. The table is the
@@ -140,7 +148,9 @@ Additional intents:
 Vanilla's double click *collects*: it moves every matching stack from the
 inventory into the held stack, respecting the stack limit, until the pointer's
 stack is full. It is not "pick up twice". `click(slot, { doubleClick: true })`
-performs the collect.
+performs the collect. Slots with `collectable: false` (see [Roles](#roles)) and
+virtual `result`/`output` slots are skipped, and a `Menu` picker slot is not an
+inventory slot at all, so the collect scan cannot materialise catalogue items.
 
 ### Dragging
 
