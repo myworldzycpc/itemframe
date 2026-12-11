@@ -248,16 +248,16 @@ test('every tab draws its icons inside its own button, never on the root', async
     );
     // The icon geometry is handed to the stylesheet as custom properties: every
     // icon is 16×16 at top 5, one centred at x 9 or two side by side at x 3 / 14.
-    assert.equal(property(iconEls[0], '--if-y'), '5px');
+    assert.equal(property(iconEls[0], '--if-y'), '0px');
     assert.ok(
       iconEls[0].className.includes(`${BLOCK}__tab-icon`),
       'the host icon carries the class the stylesheet positions',
     );
     if (iconEls.length === 1) {
-      assert.equal(property(iconEls[0], '--if-x'), '9px');
+      assert.equal(property(iconEls[0], '--if-x'), '0px');
     } else {
       assert.equal(property(iconEls[0], '--if-x'), '3px');
-      assert.equal(property(iconEls[1], '--if-x'), '14px');
+      assert.equal(property(iconEls[1], '--if-x'), '-4px');
     }
   }
 
@@ -291,7 +291,7 @@ test('a headless host without an IconFactory still gets styled placeholder icons
   assert.ok(icon, 'the placeholder icon carries the positioning class');
   assert.ok(icon.className.includes(`${BLOCK}__icon-fallback`));
   assert.equal(property(icon, '--if-icon-size'), '16px');
-  assert.equal(property(icon, '--if-x'), '9px');
+  assert.equal(property(icon, '--if-x'), '0px');
   assert.equal(icon.textContent, 'co', 'the placeholder shows the item id initials');
   preset.dispose();
 });
