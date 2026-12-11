@@ -3,15 +3,17 @@
  *
  * The preset is DOM-bound, so these tests run against the tiny shim in
  * `packages/ui/test/dom-shim.ts` (no jsdom). They cover the parts a stylesheet
- * cannot express: the authored geometry from the legacy page, the model wiring
- * behind tabs/search/paging/filter, the 26.4 hover sprites, hover text through
- * the shared `TooltipManager`, both pointer gestures, the placement policy
- * (`placement: 'preset'`) around a real `InventoryState`, the alternatives popup
- * grid previews and disposal.
+ * cannot express: the authored geometry handed over as custom properties, the
+ * model wiring behind tabs/search/paging/filter, the 26.4 hover sprites, hover
+ * text through the shared `TooltipManager`, both pointer gestures, the placement
+ * policy (`placement: 'preset'`) around a real `InventoryState`, the
+ * alternatives popup grid previews and disposal.
  *
- * Geometry assertions are deliberately literal (`'25px'`, not a re-exported
- * constant): a test that imports the numbers it verifies cannot catch an
- * accidental change.
+ * The preset no longer writes inline styles, so geometry assertions read the
+ * custom properties (`style.getPropertyValue('--if-x')`) or the injected
+ * stylesheet (`recipe-book-styles.ts`) instead of `element.style.left`. Literal
+ * numbers stay literal (`'25px'`, not a re-exported constant): a test that
+ * imports the numbers it verifies cannot catch an accidental change.
  */
 
 import assert from 'node:assert/strict';
@@ -28,6 +30,7 @@ import {
   createRecipeBookPreset,
   type RecipeBookPreset,
 } from '../src/recipe-book-preset.ts';
+import { RECIPE_BOOK_STYLES_KEY, ensureRecipeBookStyles } from '../src/recipe-book-styles.ts';
 import { createTestIndex } from './support.ts';
 
 let doc: FakeDocument;
@@ -52,6 +55,9 @@ function testEnvironment(): UiEnvironment {
     createIcon: (stack, options) => {
       const size = options?.size ?? 16;
       const el = doc.createElement('div');
+      // Mirror the real renderers: `IconOptions.className` is how the caller
+      // styles the icon and positions it from the preset's stylesheet.
+      if (options?.className) el.className = options.className;
       el.style.width = `${size}px`;
       el.style.height = `${size}px`;
       const setStack = (next: ItemStack | null): void => {
@@ -141,10 +147,27 @@ function tooltipElement(): FakeElement | null {
   return doc.body.querySelector(`.${TOOLTIP_CLASS}`) as unknown as FakeElement | null;
 }
 
-/** True when a `background-image` value points at the named recipe-book sprite. */
+/** The injected preset stylesheet's rule text. */
+function presetStylesheet(): string {
+  const style = doc.head.querySelector(
+    `style[data-itemframe-preset="${RECIPE_BOOK_STYLES_KEY}"]`,
+  ) as unknown as FakeElement | null;
+  assert.ok(style, 'the preset stylesheet was injected into the document head');
+  return style.textContent;
+}
+
+/** True when a custom-property value points at the named recipe-book sprite. */
 function usesSprite(styleValue: string, name: string): boolean {
   return styleValue.includes(`/recipe_book/${name}")`);
 }
+
+/** Read one custom property from a chrome element (the shim's style is a map). */
+function property(el: { style: unknown }, name: string): string {
+  return (el.style as { getPropertyValue(name: string): string }).getPropertyValue(name);
+}
+
+/** The preset's BEM block name, spelled out so a class rename breaks the tests. */
+const BLOCK = 'if-preset-recipe-book';
 
 test('the default tabs are the legacy page tabs in order', () => {
   assert.deepEqual(
@@ -159,7 +182,7 @@ test('every tab draws its icons inside its own button, never on the root', async
   const preset = create();
   await flush();
 
-  const tabs = findAll(preset.el, '.if-recipe-book-tab');
+  const tabs = findAll(preset.el, `.${BLOCK}__tab`);
   assert.equal(tabs.length, DEFAULT_RECIPE_BOOK_TABS.length);
   for (const [index, tab] of tabs.entries()) {
     const expectedIcons = DEFAULT_RECIPE_BOOK_TABS[index].icons;
@@ -169,25 +192,53 @@ test('every tab draws its icons inside its own button, never on the root', async
       expectedIcons,
       `tab "${DEFAULT_RECIPE_BOOK_TABS[index].id}" owns its icons`,
     );
-    // `.recipe-tab-icon` geometry: 16×16 at top 5, one centred at left 9 or two
-    // side by side at left 3 / 14.
-    assert.equal(iconEls[0].style.top, '5px');
-    assert.equal(iconEls[0].style.position, 'absolute');
+    // The icon geometry is handed to the stylesheet as custom properties: every
+    // icon is 16×16 at top 5, one centred at x 9 or two side by side at x 3 / 14.
+    assert.equal(property(iconEls[0], '--if-y'), '5px');
+    assert.ok(
+      iconEls[0].className.includes(`${BLOCK}__tab-icon`),
+      'the host icon carries the class the stylesheet positions',
+    );
     if (iconEls.length === 1) {
-      assert.equal(iconEls[0].style.left, '9px');
+      assert.equal(property(iconEls[0], '--if-x'), '9px');
     } else {
-      assert.equal(iconEls[0].style.left, '3px');
-      assert.equal(iconEls[1].style.left, '14px');
+      assert.equal(property(iconEls[0], '--if-x'), '3px');
+      assert.equal(property(iconEls[1], '--if-x'), '14px');
     }
   }
 
-  // Nothing that looks like an item icon may be a direct child of the root; the
-  // search-tab icon in particular is the compass *inside* the first tab.
+  // The root is only the scaled footprint; the authored layer and every icon live
+  // inside it, so a bare icon node can never end up a direct child of the root.
+  assert.ok(preset.el.className.includes(`${BLOCK}`), 'the root carries the BEM block class');
   for (const child of preset.el.children) {
-    const isIconWrapper =
-      child.tagName.toLowerCase() === 'div' && child.textContent.includes('minecraft:');
-    assert.equal(isIconWrapper, false, 'no stray icon nodes on the book root');
+    assert.ok(
+      child.className.includes(`${BLOCK}__book`),
+      'the root only holds the authored book layer',
+    );
   }
+  assert.ok(
+    findAll(preset.el, `.${BLOCK}__tab-icon`).length > 0,
+    'tab icons are nested inside their tabs',
+  );
+  preset.dispose();
+});
+
+test('a headless host without an IconFactory still gets styled placeholder icons', () => {
+  // No `createIcon`: the preset builds text placeholders in its own document and
+  // sizes them through --if-icon-size instead of inline width/height.
+  const preset = createRecipeBookPreset({
+    index: createTestIndex(),
+    environment: { resolveImageUrl: async (id) => `blob:${id}` },
+  });
+  const tab = find(preset.el, '[data-tab="search"]');
+  const icon = tab.children.find((child: FakeElement) =>
+    child.className.includes(`${BLOCK}__tab-icon`),
+  ) as FakeElement | undefined;
+  assert.ok(icon, 'the placeholder icon carries the positioning class');
+  assert.ok(icon.className.includes(`${BLOCK}__icon-fallback`));
+  assert.equal(property(icon, '--if-icon-size'), '16px');
+  assert.equal(property(icon, '--if-x'), '9px');
+  assert.equal(icon.textContent, 'co', 'the placeholder shows the item id initials');
   preset.dispose();
 });
 
@@ -195,79 +246,107 @@ test('root, chrome and grid use the authored geometry and scale as one unit', as
   const preset = create();
   await flush();
 
-  // `.recipe-book` box and the single transform that scales everything. The tab
-  // strip hangs off the left edge, so the root must never clip its overflow.
-  assert.equal(preset.el.style.width, '147px');
-  assert.equal(preset.el.style.height, '166px');
-  assert.equal(preset.el.style.transform, 'scale(1)');
-  assert.equal(preset.el.style.transformOrigin, '0 0');
-  assert.equal(preset.el.style.overflow, 'visible');
+  // The root is the *scaled footprint*: its size is derived from --if-scale so
+  // normal document flow reserves the space the book actually paints.
+  const css = presetStylesheet();
+  assert.match(css, /@layer itemframe/, 'preset rules join the shared cascade layer');
+  assert.match(
+    css,
+    new RegExp(`\\.${BLOCK} \\{[^}]*width: calc\\(147px \\* var\\(--if-scale, 1\\)\\)`),
+    'the root footprint is 147px times the scale',
+  );
+  assert.equal(property(preset.el, '--if-scale'), '1');
+  assert.equal(property(preset.el, 'width'), '', 'the footprint is computed by CSS, not inline');
+
+  // The authored 147×166 layer carries the single transform. The tab strip hangs
+  // off the left edge, so the layer must not clip its overflow.
+  const book = find(preset.el, `.${BLOCK}__book`);
+  assert.ok(book.className.includes(`${BLOCK}__book`), 'the authored layer carries its class');
+  assert.equal(property(book, 'transform'), '', 'the scale is a CSS transform, not inline');
+  assert.match(
+    css,
+    new RegExp(
+      `\\.${BLOCK}__book \\{[^}]*width: 147px;[^}]*height: 166px;[^}]*transform: scale\\(var\\(--if-scale, 1\\)\\)`,
+    ),
+  );
 
   // `.recipe-search` — the real 81×14 box at 25,13 (not the rewrite's 100×14 at 2,2).
-  const search = find(preset.el, '.if-recipe-book-search');
-  assert.equal(search.style.left, '25px');
-  assert.equal(search.style.top, '13px');
-  assert.equal(search.style.width, '81px');
-  assert.equal(search.style.height, '14px');
-  assert.equal(search.style.padding, '1px 3px');
+  const search = find(preset.el, `.${BLOCK}__search`);
+  assert.equal(property(search, '--if-x'), '25px');
+  assert.equal(property(search, '--if-y'), '13px');
+  assert.equal(property(search, '--if-w'), '81px');
+  assert.equal(property(search, '--if-h'), '14px');
+  assert.match(css, new RegExp(`\\.${BLOCK}__search \\{[^}]*padding: 1px 3px`));
 
   // `.recipe-filter` — native 26×16 sprite at 110,12, never a stretched 24×24.
   const filter = find(preset.el, '[data-action="filter"]');
-  assert.equal(filter.style.left, '110px');
-  assert.equal(filter.style.top, '12px');
-  assert.equal(filter.style.width, '26px');
-  assert.equal(filter.style.height, '16px');
-  assert.equal(filter.style.backgroundSize, '26px 16px');
-  assert.match(filter.style.backgroundImage, /filter_enabled/, 'the filter starts enabled');
+  assert.equal(property(filter, '--if-x'), '110px');
+  assert.equal(property(filter, '--if-y'), '12px');
+  assert.equal(property(filter, '--if-w'), '26px');
+  assert.equal(property(filter, '--if-h'), '16px');
+  assert.equal(filter.dataset.selected, 'true');
+  assert.match(css, new RegExp(`\\.${BLOCK}__filter \\{[^}]*background-size: var\\(--if-w, 26px\\)`));
 
-  // `.recipe-button` — 5×4 grid at origin 11,31 with a 25px pitch.
-  const cells = findAll(preset.el, '.if-recipe-book-recipe');
+  // `.recipe-button` — 5×4 grid at origin 11,31 with a 25px pitch. The grid box
+  // holds the origin and the authored cell size; each cell only carries its
+  // column/row offset.
+  const grid = find(preset.el, `.${BLOCK}__grid`);
+  assert.equal(property(grid, '--if-x'), '11px');
+  assert.equal(property(grid, '--if-y'), '31px');
+  assert.equal(property(grid, '--if-w'), '25px');
+  assert.equal(property(grid, '--if-h'), '25px');
+  const cells = findAll(preset.el, `.${BLOCK}__recipe`);
   assert.equal(cells.length, 20, '5 columns × 4 rows');
-  assert.equal(cells[0].style.left, '11px');
-  assert.equal(cells[0].style.top, '31px');
-  assert.equal(cells[1].style.left, '36px');
-  assert.equal(cells[5].style.left, '11px');
-  assert.equal(cells[5].style.top, '56px');
-  assert.equal(cells[0].style.width, '25px');
-  assert.equal(cells[0].style.height, '25px');
-  assert.equal(cells[0].style.backgroundSize, '25px 25px');
+  assert.equal(property(cells[0], '--if-x'), '0px');
+  assert.equal(property(cells[0], '--if-y'), '0px');
+  assert.equal(property(cells[1], '--if-x'), '25px');
+  assert.equal(property(cells[5], '--if-x'), '0px');
+  assert.equal(property(cells[5], '--if-y'), '25px');
 
-  // `.recipe-tab` — 35×27 buttons hanging off the left edge at a 27px pitch;
-  // the selected tab slides 2px further out (`.recipe-tab.selected`).
-  const tabs = findAll(preset.el, '.if-recipe-book-tab');
+  // `.recipe-tab` — 35×27 buttons hanging off the left edge at a 27px pitch,
+  // driven by --if-tab-index; the selected tab slides 2px further out.
+  const tabs = findAll(preset.el, `.${BLOCK}__tab`);
   assert.equal(tabs.length, 5);
-  assert.equal(tabs[0].style.left, '-32px', 'the active tab is the selected sprite position');
-  assert.equal(tabs[1].style.left, '-30px');
-  assert.equal(tabs[0].style.top, '3px');
-  assert.equal(tabs[1].style.top, '30px');
-  assert.equal(tabs[4].style.top, '111px');
-  assert.equal(tabs[0].style.width, '35px');
-  assert.equal(tabs[0].style.height, '27px');
+  assert.equal(property(tabs[0], '--if-tab-index'), '0');
+  assert.equal(property(tabs[1], '--if-tab-index'), '1');
+  assert.equal(property(tabs[4], '--if-tab-index'), '4');
+  assert.equal(property(tabs[0], '--if-x'), '-32px', 'the active tab is the selected sprite position');
+  assert.equal(property(tabs[1], '--if-x'), '-30px');
+  assert.equal(tabs[0].getAttribute('aria-selected'), 'true');
+  // The uniform tab size is inherited from the strip, so it is written once.
+  const strip = find(preset.el, `.${BLOCK}__tabs`);
+  assert.equal(property(strip, '--if-w'), '35px');
+  assert.equal(property(strip, '--if-h'), '27px');
+  assert.match(css, new RegExp(`\\.${BLOCK}__tab \\{[^}]*width: var\\(--if-w, 35px\\)`));
+  assert.match(css, new RegExp(`\\.${BLOCK}__tab \\{[^}]*top: calc\\(3px \\+ var\\(--if-tab-index, 0\\) \\* 27px\\)`));
 
-  // `.recipe-page-button` — previous at 38, next at 93 (the stylesheet value).
+  // `.recipe-page-button` — previous at 38, next at 93 (the stylesheet value, not
+  // the legacy rewrite's 97 guess); the strip sits at the authored y.
   const previous = find(preset.el, '[data-action="previous"]');
   const next = find(preset.el, '[data-action="next"]');
-  assert.equal(previous.style.left, '38px');
-  assert.equal(next.style.left, '93px');
-  assert.equal(previous.style.top, '137px');
-  assert.equal(previous.style.width, '12px');
-  assert.equal(previous.style.height, '17px');
+  assert.equal(property(previous, '--if-x'), '38px');
+  assert.equal(property(next, '--if-x'), '93px');
+  assert.equal(property(previous, '--if-w'), '12px');
+  assert.equal(property(previous, '--if-h'), '17px');
+  assert.equal(property(find(preset.el, `.${BLOCK}__pager`), '--if-y'), '137px');
 
   // `.recipe-page-number` is centred across the panel below the grid.
-  const pageLabel = find(preset.el, '.if-recipe-book-page-label');
-  assert.equal(pageLabel.style.top, '141px');
-  assert.equal(pageLabel.style.width, '147px');
+  const pageLabel = find(preset.el, `.${BLOCK}__page-label`);
+  assert.equal(property(pageLabel, '--if-y'), '4px', '141 - 137, relative to the pager strip');
+  assert.equal(property(pageLabel, '--if-w'), '147px');
 
-  // The 26.4 sheet is 256×256 with the panel in its top-left corner, so it is
-  // drawn at its natural size, not stretched into the 147×166 box.
-  assert.match(preset.el.style.backgroundImage, /recipe_book/);
-  assert.equal(preset.el.style.backgroundSize, '256px 256px');
+  // The 26.4 sheet is 256×256 with the panel in its top-left corner; the box
+  // crops at the sheet size rather than stretching the sheet into 147×166.
+  const background = find(preset.el, `.${BLOCK}__background`);
+  assert.match(property(background, '--if-texture'), /recipe_book/);
+  assert.equal(property(background, '--if-texture-size'), '256px 256px');
+  assert.equal(property(background, 'background-image'), '', 'the URL is a variable');
 
   preset.setScale(3);
-  assert.equal(preset.el.style.transform, 'scale(3)');
+  assert.equal(property(preset.el, '--if-scale'), '3');
   // Invalid scales are ignored rather than producing `scale(NaN)`.
   preset.setScale(0);
-  assert.equal(preset.el.style.transform, 'scale(3)');
+  assert.equal(property(preset.el, '--if-scale'), '3');
 
   preset.dispose();
 });
@@ -277,11 +356,11 @@ test('fitTo measures the container and clamps to maxScale', () => {
   const container = doc.createElement('div') as unknown as FakeElement;
   container.setBoundingRect({ width: 294, height: 332 });
   assert.equal(preset.fitTo(container as unknown as HTMLElement), 2);
-  assert.equal(preset.el.style.transform, 'scale(2)');
+  assert.equal(property(preset.el, '--if-scale'), '2');
 
   container.setBoundingRect({ width: 1470, height: 1660 });
   assert.equal(preset.fitTo(container as unknown as HTMLElement, 3), 3);
-  assert.equal(preset.el.style.transform, 'scale(3)');
+  assert.equal(property(preset.el, '--if-scale'), '3');
   preset.dispose();
 });
 
@@ -302,7 +381,7 @@ test('label tabs drive the model category and the search tab restores "all"', as
   assert.equal(preset.model.category, null);
   assert.equal(preset.model.recipeCount, 3);
   assert.equal(searchTab.getAttribute('aria-selected'), 'true');
-  const search = find(preset.el, '.if-recipe-book-search');
+  const search = find(preset.el, `.${BLOCK}__search`);
   assert.equal(doc.activeElement, search, 'the search tab focuses the query field');
 
   // Typing filters through the model (the original listened to `input`).
@@ -321,7 +400,7 @@ test('page buttons page the model and the indicator follows', async () => {
 
   const next = find(preset.el, '[data-action="next"]');
   const previous = find(preset.el, '[data-action="previous"]');
-  const label = find(preset.el, '.if-recipe-book-page-label');
+  const label = find(preset.el, `.${BLOCK}__page-label`);
   assert.equal(next.hidden, false);
   assert.equal(previous.hidden, true, 'the previous arrow is hidden on the first page');
   assert.equal(label.textContent, '1/2');
@@ -353,12 +432,15 @@ test('setCraftableOnly re-pages the model through setFilter', async () => {
 
   const filter = find(preset.el, '[data-action="filter"]');
   assert.equal(filter.getAttribute('aria-pressed'), 'true');
+  assert.equal(filter.dataset.selected, 'true');
 
   filter.dispatchEvent({ type: 'click' });
   assert.equal(preset.craftableOnly, false);
   assert.equal(preset.model.recipeCount, 3);
   assert.equal(filter.getAttribute('aria-pressed'), 'false');
-  assert.match(filter.style.backgroundImage, /filter_disabled/);
+  assert.equal(filter.dataset.selected, 'false');
+  // The sprite itself is a custom property filled from the 26.4 sprite table.
+  assert.ok(usesSprite(property(preset.el, '--if-filter-texture'), 'filter_disabled'));
   assert.ok(reasons.includes('filter'), 'the model emitted a filter change');
 
   preset.setCraftableOnly(true);
@@ -366,7 +448,7 @@ test('setCraftableOnly re-pages the model through setFilter', async () => {
   preset.dispose();
 });
 
-test('pager and filter swap to their hovered sprites and back', async () => {
+test('pager and filter swap to their hovered sprites through state attributes', async () => {
   const preset = create({ index: createTestIndex(fillerRecipes()) });
   await flush();
   const previous = find(preset.el, '[data-action="previous"]');
@@ -374,34 +456,76 @@ test('pager and filter swap to their hovered sprites and back', async () => {
   const filter = find(preset.el, '[data-action="filter"]');
 
   // The 26.4 pack ships `*_highlighted` sprites, so the hover is a real texture
-  // swap (the original `:hover` rules), not a `title`-only affordance.
-  assert.ok(usesSprite(next.style.backgroundImage, 'page_forward'));
+  // swap (the original `:hover` rules). JS only records the hover on the element
+  // and hands both URLs over as custom properties; the stylesheet picks one.
+  assert.equal(next.dataset.hovered, 'false');
+  assert.ok(usesSprite(property(next, '--if-texture'), 'page_forward'));
+  assert.ok(
+    usesSprite(property(next, '--if-texture-highlighted'), 'page_forward_highlighted'),
+  );
   next.dispatchEvent({ type: 'mouseenter' });
-  assert.ok(usesSprite(next.style.backgroundImage, 'page_forward_highlighted'));
+  assert.equal(next.dataset.hovered, 'true', 'the hovered page button swaps its data attribute');
   next.dispatchEvent({ type: 'mouseleave' });
-  assert.ok(usesSprite(next.style.backgroundImage, 'page_forward'));
+  assert.equal(next.dataset.hovered, 'false');
 
-  assert.ok(usesSprite(previous.style.backgroundImage, 'page_backward'));
-  previous.dispatchEvent({ type: 'mouseenter' });
-  assert.ok(usesSprite(previous.style.backgroundImage, 'page_backward_highlighted'));
-  previous.dispatchEvent({ type: 'mouseleave' });
-  assert.ok(usesSprite(previous.style.backgroundImage, 'page_backward'));
+  assert.ok(usesSprite(property(previous, '--if-texture'), 'page_backward'));
+  assert.ok(
+    usesSprite(property(previous, '--if-texture-highlighted'), 'page_backward_highlighted'),
+  );
 
-  assert.ok(usesSprite(filter.style.backgroundImage, 'filter_enabled'));
+  // The filter defaults live on the root so a host page can override the pair on
+  // `.if-preset-recipe-book__filter` without fighting an inline declaration.
+  assert.ok(usesSprite(property(preset.el, '--if-filter-texture'), 'filter_enabled'));
+  assert.ok(
+    usesSprite(property(preset.el, '--if-filter-texture-highlighted'), 'filter_enabled_highlighted'),
+  );
   filter.dispatchEvent({ type: 'mouseenter' });
-  assert.ok(usesSprite(filter.style.backgroundImage, 'filter_enabled_highlighted'));
+  assert.equal(filter.dataset.hovered, 'true');
   filter.dispatchEvent({ type: 'mouseleave' });
-  assert.ok(usesSprite(filter.style.backgroundImage, 'filter_enabled'));
+  assert.equal(filter.dataset.hovered, 'false');
 
   // The disabled state has its own pair of sprites.
   filter.dispatchEvent({ type: 'click' });
   assert.equal(preset.craftableOnly, false);
-  assert.ok(usesSprite(filter.style.backgroundImage, 'filter_disabled'));
+  assert.ok(usesSprite(property(preset.el, '--if-filter-texture'), 'filter_disabled'));
+  assert.ok(
+    usesSprite(property(preset.el, '--if-filter-texture-highlighted'), 'filter_disabled_highlighted'),
+  );
   filter.dispatchEvent({ type: 'mouseenter' });
-  assert.ok(usesSprite(filter.style.backgroundImage, 'filter_disabled_highlighted'));
-  filter.dispatchEvent({ type: 'mouseleave' });
-  assert.ok(usesSprite(filter.style.backgroundImage, 'filter_disabled'));
+  assert.equal(filter.dataset.hovered, 'true');
   preset.dispose();
+});
+
+test('the injected stylesheet is keyed, owned by CSS and exposes the filter hooks', async () => {
+  const preset = create();
+  await flush();
+
+  const css = presetStylesheet();
+  // The filter button's two station-themed image hooks are variables, so the
+  // page can replace the crafting check with another station's art.
+  assert.match(
+    css,
+    new RegExp(`\\.${BLOCK}__filter \\{[^}]*background-image: var\\(--if-filter-texture, none\\)`),
+    'the filter background is a variable, never an inline background-image',
+  );
+  assert.match(css, /--if-filter-texture-highlighted/, 'the highlighted variant is documented');
+  assert.match(css, /@layer itemframe/, 'preset rules sit in the overridable layer');
+  // One stylesheet per document even with several books.
+  const second = create();
+  await flush();
+  assert.equal(
+    doc.head.querySelectorAll(`style[data-itemframe-preset="${RECIPE_BOOK_STYLES_KEY}"]`).length,
+    1,
+    'ensureRecipeBookStyles injects once per document',
+  );
+  // Calling the module directly is idempotent too.
+  ensureRecipeBookStyles(doc as unknown as Document);
+  assert.equal(
+    doc.head.querySelectorAll(`style[data-itemframe-preset="${RECIPE_BOOK_STYLES_KEY}"]`).length,
+    1,
+  );
+  preset.dispose();
+  second.dispose();
 });
 
 test('tabs, pager and filter show their hover text through the shared TooltipManager', async () => {
@@ -417,7 +541,7 @@ test('tabs, pager and filter show their hover text through the shared TooltipMan
   // The book registers many widgets but the document owns exactly one tooltip.
   assert.equal(doc.body.querySelectorAll(`.${TOOLTIP_CLASS}`).length, 1, 'one shared tooltip');
   next.dispatchEvent({ type: 'pointerout' });
-  assert.equal(tooltipElement()?.style.display, 'none', 'leaving hides it');
+  assert.equal(tooltipElement()?.dataset.visible, 'false', 'leaving hides it');
 
   const tab = find(preset.el, '[data-tab="equipment"]');
   tab.dispatchEvent({ type: 'pointerover', clientX: 10, clientY: 10 });
@@ -508,30 +632,38 @@ test('right-click shows each alternative as a 3×3 crafting-grid preview', async
 
   const overlay = find(preset.el, '[data-overlay="alternatives"]');
   assert.equal(overlay.hidden, false, 'the popup opened');
-  // `.recipe-overlay` geometry: a four-pixel nine-slice border around the panel.
-  assert.equal(overlay.style.border, '4px solid transparent');
-  assert.match(overlay.style.borderImageSource, /overlay_recipe/);
-  assert.equal(overlay.style.borderImageSlice, '4 fill');
+  // `.recipe-overlay` geometry: a four-pixel nine-slice border around the panel,
+  // chosen by a data attribute, with the sprite URL in a custom property.
+  assert.equal(overlay.dataset.frame, 'texture');
+  assert.ok(usesSprite(property(overlay, '--if-texture'), 'overlay_recipe'));
+  assert.equal(property(overlay, '--if-w'), '58px', 'two columns: 2 * 25 + 8px padding');
+  assert.equal(property(overlay, '--if-h'), '33px', 'one row: 25 + 8px padding');
 
-  const options = findAll(preset.el, '.if-recipe-book-overlay-button');
+  const options = findAll(preset.el, `.${BLOCK}__alternatives-option`);
   assert.equal(options.length, 2, 'both stick recipes are offered');
   // `.recipe-overlay-button` geometry: native 24×24, 25px pitch, 1px first row.
-  assert.equal(options[0].style.width, '24px');
-  assert.equal(options[0].style.height, '24px');
-  assert.equal(options[0].style.left, '0px');
-  assert.equal(options[0].style.top, '1px');
-  assert.equal(options[1].style.left, '25px');
-  assert.equal(options[1].style.top, '1px');
+  assert.equal(property(options[0], '--if-w'), '24px');
+  assert.equal(property(options[0], '--if-h'), '24px');
+  assert.equal(property(options[0], '--if-x'), '0px');
+  assert.equal(property(options[0], '--if-y'), '1px');
+  assert.equal(property(options[1], '--if-x'), '25px');
+  assert.equal(property(options[1], '--if-y'), '1px');
   // Crafting variants get the crafting overlay sprite, so the framed button is
   // the same size as the texture instead of being stretched into some box.
-  assert.match(options[0].style.backgroundImage, /crafting_overlay/);
-  assert.equal(options[0].style.backgroundSize, '24px 24px');
+  assert.ok(usesSprite(property(options[0], '--if-texture'), 'crafting_overlay'));
+  assert.equal(options[0].dataset.fallback, 'sprite');
 
   // Each option is a grid preview, not a single output item: the shaped stick
   // recipe (`P` on two rows) is centred in column 1 of the 3×3 preview, one mini
   // icon per occupied cell (7px pitch, 16px icon scaled to 6px around its centre).
-  const shapedPreview = options[0].children.filter((child) =>
-    child.className.includes('if-recipe-book-mini-icon'),
+  const shapedGrid = options[0].children.find(
+    (child: FakeElement) => child.className.includes(`${BLOCK}__alternatives-grid`),
+  ) as FakeElement | undefined;
+  assert.ok(shapedGrid, 'the option holds a 3×3 preview grid');
+  assert.equal(property(shapedGrid, '--if-mini-scale'), '0.375');
+  assert.equal(property(shapedGrid, '--if-w'), '16px');
+  const shapedPreview = shapedGrid.children.filter((child: FakeElement) =>
+    child.className.includes(`${BLOCK}__alternatives-cell`),
   );
   assert.equal(shapedPreview.length, 2, 'the two ingredient cells are drawn');
   assert.deepEqual(
@@ -539,20 +671,33 @@ test('right-click shows each alternative as a 3×3 crafting-grid preview', async
     ['minecraft:oak_planks', 'minecraft:oak_planks'],
     'tag ingredients resolve to a model icon',
   );
-  assert.equal(shapedPreview[0].style.left, '4px', '7 * 1 - 3');
-  assert.equal(shapedPreview[0].style.top, '-3px', '7 * 0 - 3');
-  assert.equal(shapedPreview[1].style.top, '4px', '7 * 1 - 3');
-  assert.equal(shapedPreview[0].style.transform, 'scale(0.375)');
-  assert.equal(shapedPreview[0].style.transformOrigin, '50% 50%');
-  assert.equal(options[0].querySelector('.if-recipe-icon'), null, 'no single output icon');
+  assert.equal(property(shapedPreview[0], '--if-x'), '4px', '7 * 1 - 3');
+  assert.equal(property(shapedPreview[0], '--if-y'), '-3px', '7 * 0 - 3');
+  assert.equal(property(shapedPreview[1], '--if-y'), '4px', '7 * 1 - 3');
+  assert.equal(
+    property(shapedPreview[0], 'transform'),
+    '',
+    'the scale is a stylesheet rule, not an inline transform',
+  );
+  assert.match(
+    presetStylesheet(),
+    new RegExp(
+      `\\.${BLOCK}__alternatives-cell \\{[^}]*transform: scale\\(var\\(--if-mini-scale, 0\\.375\\)\\)`,
+    ),
+  );
+  assert.equal(options[0].querySelector(`.${BLOCK}__recipe-icon`), null, 'no single output icon');
 
   // The shapeless variant has one ingredient, laid out from the top-left cell.
-  const shapelessPreview = options[1].children.filter((child) =>
-    child.className.includes('if-recipe-book-mini-icon'),
+  const shapelessGrid = options[1].children.find(
+    (child: FakeElement) => child.className.includes(`${BLOCK}__alternatives-grid`),
+  ) as FakeElement | undefined;
+  assert.ok(shapelessGrid, 'the option holds a 3×3 preview grid');
+  const shapelessPreview = shapelessGrid.children.filter((child: FakeElement) =>
+    child.className.includes(`${BLOCK}__alternatives-cell`),
   );
   assert.equal(shapelessPreview.length, 1);
-  assert.equal(shapelessPreview[0].style.left, '-3px');
-  assert.equal(shapelessPreview[0].style.top, '-3px');
+  assert.equal(property(shapelessPreview[0], '--if-x'), '-3px');
+  assert.equal(property(shapelessPreview[0], '--if-y'), '-3px');
 
   options[1].dispatchEvent({ type: 'click' });
   assert.equal(filled.length, 1);
@@ -689,7 +834,9 @@ test('refresh re-runs the craftable predicate after the host inventory changes',
   assert.equal(preset.model.recipeCount, 2);
   await flush();
   const cell = find(preset.el, '[data-recipe="minecraft:oak_planks"]');
-  assert.match(cell.style.backgroundImage, /slot_craftable/);
+  assert.ok(usesSprite(property(cell, '--if-texture'), 'slot_craftable'));
+  assert.equal(cell.dataset.craftable, 'true', 'the state is a data attribute for host CSS');
+  assert.equal(cell.dataset.sprite, 'slot');
   preset.dispose();
 });
 

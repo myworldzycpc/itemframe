@@ -188,6 +188,14 @@ export interface ScreenDefinition {
   readonly texture?: string;
   /** GUI size in authored pixels. Defaults to 176×166. */
   readonly size?: readonly [number, number];
+  /**
+   * Size of the background sheet in pixels.
+   *
+   * Container sheets are 256×256 with the GUI in the top-left corner, so the
+   * background is cropped rather than stretched. Omit it and the size is measured
+   * from the loaded image; declare it to avoid the extra decode.
+   */
+  readonly textureSize?: readonly [number, number];
   /** Where the slot overlay sits relative to the GUI origin. */
   readonly slotOrigin?: readonly [number, number];
   readonly slots: readonly SlotPlacement[];

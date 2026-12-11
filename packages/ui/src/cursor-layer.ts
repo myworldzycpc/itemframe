@@ -41,7 +41,7 @@ export class CursorLayer {
     this.doc = doc;
     this.el = h('div', {
       className: `${cls('root')} ${cls('held-layer')}`,
-      style: { display: 'none' },
+      dataset: { visible: 'false' },
     });
     this.countEl = h('div', { className: cls('held-count'), style: { display: 'none' } });
     // The count is a permanent child: a layer without a renderer still reports the
@@ -117,7 +117,7 @@ export class CursorLayer {
 
   /** True while something is carried. */
   get visible(): boolean {
-    return this.el.style.display !== 'none';
+    return this.el.dataset.visible === 'true';
   }
 
   /** Remove the layer; the next `for()` call builds a fresh one. */
@@ -139,7 +139,7 @@ export class CursorLayer {
     if (!stack) {
       this.icon?.dispose();
       this.icon = null;
-      this.el.style.display = 'none';
+      this.el.dataset.visible = 'false';
       this.countEl.style.display = 'none';
       return;
     }
@@ -157,15 +157,15 @@ export class CursorLayer {
     } else if (this.icon) {
       this.icon.setStack(stack);
     }
-    this.el.style.display = '';
+    this.el.dataset.visible = 'true';
     this.position();
   }
 
   private position(): void {
-    if (!this.el || this.el.style.display === 'none' || !this.pointer) return;
+    if (this.el.dataset.visible === 'false' || !this.pointer) return;
     const scale = this.scale;
-    this.el.style.transform =
-      `translate(${this.pointer.x - 8 * scale}px, ${this.pointer.y - 8 * scale}px)` +
-      (scale === 1 ? '' : ` scale(${scale})`);
+    this.el.style.setProperty('--if-held-x', `${this.pointer.x - 8 * scale}px`);
+    this.el.style.setProperty('--if-held-y', `${this.pointer.y - 8 * scale}px`);
+    this.el.style.setProperty('--if-held-scale', String(scale));
   }
 }

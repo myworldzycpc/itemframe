@@ -67,13 +67,14 @@ export class SlotWidget {
       className: cls('slot'),
       dataset: { slot: options.id },
       attrs: { role: 'button', tabindex: '0' },
-      style: {
-        left: `${options.x}px`,
-        top: `${options.y}px`,
-        width: `${this.size}px`,
-        height: `${this.size}px`,
-      },
     });
+    // Position and size are custom properties, so a stylesheet can move or resize a
+    // slot without fighting an inline style.
+    this.el.style.setProperty('--if-x', `${options.x}px`);
+    this.el.style.setProperty('--if-y', `${options.y}px`);
+    this.el.style.setProperty('--if-w', `${this.size}px`);
+    this.el.style.setProperty('--if-h', `${this.size}px`);
+    this.el.style.setProperty('--if-icon-size', `${this.size}px`);
     this.icon = this.createIcon();
     this.el.append(this.icon.el);
     this.countEl = h('div', { className: cls('count-text'), style: { display: 'none' } });
@@ -144,6 +145,7 @@ export class ItemPickerSlotWidget extends SlotWidget {
 
   /** Set the catalogue entry shown in this slot. */
   setItem(stack: ItemStack | null): void {
+    this.el.classList.add(cls('picker-slot'));
     this.itemId = stack?.id ?? null;
     this.setStack(stack);
     if (!stack) this.el.setAttribute('aria-label', 'empty slot');
@@ -166,5 +168,6 @@ export class DestroyItemSlotWidget extends SlotWidget {
   constructor(options: Omit<SlotWidgetOptions, 'tooltip'> & { label?: string }) {
     super({ ...options, tooltip: () => ({ stack: null, description: options.label ?? 'destroy' }) });
     this.el.dataset.kind = 'destroy';
+    this.el.classList.add(cls('destroy-slot'));
   }
 }

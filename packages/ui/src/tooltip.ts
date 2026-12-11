@@ -78,7 +78,7 @@ export class TooltipController {
     const next = Number.isFinite(scale) && scale > 0 ? scale : 1;
     if (next === this.scale) return;
     this.scale = next;
-    if (this.el) this.el.style.transform = next === 1 ? '' : `scale(${next})`;
+    if (this.el) this.el.style.setProperty('--if-tooltip-scale', String(next));
   }
 
   /** Show an arbitrary component (used by search results and ponder text). */
@@ -113,8 +113,8 @@ export class TooltipController {
     let y = anchor.y + margin;
     if (x + rect.width > viewportWidth - 4) x = Math.max(4, anchor.x - rect.width - margin);
     if (y + rect.height > viewportHeight - 4) y = Math.max(4, anchor.y - rect.height - margin);
-    el.style.left = `${x}px`;
-    el.style.top = `${y}px`;
+    el.style.setProperty('--if-tooltip-x', `${x}px`);
+    el.style.setProperty('--if-tooltip-y', `${y}px`);
   }
 
   /**
@@ -160,7 +160,7 @@ export class TooltipController {
 
   private setVisible(visible: boolean): void {
     this.visible = visible;
-    if (this.el) this.el.style.display = visible ? '' : 'none';
+    if (this.el) this.el.dataset.visible = visible ? 'true' : 'false';
   }
 
   private ensureElement(): HTMLElement {
@@ -169,8 +169,9 @@ export class TooltipController {
       // screen root, and needs the palette variables to paint its background.
       this.el = h('div', {
         className: `${cls('root')} ${cls('tooltip')}`,
-        style: { display: 'none', transform: this.scale === 1 ? undefined : `scale(${this.scale})` },
+        dataset: { visible: 'false' },
       });
+      this.el.style.setProperty('--if-tooltip-scale', String(this.scale));
       this.doc.body.append(this.el);
     }
     return this.el;

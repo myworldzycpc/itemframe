@@ -64,23 +64,11 @@ export class GuiLayer implements Disposable {
     this.height = Math.max(1, options.height);
     this.currentScale = Number.isFinite(options.scale) && options.scale! > 0 ? options.scale! : 1;
 
-    this.el = h('div', {
-      className: cls('layer'),
-      style: { position: 'relative', width: `${this.width * this.currentScale}px`, height: `${this.height * this.currentScale}px` },
-    });
-    this.layer = h('div', {
-      className: cls('layer-inner'),
-      style: {
-        position: 'absolute',
-        left: '0',
-        top: '0',
-        width: `${this.width}px`,
-        height: `${this.height}px`,
-        transformOrigin: '0 0',
-        transform: `scale(${this.currentScale})`,
-        imageRendering: 'pixelated',
-      },
-    });
+    this.el = h('div', { className: cls('layer') });
+    this.el.style.setProperty('--if-layer-w', `${this.width}px`);
+    this.el.style.setProperty('--if-layer-h', `${this.height}px`);
+    this.el.style.setProperty('--if-scale', String(this.currentScale));
+    this.layer = h('div', { className: cls('layer-inner') });
     this.el.append(this.layer);
 
     for (const part of options.parts ?? []) this.add(part);
@@ -94,9 +82,9 @@ export class GuiLayer implements Disposable {
   /** Add (or re-place) a part. Its element is positioned absolutely. */
   add(part: GuiPart): void {
     const el = part.el;
-    el.style.position = 'absolute';
-    el.style.left = `${part.x}px`;
-    el.style.top = `${part.y}px`;
+    el.classList.add(cls('layer-part'));
+    el.style.setProperty('--if-x', `${part.x}px`);
+    el.style.setProperty('--if-y', `${part.y}px`);
     if (!this.parts.some((existing) => existing.el === el)) this.parts.push(part);
     else {
       const existing = this.parts.find((candidate) => candidate.el === el)!;
@@ -117,9 +105,8 @@ export class GuiLayer implements Disposable {
   setScale(scale: number): void {
     if (!Number.isFinite(scale) || scale <= 0) return;
     this.currentScale = scale;
-    this.layer.style.transform = `scale(${scale})`;
-    this.el.style.width = `${this.width * scale}px`;
-    this.el.style.height = `${this.height * scale}px`;
+    // The stylesheet multiplies the authored layer size by this variable.
+    this.el.style.setProperty('--if-scale', String(scale));
   }
 
   /** Fit the layer into a container, the same way `ScreenView.fitTo` does. */

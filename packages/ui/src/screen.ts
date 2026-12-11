@@ -96,20 +96,17 @@ export class ScreenView {
 
     const [width, height] = this.definition.size ?? [GUI_WIDTH, GUI_HEIGHT];
 
+    // Authored geometry lives in custom properties: the stylesheet turns them into
+    // width/height/transform, and a page can override any of them per screen.
     this.el = h('div', {
-      className: cls('screen'),
+      className: `${cls('root')} ${cls('screen')} ${cls('preset')}`,
       attrs: { 'data-screen': this.definition.id, role: 'dialog', 'aria-label': this.titleText() },
-      style: { width: `${width * this.scale}px`, height: `${height * this.scale}px` },
     });
+    this.el.style.setProperty('--if-screen-w', `${width}px`);
+    this.el.style.setProperty('--if-screen-h', `${height}px`);
+    this.el.style.setProperty('--if-scale', String(this.scale));
 
-    this.gui = h('div', {
-      className: cls('gui'),
-      style: {
-        width: `${width}px`,
-        height: `${height}px`,
-        transform: `scale(${this.scale})`,
-      },
-    });
+    this.gui = h('div', { className: cls('gui') });
     this.el.append(this.gui);
 
     this.buildBackground(doc, width, height);
@@ -133,10 +130,8 @@ export class ScreenView {
   setScale(scale: number): void {
     if (!Number.isFinite(scale) || scale <= 0) return;
     this.scale = scale;
-    const [width, height] = this.definition.size ?? [GUI_WIDTH, GUI_HEIGHT];
-    this.gui.style.transform = `scale(${scale})`;
-    this.el.style.width = `${width * scale}px`;
-    this.el.style.height = `${height * scale}px`;
+    // The stylesheet derives both the transformed GUI and the outer box from this.
+    this.el.style.setProperty('--if-scale', String(scale));
   }
 
   /**
@@ -214,17 +209,8 @@ export class ScreenView {
     if (!entry) return;
     const fraction = Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
     entry.value = fraction;
-    const { el, widget } = entry;
-    if (widget.direction === 'up') {
-      const height = Math.round(widget.height * fraction);
-      el.style.height = `${height}px`;
-      el.style.top = `${widget.y + (widget.height - height)}px`;
-      // Anchor the sprite to the bottom so the visible part is the lit tip.
-      el.style.backgroundPosition = '0 100%';
-    } else {
-      el.style.width = `${Math.round(widget.width * fraction)}px`;
-      el.style.backgroundPosition = '0 0';
-    }
+    // The stylesheet turns this into width (right) or height + bottom anchoring (up).
+    entry.el.style.setProperty('--if-progress', String(fraction));
   }
 
   /** Fill fraction of a progress widget, for tests and hosts that mirror it. */
@@ -267,18 +253,31 @@ export class ScreenView {
       );
       return;
     }
-    const el = h('img', {
-      className: cls('background'),
-      attrs: { alt: '', width, height, draggable: 'false' },
-    });
+    const el = h('div', { className: cls('background') });
     this.backgroundEl = el;
     this.gui.append(el);
+    // A declared sheet size wins; otherwise measure the loaded image so a non-256
+    // sheet (generated test art, other packs) crops at its true size.
+    const declared = this.definition.textureSize;
+    if (declared) el.style.setProperty('--if-texture-size', `${declared[0]}px ${declared[1]}px`);
     const resolve = this.environment.resolveImageUrl;
     if (!resolve) return;
     resolve(texture)
       .then((url) => {
-        if (url) el.src = url;
-        else this.environment.onDiagnostic?.({ code: 'ui/missing-background', message: texture });
+        if (!url) {
+          this.environment.onDiagnostic?.({ code: 'ui/missing-background', message: texture });
+          return;
+        }
+        el.style.setProperty('--if-texture', `url("${url}")`);
+        if (declared) return;
+        const probe = typeof Image === 'undefined' ? null : new Image();
+        if (!probe) return;
+        probe.addEventListener('load', () => {
+          if (probe.naturalWidth > 0) {
+            el.style.setProperty('--if-texture-size', `${probe.naturalWidth}px ${probe.naturalHeight}px`);
+          }
+        });
+        probe.src = url;
       })
       .catch((error) => {
         this.environment.onDiagnostic?.({ code: 'ui/background-error', message: String(error) });
@@ -288,7 +287,7 @@ export class ScreenView {
   private buildTitle(doc: Document): void {
     if (!this.definition.title) return;
     const [originX, originY] = this.definition.slotOrigin ?? [0, 0];
-    const el = h('div', { className: cls('title') });
+    const el = h('div', { className: `${cls('widget')} ${cls('title')}` });
     el.append(
       textElement(this.definition.title, {
         locale: this.environment.locale,
@@ -297,8 +296,8 @@ export class ScreenView {
         document: doc,
       }),
     );
-    el.style.left = `${originX + 8}px`;
-    el.style.top = `${originY - 12}px`;
+    el.style.setProperty('--if-x', `${originX + 8}px`);
+    el.style.setProperty('--if-y', `${originY - 12}px`);
     this.gui.append(el);
   }
 
@@ -331,10 +330,10 @@ export class ScreenView {
   private buildWidget(doc: Document, widget: WidgetDefinition): void {
     switch (widget.type) {
       case 'label': {
-        const el = h('div', {
-          className: cls('title'),
-          style: { left: `${widget.x}px`, top: `${widget.y}px`, color: widget.color ?? '#404040' },
-        });
+        const el = h('div', { className: `${cls('widget')} ${cls('title')}` });
+        el.style.setProperty('--if-x', `${widget.x}px`);
+        el.style.setProperty('--if-y', `${widget.y}px`);
+        if (widget.color) el.style.color = widget.color;
         el.append(
           textElement(widget.text, {
             locale: this.environment.locale,
@@ -350,19 +349,13 @@ export class ScreenView {
       case 'image': {
         const width = widget.width ?? 16;
         const height = widget.height ?? 16;
-        const el = h('img', {
-          attrs: { alt: '', width, height, draggable: 'false' },
-          style: {
-            position: 'absolute',
-            left: `${widget.x}px`,
-            top: `${widget.y}px`,
-            width: `${width}px`,
-            height: `${height}px`,
-            imageRendering: 'pixelated',
-          },
-        });
+        const el = h('div', { className: `${cls('widget')} ${cls('widget-image')}` });
+        el.style.setProperty('--if-x', `${widget.x}px`);
+        el.style.setProperty('--if-y', `${widget.y}px`);
+        el.style.setProperty('--if-w', `${width}px`);
+        el.style.setProperty('--if-h', `${height}px`);
         this.environment.resolveImageUrl?.(widget.texture).then((url) => {
-          if (url) el.src = url;
+          if (url) el.style.setProperty('--if-texture', `url("${url}")`);
         });
         this.gui.append(el);
         if (widget.id) this.widgetElements.set(widget.id, el);
@@ -370,16 +363,13 @@ export class ScreenView {
       }
       case 'button': {
         const el = h('button', {
-          className: cls('button'),
+          className: `${cls('widget')} ${cls('button')} ${cls('widget-button')}`,
           attrs: { type: 'button', 'data-widget': widget.id },
-          style: {
-            position: 'absolute',
-            left: `${widget.x}px`,
-            top: `${widget.y}px`,
-            width: `${widget.width}px`,
-            height: `${widget.height}px`,
-          },
         });
+        el.style.setProperty('--if-x', `${widget.x}px`);
+        el.style.setProperty('--if-y', `${widget.y}px`);
+        el.style.setProperty('--if-w', `${widget.width}px`);
+        el.style.setProperty('--if-h', `${widget.height}px`);
         const label = textElement(widget.label, {
           locale: this.environment.locale,
           ...(this.environment.fonts ? { fonts: this.environment.fonts } : {}),
@@ -404,15 +394,12 @@ export class ScreenView {
       case 'progress': {
         // Authored box stays fixed; only the visible slice of the sprite changes,
         // which is exactly how vanilla renders these.
-        const el = h('div', {
-          className: cls('progress'),
-          style: {
-            left: `${widget.x}px`,
-            top: `${widget.y}px`,
-            width: `${widget.width}px`,
-            height: `${widget.height}px`,
-          },
-        });
+        const el = h('div', { className: cls('progress'), dataset: { direction: widget.direction } });
+        el.style.setProperty('--if-x', `${widget.x}px`);
+        el.style.setProperty('--if-y', `${widget.y}px`);
+        el.style.setProperty('--if-w', `${widget.width}px`);
+        el.style.setProperty('--if-h', `${widget.height}px`);
+        el.style.setProperty('--if-progress', '0');
         this.gui.append(el);
         this.widgetElements.set(widget.id, el);
         this.progressWidgets.set(widget.id, { el, widget, value: 0 });
@@ -421,8 +408,7 @@ export class ScreenView {
             this.environment.onDiagnostic?.({ code: 'ui/missing-background', message: widget.texture });
             return;
           }
-          el.style.backgroundImage = `url("${url}")`;
-          el.style.backgroundSize = `${widget.width}px ${widget.height}px`;
+          el.style.setProperty('--if-texture', `url("${url}")`);
           // Re-apply whatever value was set while the sprite was loading.
           this.setProgress(widget.id, this.progressWidgets.get(widget.id)?.value ?? 0);
         });

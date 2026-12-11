@@ -62,12 +62,22 @@ function buildCss(): string {
     position: relative;
     image-rendering: pixelated;
     box-sizing: border-box;
+    /*
+     * The outer box must reserve the *scaled* footprint, or a screen in normal
+     * document flow overlaps whatever follows it. The transform on .if-gui paints
+     * the content; this sizes the box the flow sees.
+     */
+    width: calc(var(--if-screen-w, 176px) * var(--if-scale, 1));
+    height: calc(var(--if-screen-h, 166px) * var(--if-scale, 1));
   }
 
   .${cls('gui')} {
     position: absolute;
     left: 0;
     top: 0;
+    width: var(--if-screen-w, 176px);
+    height: var(--if-screen-h, 166px);
+    transform: scale(var(--if-scale, 1));
     transform-origin: 0 0;
     image-rendering: pixelated;
   }
@@ -79,13 +89,16 @@ function buildCss(): string {
     width: 100%;
     height: 100%;
     /*
-     * Container textures are 256×256 sheets whose GUI occupies the top-left
-     * 176×166. Scaling the whole sheet into the box shrinks the artwork and
-     * desynchronises it from the slot overlay; object-fit: none draws at the
-     * sheet's natural size and lets the box crop it, which is what the game does.
+     * Painted from variables rather than by an <img>: the URL arrives as
+     * --if-texture and the sheet size as --if-texture-size, so a theme or a station
+     * preset can swap the artwork without runtime changes. The box crops the sheet
+     * at its authored size — stretching a 256×256 sheet into 176×166 would
+     * desynchronise the artwork from the slot overlay.
      */
-    object-fit: none;
-    object-position: top left;
+    background-image: var(--if-texture, none);
+    background-size: var(--if-texture-size, 256px 256px);
+    background-repeat: no-repeat;
+    background-position: 0 0;
     image-rendering: pixelated;
     pointer-events: none;
   }
@@ -102,8 +115,10 @@ function buildCss(): string {
 
   .${cls('slot')} {
     position: absolute;
-    width: 16px;
-    height: 16px;
+    left: var(--if-x, 0px);
+    top: var(--if-y, 0px);
+    width: var(--if-w, 16px);
+    height: var(--if-h, 16px);
     box-sizing: border-box;
     cursor: default;
   }
@@ -126,8 +141,8 @@ function buildCss(): string {
     position: absolute;
     left: 0;
     top: 0;
-    width: 16px;
-    height: 16px;
+    width: var(--if-icon-size, 16px);
+    height: var(--if-icon-size, 16px);
     pointer-events: none;
     image-rendering: pixelated;
   }
@@ -158,10 +173,14 @@ function buildCss(): string {
     top: 0;
     z-index: 1000;
     pointer-events: none;
-    /* Scaled by the binding to match the screen, so the held item is the same
-       size as the slot icons it was taken from. */
+    /* Pointer position and scale are variables, so a host can add its own offset. */
+    transform: translate(var(--if-held-x, 0px), var(--if-held-y, 0px)) scale(var(--if-held-scale, 1));
     transform-origin: top left;
     image-rendering: pixelated;
+  }
+
+  .${cls('held-layer')}[data-visible="false"] {
+    display: none;
   }
 
   .${cls('held-count')} {
@@ -177,14 +196,31 @@ function buildCss(): string {
 
   .${cls('progress')} {
     position: absolute;
+    left: var(--if-x, 0px);
+    top: var(--if-y, 0px);
     overflow: hidden;
+    background-image: var(--if-texture, none);
+    background-size: var(--if-w, 16px) var(--if-h, 16px);
     background-repeat: no-repeat;
     image-rendering: pixelated;
     pointer-events: none;
+    /* Horizontal fill: the visible slice shrinks from the right. */
+    width: calc(var(--if-progress, 0) * var(--if-w, 16px));
+    height: var(--if-h, 16px);
+  }
+
+  .${cls('progress')}[data-direction="up"] {
+    width: var(--if-w, 16px);
+    height: calc(var(--if-progress, 0) * var(--if-h, 16px));
+    /* The flame burns upwards, so the bottom slice of the sprite is the lit part. */
+    background-position: 0 100%;
   }
 
   .${cls('tooltip')} {
     position: fixed;
+    left: var(--if-tooltip-x, 0px);
+    top: var(--if-tooltip-y, 0px);
+    transform: scale(var(--if-tooltip-scale, 1));
     z-index: 2000;
     pointer-events: none;
     padding: 3px 4px;
@@ -200,6 +236,10 @@ function buildCss(): string {
     box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.35);
     /* Grown from the anchor corner when the GUI is scaled up. */
     transform-origin: top left;
+  }
+
+  .${cls('tooltip')}[data-visible="false"] {
+    display: none;
   }
 
   .${cls('tooltip-hold')} {
@@ -348,6 +388,7 @@ function buildCss(): string {
     max-height: 86vh;
     overflow: auto;
     /* The host scales the panel so a dialog showing a GUI matches that GUI. */
+    transform: scale(var(--if-modal-scale, 1));
     transform-origin: center center;
   }
 
@@ -412,6 +453,81 @@ function buildCss(): string {
     display: flex;
     gap: 4px;
     justify-content: flex-end;
+  }
+
+  /*
+   * Composition and widget primitives.
+   *
+   * Everything positional is expressed as a custom property so the values can be
+   * set from JS (style.setProperty('--if-x', '12px')) *and* overridden from a
+   * stylesheet. Inline style.left would make the element impossible to restyle
+   * without !important, which is the whole point of this split.
+   */
+  .${cls('layer')} {
+    position: relative;
+    image-rendering: pixelated;
+    /* Scaled footprint, so a layer participates in normal flow correctly. */
+    width: calc(var(--if-layer-w, 0px) * var(--if-scale, 1));
+    height: calc(var(--if-layer-h, 0px) * var(--if-scale, 1));
+  }
+
+  .${cls('layer-inner')} {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: var(--if-layer-w, 0px);
+    height: var(--if-layer-h, 0px);
+    transform: scale(var(--if-scale, 1));
+    transform-origin: 0 0;
+    image-rendering: pixelated;
+  }
+
+  .${cls('layer-part')} {
+    position: absolute;
+    left: var(--if-x, 0px);
+    top: var(--if-y, 0px);
+  }
+
+  .${cls('widget')} {
+    position: absolute;
+    left: var(--if-x, 0px);
+    top: var(--if-y, 0px);
+  }
+
+  .${cls('widget-image')} {
+    width: var(--if-w, 16px);
+    height: var(--if-h, 16px);
+    background-image: var(--if-texture, none);
+    background-size: var(--if-w, 16px) var(--if-h, 16px);
+    background-repeat: no-repeat;
+    image-rendering: pixelated;
+    pointer-events: none;
+  }
+
+  .${cls('widget-button')} {
+    width: var(--if-w, 16px);
+    height: var(--if-h, 16px);
+  }
+
+  .${cls('picker-slot')} {
+    cursor: pointer;
+  }
+
+  .${cls('destroy-slot')} {
+    cursor: pointer;
+  }
+
+  /**
+   * Preset hook.
+   *
+   * Every preset root carries this class plus a stable data-screen attribute, so a
+   * page can restyle one station without touching the library, e.g.
+   * .if-preset[data-screen="minecraft:furnace"] .if-slot { --if-w: 18px; }
+   */
+  .${cls('preset')} {
+    /* Marker class only: positioning comes from .if-screen (standalone) or
+       .if-layer-part (composed), so the two flows cannot fight over position. */
+    image-rendering: pixelated;
   }
 
   .${cls('hidden')} {

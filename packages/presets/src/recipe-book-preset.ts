@@ -21,13 +21,20 @@
  *    authored coordinate lives in {@link LAYOUT} with the selector it came from.
  *    The legacy page guessed several of these (a 24×24 filter box around a 26×16
  *    sprite, a 100px search field at 2,2); this preset uses the real values.
- * 3. **One scaled unit.** The root element is authored at 147×166 and the whole
- *    thing is transformed by a single `scale()`, exactly like `ScreenView`'s GUI
- *    layer. Shapes and inline labels therefore stay pixel-aligned at every zoom.
+ * 3. **One scaled unit.** The authored 147×166 layer is transformed by a single
+ *    `scale()`, exactly like `ScreenView`'s GUI layer. Shapes and inline labels
+ *    therefore stay pixel-aligned at every zoom. The root *around* that layer is
+ *    only the scaled footprint, so normal document flow reserves the space the
+ *    book actually paints.
  * 4. **Tooltips are the document's, not the book's.** Hover text for tabs, pager,
  *    filter, recipe cells and alternatives goes through the shared
  *    `TooltipManager`, so the book draws the same box as an item slot. A private
  *    tooltip element would be a second, differently styled tooltip on screen.
+ * 5. **CSS owns every visual rule.** All static chrome lives in
+ *    `recipe-book-styles.ts`; this file only writes custom properties
+ *    (`--if-x`, `--if-w`, `--if-texture`, ...) and `data-*` state, so a host page
+ *    can restyle or re-skin the book from a class selector instead of fighting
+ *    inline styles.
  *
  * ```ts
  * const book = createRecipeBookPreset({
@@ -63,20 +70,30 @@ import {
   type RecipeIndex,
   type TagMap,
 } from '@itemframe/recipes';
-import { TooltipManager, cls, type IconHandle, type UiEnvironment } from '@itemframe/ui';
+import {
+  TooltipManager,
+  cls,
+  type IconHandle,
+  type UiEnvironment,
+} from '@itemframe/ui';
 
 import { RecipeBookModel, inferRecipeGrid } from './recipe-book.ts';
+import { ensureRecipeBookStyles } from './recipe-book-styles.ts';
 
 // --------------------------------------------------------------- geometry
 
 /**
- * Authored pixel geometry, taken from the original `styles.css` (which the
- * legacy page verified against the real vanilla texture) and
- * `recipe-book-view.js` (which supplied the values the stylesheet could not
- * express as static rules: the tab/index offsets and the popup size).
+ * Authored geometry the DOM half must hand over at runtime.
  *
- * Every group names the original selector so a future reader can diff this
- * table against the source page instead of trusting the port.
+ * Numbers that JavaScript has to compute with (the grid pitch, the pager x
+ * positions, the popup pitch) live here; numbers that only CSS consumes (static
+ * paddings, the 27px tab pitch, the 4px overlay border) live in
+ * `recipe-book-styles.ts` next to the rule they style. That split means each
+ * authored pixel has exactly one source, so the table and the stylesheet cannot
+ * drift apart.
+ *
+ * Every group names the original selector so a future reader can diff it against
+ * the source page instead of trusting the port.
  */
 const LAYOUT = {
   /** `.recipe-book` — the authored panel box. */
@@ -85,9 +102,10 @@ const LAYOUT = {
   /**
    * `.recipe-tab` / `.recipe-tab.selected` and `recipe-book-view.js:89`
    * (`top = 3 + 27 * index`). Tabs hang off the panel's left edge; the selected
-   * one slides 2px further out (its sprite has the wider border).
+   * one slides 2px further out (its sprite has the wider border). The uniform
+   * 35×27 size and the 27px pitch are applied by the stylesheet.
    */
-  tab: { x: -30, selectedX: -32, firstY: 3, pitchY: 27, width: 35, height: 27 },
+  tab: { x: -30, selectedX: -32, width: 35, height: 27 },
 
   /**
    * `.recipe-tab-icon` plus `.recipe-tab-icon.single` / `.left` / `.right`.
@@ -99,9 +117,9 @@ const LAYOUT = {
   /**
    * `.recipe-search` — the real 81×14 box at 25,13. The legacy rewrite used a
    * 100×14 box at 2,2, which is why its search field stuck out of the sprite
-   * frame.
+   * frame. Its 1px border and 1px 3px padding are static stylesheet rules.
    */
-  search: { x: 25, y: 13, width: 81, height: 14, paddingX: 3, paddingY: 1, border: 1 },
+  search: { x: 25, y: 13, width: 81, height: 14 },
 
   /**
    * `.recipe-filter` — the craftable-only toggle, drawn at its native 26×16
@@ -132,13 +150,12 @@ const LAYOUT = {
    * result" popup. Buttons are native 24×24; `recipe-book-view.js:498-515` adds
    * the 25px pitch, 8px padding (4px border on each side) and 1px first-row
    * offset. The panel is the `overlay_recipe` nine-slice (26.4 `.mcmeta`: 32×32
-   * source, 4px border).
+   * source, 4px border); that static 4px border is a stylesheet rule.
    */
   overlay: {
     buttonSize: 24,
     pitch: 25,
     padding: 8,
-    border: 4,
     maxColumns: 4,
     maxColumnsLarge: 5,
     largeThreshold: 16,
@@ -168,6 +185,12 @@ const DEFAULT_ROWS = 4;
 
 /** How long the pointer must rest on a recipe before `onPonder` fires (ms). */
 const PONDER_HOLD_MS = 900;
+
+/**
+ * The recipe-book sheet is 256×256 in 26.4; the 147×166 panel occupies its
+ * top-left corner, so the background is cropped at the sheet size.
+ */
+const BOOK_SHEET_SIZE = 256;
 
 /** 26.4 texture ids. Sprite names are used directly so a pack override applies. */
 const SPRITES = {
@@ -384,7 +407,11 @@ export interface RecipeBookPresetOptions {
 
 /** The mounted recipe book. */
 export interface RecipeBookPreset {
-  /** Root element, authored at 147×166 and scaled with `transform: scale()`. */
+  /**
+   * Root element. It reserves the *scaled footprint* of the authored 147×166
+   * panel (`calc(147px * var(--if-scale))`), while the panel itself lives on an
+   * inner layer that carries the `scale()` transform.
+   */
   readonly el: HTMLElement;
   /** The DOM-free model, exposed so the host can call `placeInto` on fill. */
   readonly model: RecipeBookModel;
@@ -442,9 +469,6 @@ function isInside(node: Node | null, container: HTMLElement): boolean {
   return false;
 }
 
-/** Style keys whose numeric values are plain numbers, not lengths. */
-const UNITLESS_STYLES = new Set(['zIndex', 'opacity', 'fontWeight', 'flexGrow', 'flexShrink', 'order']);
-
 /** One prebuilt recipe button; the model swaps what it shows on each page. */
 interface RecipeCell {
   readonly button: HTMLButtonElement;
@@ -463,8 +487,10 @@ interface TabView {
 /**
  * Build a recipe book panel.
  *
- * The returned element is authored at the vanilla 147×166 size and scaled as a
- * unit, so the host can drop it into any `aspect-ratio: 147 / 166` frame.
+ * The returned root reserves the scaled footprint of the vanilla 147×166 panel
+ * and the panel itself is scaled as one unit on an inner layer, so the host can
+ * put it in normal document flow next to other content and drop the scale into
+ * any `aspect-ratio: 147 / 166` frame.
  */
 export function createRecipeBookPreset(options: RecipeBookPresetOptions): RecipeBookPreset {
   const environment = options.environment;
@@ -537,23 +563,48 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
 
   // -------------------------------------------------------------- helpers
 
-  /** Create a chrome element with inline styles; every element is border-box. */
+  /**
+   * BEM class inside the preset block.
+   *
+   * The book is one block (`.if-preset-recipe-book`) and every part is an
+   * element of it (`.if-preset-recipe-book__tab`), which is what lets a page
+   * target one piece of chrome without guessing at structural selectors.
+   */
+  function presetClass(name: string): string {
+    return cls(`preset-recipe-book__${name}`);
+  }
+
+  /** Create a chrome element carrying one of the preset's BEM classes. */
   function element<K extends keyof HTMLElementTagNameMap>(
     tag: K,
-    style: Readonly<Record<string, string | number>>,
-    className?: string,
+    className: string,
   ): HTMLElementTagNameMap[K] {
     const el = doc.createElement(tag);
-    if (className) el.className = className;
-    el.style.boxSizing = 'border-box';
-    for (const [key, value] of Object.entries(style)) {
-      // Numeric authored pixels all become lengths; the few unitless CSS
-      // properties (z-index, opacity) stay bare numbers.
-      const cssValue =
-        typeof value === 'number' && !UNITLESS_STYLES.has(key) ? `${value}px` : String(value);
-      (el.style as unknown as Record<string, string>)[key] = cssValue;
-    }
+    el.className = className;
     return el;
+  }
+
+  /**
+   * Write one authored pixel value as a custom property.
+   *
+   * The stylesheet owns the pixel (`left: var(--if-x, 0px)`); JS only hands over
+   * the number. That is what makes the geometry overridable: an inline `left`
+   * could only be beaten with `!important`, a custom property cannot be beaten at
+   * all unless the page means to.
+   */
+  function setPx(el: HTMLElement, name: string, value: number): void {
+    el.style.setProperty(name, `${value}px`);
+  }
+
+  /** Write a raw custom property (URLs, unitless values such as a tab index). */
+  function setVar(el: HTMLElement, name: string, value: string): void {
+    el.style.setProperty(name, value);
+  }
+
+  /** Point a positioned part at authored coordinates. */
+  function place(el: HTMLElement, x: number, y: number): void {
+    setPx(el, '--if-x', x);
+    setPx(el, '--if-y', y);
   }
 
   /** Resolve a texture id through the host, treating failure as "no texture". */
@@ -581,23 +632,25 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
    * Create an item icon through the host.
    *
    * `UiEnvironment.createIcon` is optional (a headless host may not draw icons),
-   * so fall back to a small text placeholder instead of failing to build the
-   * panel. `owned` icons are tracked for `dispose()`; the alternatives popup owns
-   * its icons itself and disposes them when it closes.
+   * so fall back to a text placeholder instead of failing to build the panel. The
+   * placeholder is built in the preset's own document and sized through
+   * `--if-icon-size`, so it needs no inline width/height and follows the same
+   * stylesheet contract as the rest of the chrome.
+   *
+   * The `className` is the styling hook: the class positions the icon and the
+   * stylesheet owns the rest. `owned` icons are tracked for `dispose()`; the
+   * alternatives popup owns its icons itself and disposes them on close.
    */
-  function createIcon(itemId: string, size: number, owned = true): IconHandle {
+  function createIcon(itemId: string, size: number, className?: string, owned = true): IconHandle {
     const factory = environment.createIcon;
     let handle: IconHandle;
     if (factory) {
-      handle = factory({ id: itemId, count: 1 }, { size });
+      handle = factory({ id: itemId, count: 1 }, className ? { size, className } : { size });
     } else {
       const el = doc.createElement('div');
-      el.style.width = `${size}px`;
-      el.style.height = `${size}px`;
-      el.style.overflow = 'hidden';
-      el.style.fontSize = `${Math.max(6, Math.round(size * 0.45))}px`;
-      el.style.lineHeight = `${size}px`;
-      el.style.textAlign = 'center';
+      const fallback = presetClass('icon-fallback');
+      el.className = className ? `${className} ${fallback}` : fallback;
+      setPx(el, '--if-icon-size', size);
       const render = (stack: ItemStack | null): void => {
         el.textContent = stack ? (stack.id.split(':').pop() ?? '').slice(0, 2) : '';
       };
@@ -605,7 +658,7 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
       handle = {
         el,
         setStack: render,
-        setSize: () => {},
+        setSize: (next) => setPx(el, '--if-icon-size', next),
         animated: false,
         dispose: () => el.remove(),
       };
@@ -616,10 +669,7 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
 
   /** Place a 16×16 icon at authored coordinates inside `parent`. */
   function placeIcon(handle: IconHandle, parent: HTMLElement, x: number, y: number): void {
-    handle.el.style.position = 'absolute';
-    handle.el.style.left = `${x}px`;
-    handle.el.style.top = `${y}px`;
-    handle.el.style.pointerEvents = 'none';
+    place(handle.el, x, y);
     parent.append(handle.el);
   }
 
@@ -627,31 +677,19 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
    * Place a scaled-down ingredient icon on an alternatives button.
    *
    * The original used a 16px icon at `scale(0.375)`, so its visible 6px box sits
-   * 5px inside the element box; positioning the element at `-3 + 7*cell` puts the
+   * 5px inside the element box; positioning the cell at `-3 + 7*cell` puts the
    * visible icon at `2 + 7*cell`, exactly as `appendMiniIcon` did.
    *
-   * The scale lives on a wrapper rather than on the host's icon element: a CSS 3D
-   * icon already owns its `transform`, and overwriting it would flatten the icon
-   * instead of shrinking the preview.
+   * The scale lives on the cell wrapper rather than on the host's icon element: a
+   * CSS 3D icon already owns its `transform`, and overwriting it would flatten
+   * the icon instead of shrinking the preview.
    */
   function placeMiniIcon(handle: IconHandle, parent: HTMLElement, x: number, y: number): void {
-    const { miniPitch, miniScale, miniOrigin, miniIconSize } = LAYOUT.overlay;
-    const wrapper = element(
-      'div',
-      {
-        position: 'absolute',
-        left: miniOrigin + x * miniPitch,
-        top: miniOrigin + y * miniPitch,
-        width: miniIconSize,
-        height: miniIconSize,
-        transform: `scale(${miniScale})`,
-        transformOrigin: '50% 50%',
-        pointerEvents: 'none',
-      },
-      cls('recipe-book-mini-icon'),
-    );
-    wrapper.append(handle.el);
-    parent.append(wrapper);
+    const { miniPitch, miniOrigin } = LAYOUT.overlay;
+    const cell = element('div', presetClass('alternatives-cell'));
+    place(cell, miniOrigin + x * miniPitch, miniOrigin + y * miniPitch);
+    cell.append(handle.el);
+    parent.append(cell);
   }
 
   // ------------------------------------------------------- placement policy
@@ -931,28 +969,39 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
 
   // ------------------------------------------------------------ root chrome
 
-  const root = element(
-    'div',
-    {
-      position: 'relative',
-      width: LAYOUT.book.width,
-      height: LAYOUT.book.height,
-      transformOrigin: '0 0',
-      // The tab strip hangs off the left edge at x = -32; the root must not clip
-      // it. Declared explicitly so a host reset (`#id { overflow: hidden }`) or a
-      // future refactor cannot silently swallow the tabs.
-      overflow: 'visible',
-      imageRendering: 'pixelated',
-      userSelect: 'none',
-      color: '#ffffff',
-      font: '9px/9px Minecraft, Unifont, monospace',
-      backgroundColor: '#3f3f3f',
-    },
-    cls('recipe-book'),
-  );
+  // Inject the preset's stylesheet before anything is created: every class the
+  // book emits below is defined there, and nothing is styled inline.
+  ensureRecipeBookStyles(doc);
+
+  const root = doc.createElement('div');
+  // `.if-preset` is the marker class every preset root carries (the shared
+  // stylesheet documents it as the page's restyling hook); the BEM block class
+  // targets this preset's chrome.
+  root.className = `${cls('preset')} ${cls('preset-recipe-book')}`;
   root.setAttribute('role', 'dialog');
   root.setAttribute('aria-label', '配方书');
   root.dataset.preset = 'recipe-book';
+
+  /**
+   * The authored 147×166 layer.
+   *
+   * The root around it is only the *scaled footprint* (`calc(147px *
+   * var(--if-scale))`), which is what normal document flow measures; this child
+   * carries the authored pixels and the single `scale()` transform. Keeping the
+   * two apart is what lets a book sit next to another screen without its
+   * unscaled box overlapping the neighbour once it is zoomed out.
+   */
+  const book = element('div', presetClass('book'));
+  root.append(book);
+
+  // The background is its own child (like `.if-background`), so its texture
+  // variables are scoped to the element that paints them instead of leaking into
+  // every tab, slot and pager button through inheritance.
+  const background = element('div', presetClass('background'));
+  // The 26.4 sheet is 256×256 with the 147×166 panel in its top-left corner, so
+  // it is cropped at the sheet size rather than stretched into the box.
+  setVar(background, '--if-texture-size', `${BOOK_SHEET_SIZE}px ${BOOK_SHEET_SIZE}px`);
+  book.append(background);
 
   currentScale = (() => {
     const candidate = options.scale ?? environment.scale ?? 1;
@@ -962,7 +1011,9 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
   function setScale(scale: number): void {
     if (!Number.isFinite(scale) || scale <= 0) return;
     currentScale = scale;
-    root.style.transform = `scale(${scale})`;
+    // The root carries the value because its *box* is sized from it; the __book
+    // child consumes the same inherited variable for its transform.
+    setVar(root, '--if-scale', String(scale));
   }
 
   function fitTo(container: HTMLElement, maxScale = 4): number {
@@ -976,17 +1027,10 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
   }
 
   // ------------------------------------------------------------ background
-  // The 26.4 sheet is 256×256 with the 147×166 panel in its top-left corner, so
-  // it has to be drawn at its natural size; the old stylesheet's `147px 166px`
-  // was for a sheet that had already been cropped to the panel.
   let backgroundUrl: string | null = null;
   function applyBackground(): void {
-    if (backgroundUrl) {
-      root.style.backgroundImage = `url("${backgroundUrl}")`;
-      root.style.backgroundRepeat = 'no-repeat';
-      root.style.backgroundPosition = '0 0';
-      root.style.backgroundSize = '256px 256px';
-    }
+    if (!backgroundUrl) return;
+    setVar(background, '--if-texture', `url("${backgroundUrl}")`);
   }
 
   // ------------------------------------------------------------------ tabs
@@ -995,51 +1039,40 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
   let tabUrl: string | null = null;
   let tabSelectedUrl: string | null = null;
 
+  // One zero-size anchor for the whole strip: the tab width/height are uniform
+  // and inherited from here, while the per-tab `top` comes from --if-tab-index.
+  const tabsEl = element('div', presetClass('tabs'));
+  setPx(tabsEl, '--if-w', LAYOUT.tab.width);
+  setPx(tabsEl, '--if-h', LAYOUT.tab.height);
+  book.append(tabsEl);
+
   function syncTabs(): void {
+    // Both sprites live on the strip; the selected state below only chooses
+    // between them, so a tab switch does not need to touch image URLs.
+    if (tabUrl) setVar(tabsEl, '--if-texture', `url("${tabUrl}")`);
+    if (tabSelectedUrl) setVar(tabsEl, '--if-texture-selected', `url("${tabSelectedUrl}")`);
     for (const view of tabViews) {
       const selected = view.definition.id === activeTabId;
-      const url = selected ? tabSelectedUrl : tabUrl;
-      view.button.style.left = `${selected ? LAYOUT.tab.selectedX : LAYOUT.tab.x}px`;
-      view.button.style.backgroundImage = url ? `url("${url}")` : '';
+      // The selected sprite's border sticks out 2px further, so the selected tab
+      // slides outwards (`recipe-book-view.js` did the same with `style.left`).
+      setPx(view.button, '--if-x', selected ? LAYOUT.tab.selectedX : LAYOUT.tab.x);
       view.button.setAttribute('aria-selected', String(selected));
+      view.button.dataset.selected = String(selected);
     }
   }
 
   for (const [indexInStrip, definition] of tabs.entries()) {
-    const button = element(
-      'button',
-      {
-        position: 'absolute',
-        left: LAYOUT.tab.x,
-        top: LAYOUT.tab.firstY + indexInStrip * LAYOUT.tab.pitchY,
-        width: LAYOUT.tab.width,
-        height: LAYOUT.tab.height,
-        border: '0',
-        padding: '0',
-        background: 'none no-repeat 0 0',
-        backgroundSize: `${LAYOUT.tab.width}px ${LAYOUT.tab.height}px`,
-        cursor: 'pointer',
-        zIndex: 1,
-        imageRendering: 'pixelated',
-      },
-      cls('recipe-book-tab'),
-    );
+    const button = element('button', presetClass('tab'));
     button.type = 'button';
     button.dataset.tab = definition.id;
+    // The stylesheet turns this into `top: calc(3px + index * 27px)`.
+    setVar(button, '--if-tab-index', String(indexInStrip));
+    setPx(button, '--if-x', LAYOUT.tab.x);
     button.setAttribute('aria-label', definition.label);
     // The tooltip is the document's shared one, not a `title` attribute, so the
     // label gets the same box as an item slot. The provider is re-read on hover,
     // which is what lets a future tab relabel itself without re-registering.
     registerTooltip(button, () => ({ stack: null, description: definition.label }));
-    // Hover is a brightness filter rather than a `*_highlighted` sprite: the 26.4
-    // pack ships `tab`/`tab_selected` but no `tab_highlighted`, so this reproduces
-    // the original `.recipe-tab:hover { filter: brightness(1.08) }` treatment.
-    button.addEventListener('mouseenter', () => {
-      button.style.filter = 'brightness(1.08)';
-    });
-    button.addEventListener('mouseleave', () => {
-      button.style.filter = '';
-    });
     button.addEventListener('click', () => selectTab(definition));
 
     // One centred icon, or two side by side (the equipment/misc tabs).
@@ -1048,44 +1081,26 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
         ? [LAYOUT.tabIcon.leftX, LAYOUT.tabIcon.rightX]
         : [LAYOUT.tabIcon.singleX];
     definition.icons.slice(0, 2).forEach((itemId, iconIndex) => {
-      const handle = createIcon(itemId, LAYOUT.tabIcon.size);
+      const handle = createIcon(itemId, LAYOUT.tabIcon.size, presetClass('tab-icon'));
       placeIcon(handle, button, iconPositions[iconIndex] ?? LAYOUT.tabIcon.singleX, LAYOUT.tabIcon.y);
     });
 
-    root.append(button);
+    tabsEl.append(button);
     tabViews.push({ definition, button });
   }
 
   // ---------------------------------------------------------------- search
 
-  const search = element(
-    'input',
-    {
-      position: 'absolute',
-      left: LAYOUT.search.x,
-      top: LAYOUT.search.y,
-      width: LAYOUT.search.width,
-      height: LAYOUT.search.height,
-      margin: '0',
-      padding: `${LAYOUT.search.paddingY}px ${LAYOUT.search.paddingX}px`,
-      border: `${LAYOUT.search.border}px solid transparent`,
-      background: 'transparent',
-      color: '#ffffff',
-      outline: 'none',
-      font: '8px/12px Minecraft, Unifont, monospace',
-      imageRendering: 'pixelated',
-      zIndex: 1,
-    },
-    cls('recipe-book-search'),
-  );
+  const search = element('input', presetClass('search'));
+  place(search, LAYOUT.search.x, LAYOUT.search.y);
+  setPx(search, '--if-w', LAYOUT.search.width);
+  setPx(search, '--if-h', LAYOUT.search.height);
   search.type = 'search';
   search.placeholder = '搜索...';
   search.autocomplete = 'off';
   search.spellcheck = false;
   search.maxLength = 50;
   search.setAttribute('aria-label', '搜索配方');
-  // The placeholder colour would need a stylesheet rule; hosts that want the
-  // vanilla grey can style `.if-recipe-book-search::placeholder` themselves.
   search.addEventListener('input', () => {
     closeAlternatives();
     model.setQuery(search.value);
@@ -1104,68 +1119,61 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
   /**
    * Give the input the vanilla nine-slice border.
    *
-   * 26.4's `text_field` is a 200×20 sprite with a 1px nine-slice border; a
-   * `border-image` reproduces it at the authored 81×14 box. Without the sprite
-   * the input gets a plain 1px border so it stays visible.
+   * 26.4's `text_field` is a 200×20 sprite with a 1px nine-slice border; the
+   * stylesheet reproduces it at the authored 81×14 box. Without the sprite the
+   * plain #555555 border stays so the field is still visible.
+   *
+   * Both sprite URLs travel as custom properties and focus only flips a
+   * `data-focused` attribute, which is what lets the stylesheet own the
+   * border-image rules (and a page override them).
    */
-  function applyTextField(highlighted: boolean): void {
-    const url = highlighted ? textFieldHighlightedUrl : textFieldUrl;
-    if (!url) {
-      search.style.border = `${LAYOUT.search.border}px solid #555555`;
-      return;
+  function applyTextField(): void {
+    if (textFieldUrl) {
+      setVar(search, '--if-texture', `url("${textFieldUrl}")`);
+      search.dataset.border = 'image';
+    } else {
+      search.dataset.border = 'plain';
     }
-    search.style.border = `${LAYOUT.search.border}px solid transparent`;
-    search.style.borderImageSource = `url("${url}")`;
-    search.style.borderImageSlice = `${LAYOUT.search.border} fill`;
-    search.style.borderImageRepeat = 'stretch';
-    search.style.borderImageWidth = `${LAYOUT.search.border}px`;
+    if (textFieldHighlightedUrl) {
+      setVar(search, '--if-texture-highlighted', `url("${textFieldHighlightedUrl}")`);
+    }
   }
 
-  search.addEventListener('focus', () => applyTextField(true));
-  search.addEventListener('blur', () => applyTextField(false));
+  search.dataset.focused = 'false';
+  search.dataset.border = 'plain';
+  search.addEventListener('focus', () => {
+    search.dataset.focused = 'true';
+  });
+  search.addEventListener('blur', () => {
+    search.dataset.focused = 'false';
+  });
 
-  root.append(search);
+  book.append(search);
 
   // ------------------------------------------------------- filter + station
 
-  const filterButton = element(
-    'button',
-    {
-      position: 'absolute',
-      left: LAYOUT.filter.x,
-      top: LAYOUT.filter.y,
-      width: LAYOUT.filter.width,
-      height: LAYOUT.filter.height,
-      border: '0',
-      padding: '0',
-      background: 'none no-repeat 0 0',
-      backgroundSize: `${LAYOUT.filter.width}px ${LAYOUT.filter.height}px`,
-      cursor: 'pointer',
-      zIndex: 1,
-      imageRendering: 'pixelated',
-    },
-    cls('recipe-book-filter'),
-  );
+  const filterButton = element('button', presetClass('filter'));
+  place(filterButton, LAYOUT.filter.x, LAYOUT.filter.y);
+  setPx(filterButton, '--if-w', LAYOUT.filter.width);
+  setPx(filterButton, '--if-h', LAYOUT.filter.height);
   filterButton.type = 'button';
   filterButton.dataset.action = 'filter';
-  let filterHovered = false;
+  filterButton.dataset.hovered = 'false';
   filterButton.addEventListener('click', () => setCraftableOnly(!craftableOnly));
-  // 26.4 ships `filter_enabled_highlighted` / `filter_disabled_highlighted`, so
-  // the hover swaps the sprite like the original `:hover` rules did instead of
-  // only dimming it.
+  // Hover sets state, not pixels: the stylesheet chooses the `_highlighted`
+  // sprite from `data-hovered` (and the original brightness fallback from
+  // `data-highlight` when the pack has no highlighted sprite).
   filterButton.addEventListener('mouseenter', () => {
-    filterHovered = true;
-    syncFilter();
+    filterButton.dataset.hovered = 'true';
   });
   filterButton.addEventListener('mouseleave', () => {
-    filterHovered = false;
-    syncFilter();
+    filterButton.dataset.hovered = 'false';
   });
   registerTooltip(filterButton, () => ({
     stack: null,
     description: craftableOnly ? '只显示可合成' : '显示全部配方',
   }));
-  root.append(filterButton);
+  book.append(filterButton);
 
   const filterSprites = {
     enabled: null as string | null,
@@ -1179,13 +1187,16 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
     const highlighted = craftableOnly
       ? filterSprites.enabledHighlighted
       : filterSprites.disabledHighlighted;
-    const url = filterHovered && highlighted ? highlighted : base;
-    // Clear as well as set: a fast toggle can land before both sprite URLs have
-    // resolved, and a stale sprite would show the opposite state.
-    filterButton.style.backgroundImage = url ? `url("${url}")` : '';
-    // Packs without the `_highlighted` sprite fall back to the original
-    // stylesheet's brightness hover.
-    filterButton.style.filter = filterHovered && !highlighted ? 'brightness(1.12)' : '';
+    // The defaults live on the *root* as custom properties rather than as inline
+    // background-image declarations. Custom properties inherit, so a host page
+    // can override `--if-filter-texture` / `--if-filter-texture-highlighted` on
+    // `.if-preset-recipe-book__filter` and win over the inherited default — the
+    // "分别覆盖过滤器按钮图片" hook for station-themed art.
+    setVar(root, '--if-filter-texture', base ? `url("${base}")` : 'none');
+    if (highlighted) setVar(root, '--if-filter-texture-highlighted', `url("${highlighted}")`);
+    // Packs without the `_highlighted` sprite get the original brightness hover.
+    filterButton.dataset.highlight = highlighted ? 'sprite' : 'brightness';
+    filterButton.dataset.selected = String(craftableOnly);
     filterButton.setAttribute('aria-pressed', String(craftableOnly));
     filterButton.setAttribute('aria-label', craftableOnly ? '只显示可合成' : '显示全部配方');
   }
@@ -1224,49 +1235,42 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
     manyUncraftable: null,
   };
 
+  // The grid is one positioned box at the authored origin; each cell's offset
+  // inside it is a pair of custom properties, so a 5×4 and a 9×6 grid share the
+  // same CSS rule and only JS computes the pitch.
+  const grid = element('div', presetClass('grid'));
+  place(grid, LAYOUT.grid.x, LAYOUT.grid.y);
+  setPx(grid, '--if-w', LAYOUT.grid.size);
+  setPx(grid, '--if-h', LAYOUT.grid.size);
+  book.append(grid);
+
   for (let index = 0; index < cellCount; index++) {
     const column = index % columns;
     const row = Math.floor(index / columns);
-    const left = LAYOUT.grid.x + column * LAYOUT.grid.pitch;
-    const top = LAYOUT.grid.y + row * LAYOUT.grid.pitch;
-    const button = element(
-      'button',
-      {
-        position: 'absolute',
-        left,
-        top,
-        width: LAYOUT.grid.size,
-        height: LAYOUT.grid.size,
-        border: '0',
-        padding: '0',
-        background: 'none no-repeat 0 0',
-        backgroundSize: `${LAYOUT.grid.size}px ${LAYOUT.grid.size}px`,
-        cursor: 'pointer',
-        imageRendering: 'pixelated',
-      },
-      cls('recipe-book-recipe'),
-    );
+    const cellX = column * LAYOUT.grid.pitch;
+    const cellY = row * LAYOUT.grid.pitch;
+    const button = element('button', presetClass('recipe'));
+    place(button, cellX, cellY);
     button.type = 'button';
     button.hidden = true;
     button.dataset.slotIndex = String(index);
-    const icon = createIcon('minecraft:stone', LAYOUT.recipeIcon.size);
+    const icon = createIcon('minecraft:stone', LAYOUT.recipeIcon.size, presetClass('recipe-icon'));
     icon.setStack(null);
     placeIcon(icon, button, LAYOUT.recipeIcon.x, LAYOUT.recipeIcon.y);
-    const count = element('span', {
-      position: 'absolute',
-      right: '1px',
-      bottom: '0',
-      fontSize: '8px',
-      lineHeight: '8px',
-      color: '#ffffff',
-      textShadow: '1px 1px 0 #3f3f3f',
-      pointerEvents: 'none',
-    });
+    const count = element('span', presetClass('recipe-count'));
     button.append(count);
     bindRecipeCell(button, index);
     registerTooltip(button, () => cellTooltip(index));
-    root.append(button);
-    cells.push({ button, icon, count, left, top });
+    grid.append(button);
+    // The popup anchors to the authored position inside the book, not to the
+    // cell's grid-relative offset, so the two are kept separately.
+    cells.push({
+      button,
+      icon,
+      count,
+      left: LAYOUT.grid.x + cellX,
+      top: LAYOUT.grid.y + cellY,
+    });
   }
 
   /**
@@ -1320,14 +1324,9 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
       if (!recipe) return;
       activateRecipe(recipe);
     });
-    // The original `.recipe-button:hover { filter: brightness(1.12) }` treatment;
-    // there is no `*_highlighted` recipe-button sprite in the 26.4 pack.
-    button.addEventListener('mouseenter', () => {
-      button.style.filter = 'brightness(1.12)';
-    });
-    button.addEventListener('mouseleave', () => {
-      button.style.filter = '';
-    });
+    // Hover is a stylesheet rule (`.__recipe:hover`), not a JS style write: the
+    // 26.4 pack has no `*_highlighted` recipe-button sprite, so CSS reproduces
+    // the original `.recipe-button:hover { filter: brightness(1.12) }`.
     button.addEventListener('contextmenu', (event) => {
       event.preventDefault();
       const recipe = cellRecipes[index];
@@ -1344,9 +1343,13 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
     nextUrl: null as string | null,
     previousHighlightedUrl: null as string | null,
     nextHighlightedUrl: null as string | null,
-    previousHovered: false,
-    nextHovered: false,
   };
+
+  // One positioned strip at the authored y; the buttons and the label are laid
+  // out inside it, so their coordinates stay relative to the panel's bottom.
+  const pagerEl = element('div', presetClass('pager'));
+  setPx(pagerEl, '--if-y', LAYOUT.pager.y);
+  book.append(pagerEl);
 
   /**
    * Paint the pager's normal/hover sprite.
@@ -1354,127 +1357,73 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
    * 26.4 ships `page_backward_highlighted` / `page_forward_highlighted`, which is
    * exactly what the original `.recipe-page-button:hover` rules swapped in; packs
    * without them get the stylesheet's brightness fallback instead of no feedback.
+   * Both URLs travel as custom properties and the hover itself is a
+   * `data-hovered` attribute, so the stylesheet owns the sprite swap.
    */
   function applyPagerSprites(): void {
-    const previous = pager.previousHovered
-      ? (pager.previousHighlightedUrl ?? pager.previousUrl)
-      : pager.previousUrl;
-    previousButton.style.backgroundImage = previous ? `url("${previous}")` : '';
-    previousButton.style.filter =
-      pager.previousHovered && !pager.previousHighlightedUrl ? 'brightness(1.12)' : '';
-    const next = pager.nextHovered ? (pager.nextHighlightedUrl ?? pager.nextUrl) : pager.nextUrl;
-    nextButton.style.backgroundImage = next ? `url("${next}")` : '';
-    nextButton.style.filter = pager.nextHovered && !pager.nextHighlightedUrl ? 'brightness(1.12)' : '';
+    if (pager.previousUrl) setVar(previousButton, '--if-texture', `url("${pager.previousUrl}")`);
+    if (pager.previousHighlightedUrl) {
+      setVar(previousButton, '--if-texture-highlighted', `url("${pager.previousHighlightedUrl}")`);
+    }
+    previousButton.dataset.highlight = pager.previousHighlightedUrl ? 'sprite' : 'brightness';
+    if (pager.nextUrl) setVar(nextButton, '--if-texture', `url("${pager.nextUrl}")`);
+    if (pager.nextHighlightedUrl) {
+      setVar(nextButton, '--if-texture-highlighted', `url("${pager.nextHighlightedUrl}")`);
+    }
+    nextButton.dataset.highlight = pager.nextHighlightedUrl ? 'sprite' : 'brightness';
   }
 
-  const previousButton = element(
-    'button',
-    {
-      position: 'absolute',
-      left: LAYOUT.pager.previousX,
-      top: LAYOUT.pager.y,
-      width: LAYOUT.pager.width,
-      height: LAYOUT.pager.height,
-      border: '0',
-      padding: '0',
-      background: 'none no-repeat 0 0',
-      backgroundSize: `${LAYOUT.pager.width}px ${LAYOUT.pager.height}px`,
-      cursor: 'pointer',
-      zIndex: 1,
-      imageRendering: 'pixelated',
-    },
-    cls('recipe-book-page'),
-  );
-  previousButton.type = 'button';
-  previousButton.dataset.action = 'previous';
-  previousButton.setAttribute('aria-label', '上一页');
-  previousButton.hidden = true;
+  /** Create one arrow button; the two differ only in x, tooltip and click handler. */
+  function pagerButton(action: 'previous' | 'next', label: string, x: number): HTMLButtonElement {
+    const button = element('button', presetClass('page-button'));
+    button.type = 'button';
+    button.dataset.action = action;
+    button.dataset.hovered = 'false';
+    // Until the sprites resolve there is no highlighted texture; the stylesheet
+    // then brightens the normal sprite so hover still gives feedback.
+    button.dataset.highlight = 'brightness';
+    setPx(button, '--if-x', x);
+    setPx(button, '--if-w', LAYOUT.pager.width);
+    setPx(button, '--if-h', LAYOUT.pager.height);
+    button.setAttribute('aria-label', label);
+    button.hidden = true;
+    button.addEventListener('mouseenter', () => {
+      button.dataset.hovered = 'true';
+    });
+    button.addEventListener('mouseleave', () => {
+      button.dataset.hovered = 'false';
+    });
+    registerTooltip(button, () => ({ stack: null, description: label }));
+    pagerEl.append(button);
+    return button;
+  }
+
+  const previousButton = pagerButton('previous', '上一页', LAYOUT.pager.previousX);
+  const nextButton = pagerButton('next', '下一页', LAYOUT.pager.nextX);
   previousButton.addEventListener('click', () => {
     closeAlternatives();
     model.previousPage();
   });
-  previousButton.addEventListener('mouseenter', () => {
-    pager.previousHovered = true;
-    applyPagerSprites();
-  });
-  previousButton.addEventListener('mouseleave', () => {
-    pager.previousHovered = false;
-    applyPagerSprites();
-  });
-  registerTooltip(previousButton, () => ({ stack: null, description: '上一页' }));
-
-  const nextButton = element(
-    'button',
-    {
-      position: 'absolute',
-      left: LAYOUT.pager.nextX,
-      top: LAYOUT.pager.y,
-      width: LAYOUT.pager.width,
-      height: LAYOUT.pager.height,
-      border: '0',
-      padding: '0',
-      background: 'none no-repeat 0 0',
-      backgroundSize: `${LAYOUT.pager.width}px ${LAYOUT.pager.height}px`,
-      cursor: 'pointer',
-      zIndex: 1,
-      imageRendering: 'pixelated',
-    },
-    cls('recipe-book-page'),
-  );
-  nextButton.type = 'button';
-  nextButton.dataset.action = 'next';
-  nextButton.setAttribute('aria-label', '下一页');
-  nextButton.hidden = true;
   nextButton.addEventListener('click', () => {
     closeAlternatives();
     model.nextPage();
   });
-  nextButton.addEventListener('mouseenter', () => {
-    pager.nextHovered = true;
-    applyPagerSprites();
-  });
-  nextButton.addEventListener('mouseleave', () => {
-    pager.nextHovered = false;
-    applyPagerSprites();
-  });
-  registerTooltip(nextButton, () => ({ stack: null, description: '下一页' }));
 
-  const pageLabel = element(
-    'span',
-    {
-      position: 'absolute',
-      left: '0',
-      top: LAYOUT.pager.labelY,
-      width: LAYOUT.pager.labelWidth,
-      textAlign: 'center',
-      fontSize: '9px',
-      lineHeight: '9px',
-      color: '#ffffff',
-      textShadow: '1px 1px 0 #3f3f3f',
-      pointerEvents: 'none',
-      zIndex: 1,
-    },
-    cls('recipe-book-page-label'),
-  );
+  const pageLabel = element('span', presetClass('page-label'));
+  // Relative to the pager strip, which already sits at the authored y.
+  setPx(pageLabel, '--if-y', LAYOUT.pager.labelY - LAYOUT.pager.y);
+  setPx(pageLabel, '--if-w', LAYOUT.pager.labelWidth);
   pageLabel.hidden = true;
-  root.append(previousButton, nextButton, pageLabel);
+  pagerEl.append(pageLabel);
 
   // ------------------------------------------------------- alternatives popup
 
-  const overlay = element(
-    'div',
-    {
-      position: 'absolute',
-      zIndex: 4,
-      border: `${LAYOUT.overlay.border}px solid transparent`,
-      backgroundColor: 'rgba(0, 0, 0, 0.4)',
-    },
-    cls('recipe-book-overlay'),
-  );
+  const overlay = element('div', presetClass('alternatives'));
   overlay.hidden = true;
   overlay.dataset.overlay = 'alternatives';
+  overlay.dataset.frame = 'plain';
   overlay.addEventListener('contextmenu', (event) => event.preventDefault());
-  root.append(overlay);
+  book.append(overlay);
 
   let overlayRecipeUrl: string | null = null;
   let craftingOverlayUrl: string | null = null;
@@ -1487,17 +1436,14 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
 
   function applyOverlayFrame(): void {
     if (overlayRecipeUrl) {
-      overlay.style.border = `${LAYOUT.overlay.border}px solid transparent`;
-      overlay.style.borderImageSource = `url("${overlayRecipeUrl}")`;
-      overlay.style.borderImageSlice = `${LAYOUT.overlay.border} fill`;
-      overlay.style.borderImageRepeat = 'stretch';
-      overlay.style.borderImageWidth = `${LAYOUT.overlay.border}px`;
-      overlay.style.backgroundColor = 'transparent';
+      // The nine-slice source travels as a custom property; the stylesheet's
+      // `[data-frame="texture"]` rule decides how to slice it.
+      setVar(overlay, '--if-texture', `url("${overlayRecipeUrl}")`);
+      overlay.dataset.frame = 'texture';
     } else {
       // No `overlay_recipe` sprite: fall back to the documented 4px frame look
       // so the popup still reads as a panel rather than floating buttons.
-      overlay.style.border = `${LAYOUT.overlay.border}px solid #c6c6c6`;
-      overlay.style.backgroundColor = 'rgba(0, 0, 0, 0.4)';
+      overlay.dataset.frame = 'plain';
     }
   }
 
@@ -1604,52 +1550,53 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
     const width = Math.min(variants.length, maxColumns) * LAYOUT.overlay.pitch + LAYOUT.overlay.padding;
     const height = rowCount * LAYOUT.overlay.pitch + LAYOUT.overlay.padding;
 
-    overlay.style.width = `${width}px`;
-    overlay.style.height = `${height}px`;
+    setPx(overlay, '--if-w', width);
+    setPx(overlay, '--if-h', height);
     // Clamp the popup inside the panel. `clientWidth` is not available in the
-    // Node test DOM, so fall back to the authored size.
-    const panelWidth = root.clientWidth || LAYOUT.book.width;
-    const panelHeight = root.clientHeight || LAYOUT.book.height;
-    overlay.style.left = `${Math.max(0, Math.min(panelWidth - width, anchorLeft))}px`;
-    overlay.style.top = `${Math.max(0, Math.min(panelHeight - height, anchorTop))}px`;
+    // Node test DOM, so fall back to the authored size. The authored layer is
+    // `book`, not the scaled root: these coordinates are in GUI pixels.
+    const panelWidth = book.clientWidth || LAYOUT.book.width;
+    const panelHeight = book.clientHeight || LAYOUT.book.height;
+    setPx(overlay, '--if-x', Math.max(0, Math.min(panelWidth - width, anchorLeft)));
+    setPx(overlay, '--if-y', Math.max(0, Math.min(panelHeight - height, anchorTop)));
     overlay.replaceChildren();
     overlay.hidden = false;
 
     variants.forEach((variant, index) => {
-      const option = element(
-        'button',
-        {
-          position: 'absolute',
-          left: (index % maxColumns) * LAYOUT.overlay.pitch,
-          top: LAYOUT.overlay.buttonY + Math.floor(index / maxColumns) * LAYOUT.overlay.pitch,
-          width: LAYOUT.overlay.buttonSize,
-          height: LAYOUT.overlay.buttonSize,
-          border: '0',
-          padding: '0',
-          background: 'none no-repeat 0 0',
-          backgroundSize: `${LAYOUT.overlay.buttonSize}px ${LAYOUT.overlay.buttonSize}px`,
-          cursor: 'pointer',
-          imageRendering: 'pixelated',
-        },
-        cls('recipe-book-overlay-button'),
-      );
+      const option = element('button', presetClass('alternatives-option'));
       option.type = 'button';
       option.dataset.recipe = variant.id;
+      place(
+        option,
+        (index % maxColumns) * LAYOUT.overlay.pitch,
+        LAYOUT.overlay.buttonY + Math.floor(index / maxColumns) * LAYOUT.overlay.pitch,
+      );
+      setPx(option, '--if-w', LAYOUT.overlay.buttonSize);
+      setPx(option, '--if-h', LAYOUT.overlay.buttonSize);
       const title = recipeTitle(variant, environment);
       option.setAttribute('aria-label', title);
       const url = isCookingRecipe(variant) ? furnaceOverlayUrl : craftingOverlayUrl;
       if (url) {
-        option.style.backgroundImage = `url("${url}")`;
+        setVar(option, '--if-texture', `url("${url}")`);
+        option.dataset.fallback = 'sprite';
       } else {
-        option.style.backgroundColor = '#8b8b8b';
+        option.dataset.fallback = 'plain';
       }
-      // Popup icons live only as long as the popup: pass `owned = false` so
-      // `closeAlternatives` is the single owner (no double dispose).
+      // Each option is a 3×3 crafting-grid preview. The grid box carries the
+      // per-cell size and the 0.375 preview scale; the stylesheet positions the
+      // cells from --if-x/--if-y and does the scaling.
+      const previewGrid = element('div', presetClass('alternatives-grid'));
+      setPx(previewGrid, '--if-w', LAYOUT.overlay.miniIconSize);
+      setPx(previewGrid, '--if-h', LAYOUT.overlay.miniIconSize);
+      setVar(previewGrid, '--if-mini-scale', String(LAYOUT.overlay.miniScale));
       for (const preview of recipePreviewCells(variant)) {
-        const handle = createIcon(preview.id, LAYOUT.overlay.miniIconSize, false);
+        // Popup icons live only as long as the popup: pass `owned = false` so
+        // `closeAlternatives` is the single owner (no double dispose).
+        const handle = createIcon(preview.id, LAYOUT.overlay.miniIconSize, undefined, false);
         overlayIcons.push(handle);
-        placeMiniIcon(handle, option, preview.x, preview.y);
+        placeMiniIcon(handle, previewGrid, preview.x, preview.y);
       }
+      option.append(previewGrid);
       // The original hovered an option and showed its title through the shared
       // tooltip; the option is a grid preview, so there is no single stack to
       // describe.
@@ -1715,6 +1662,9 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
       renderQueued = false;
       if (disposed) return;
       const pageRecipes = model.pageRecipes;
+      // `data-page` lets a host (or a test) tell what the book is showing
+      // without reaching into the model.
+      root.dataset.page = String(model.page);
       variantCounts.clear();
       for (const candidate of model.recipes) {
         const id = candidate.outputs[0]?.id;
@@ -1737,16 +1687,18 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
         const many = output ? (variantCounts.get(output.id) ?? 1) > 1 : false;
         const sprite = spriteFor(craftable, many);
         if (sprite) {
-          cell.button.style.backgroundImage = `url("${sprite}")`;
-          cell.button.style.backgroundColor = '';
-          cell.button.style.border = '0';
+          // The frame sprite is a custom property; the stylesheet decides how it
+          // is painted, and the state attributes below expose craftable/many.
+          setVar(cell.button, '--if-texture', `url("${sprite}")`);
+          cell.button.dataset.sprite = 'slot';
         } else {
-          // No slot sprite available: keep the button visible with a plain
-          // vanilla-grey frame rather than an invisible click target.
-          cell.button.style.backgroundImage = '';
-          cell.button.style.backgroundColor = '#8b8b8b';
-          cell.button.style.border = '1px solid #373737';
+          // No slot sprite available: the `[data-sprite="none"]` rule keeps the
+          // button visible with a plain vanilla-grey frame rather than leaving an
+          // invisible click target.
+          cell.button.dataset.sprite = 'none';
         }
+        cell.button.dataset.craftable = String(craftable);
+        cell.button.dataset.many = String(many);
         cell.icon.setStack(output ? { id: output.id, count: output.count } : null);
         cell.count.textContent = output && output.count > 1 ? String(output.count) : '';
         const title = recipeTitle(recipe, environment);
@@ -1906,10 +1858,11 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
     }),
     resolveFirst(SPRITES.textField).then((url) => {
       textFieldUrl = url;
-      if (!disposed) applyTextField(false);
+      if (!disposed) applyTextField();
     }),
     resolveFirst(SPRITES.textFieldHighlighted).then((url) => {
       textFieldHighlightedUrl = url;
+      if (!disposed) applyTextField();
     }),
   ]).then(() => {
     if (disposed) return;

@@ -71,6 +71,19 @@
  * an item lands on the shared `Cursor` (or the host inventory's cursor), the
  * catalogue is infinite (the model's item list is never consumed), and the same
  * stack is still reported through `onPick` for hosts that mirror the cursor.
+ *
+ * ## Styling contract
+ *
+ * No part of the preset is styled inline. The visual rules — geometry, colours,
+ * sprites, `:hover` / `:focus` / disabled / `[aria-selected]` states — live in
+ * `creative-styles.ts`'s stylesheet, injected once per document under
+ * `CREATIVE_STYLES_KEY`. JS only supplies what CSS cannot know: the
+ * resolved sprite URL (`--if-texture`, `--if-texture-selected`, …), the authored
+ * position of a paged tab (`--if-x` / `--if-y`), the scrollbar thumb's travel
+ * (`--if-scroller-top`) and the GUI scale (`--if-scale`). State is expressed as
+ * classes and data attributes (`data-visible`, `[aria-selected]`, `data-locked`,
+ * `data-enabled`, `.is-hover`), never as inline `display`/`left` values. That is
+ * what makes the menu overridable from a host stylesheet without `!important`.
  */
 
 import {
@@ -106,6 +119,7 @@ import {
   type UiEnvironment,
 } from '@itemframe/ui';
 import { CreativeInventoryModel, type CreativeTab } from './creative.ts';
+import { ensureCreativeStyles } from './creative-styles.ts';
 
 /** Texture id prefix understood by `UiEnvironment.resolveImageUrl`. */
 const TEXTURE_BASE = 'minecraft:gui';
@@ -238,6 +252,21 @@ export const LAYOUT = {
     size: 256,
   },
 } as const;
+
+/**
+ * BEM-ish class inside the creative stylesheet: `part('panel')` names
+ * `.if-preset-creative__panel`.
+ *
+ * The class prefix still comes from `cls()`, so a host that renames the library
+ * prefix gets matching selectors in the injected stylesheet. The root itself is
+ * `.if-preset-creative` (see `CLS_ROOT`), a child always belongs to one root.
+ */
+function part(name: string): string {
+  return cls(`preset-creative__${name}`);
+}
+
+/** Root class of the stylesheet; `cls('preset')` is added too (shared preset hook). */
+const CLS_ROOT = (): string => `${cls('preset')} ${cls('preset-creative')}`;
 
 /** Persistent tab kinds; also the built-in tab ids. */
 export type CreativePersistentKind = 'search' | 'inventory' | 'hotbar' | 'admin';
@@ -479,23 +508,21 @@ interface GridState {
 /**
  * One rendered slot: the widget plus the vanilla chrome around it.
  *
- * The widget owns the icon, count label, hover state and accessibility; the chrome
- * (`hoverBack` / `hoverFront` / `lock`) is the author's texture overlay from the
- * original page, kept here because the preset paints from a sprite atlas rather
- * than from the stylesheet.
+ * The widget owns the icon, count label and accessibility; the chrome
+ * (`slot-highlight` and `lock`, both part of the preset stylesheet) is the
+ * author's texture overlay from the original page. Its *geometry and visibility*
+ * are stylesheet rules keyed on the slot's state (`:hover`/`.is-hover`,
+ * `[data-locked]`); the preset only resolves the sprite URLs into
+ * `--if-texture`. DOM order is the only z-index story: the back highlight is
+ * prepended (behind the icon), the front one appended.
  */
-interface SlotView {
-  readonly widget: SlotWidget;
-  readonly hoverBack: HTMLElement;
-  readonly hoverFront: HTMLElement;
-  /** Lock overlay for `mode: 'unlocked'` pickers; `null` for bound/destroy slots. */
-  readonly lock: HTMLElement | null;
+interface SlotView<T extends SlotWidget = SlotWidget> {
+  readonly widget: T;
 }
 
-/** A tab button plus the icon element inside it. */
+/** A tab button; the icon wrapper is a stylesheet-positioned child of the button. */
 interface TabButtonView {
   readonly button: HTMLButtonElement;
-  readonly iconWrap: HTMLElement;
   /** Index in the host's `tabs` array for item tabs; -1 for persistent tabs. */
   readonly index: number;
   readonly persistent: CreativePersistentTab | undefined;
@@ -528,6 +555,18 @@ export function createCreativeInventoryPreset(
   const isUnlocked = options.isUnlocked ?? (() => true);
   const createIcon: IconFactory = environment.createIcon ?? placeholderIcon;
 
+  /**
+   * The document the whole preset lives in.
+   *
+   * Both stylesheets are installed synchronously before the first element exists:
+   * the shared one positions the slot widgets, the creative one owns everything
+   * else. Doing it here (rather than after building the DOM) also means the
+   * injected order is deterministic for a page that only ever sees this preset.
+   */
+  const presetDocument: Document = environment.document ?? document;
+  ensureStyles(presetDocument);
+  ensureCreativeStyles(presetDocument);
+
   // ---------------------------------------------------------------- inventory
   /**
    * The player inventory behind the hotbar row and the survival-inventory tab.
@@ -545,8 +584,13 @@ export function createCreativeInventoryPreset(
   // ---------------------------------------------------------------- textures
   /** One resolve per texture id, shared by every element that uses it. */
   const textureUrls = new Map<string, Promise<string | null>>();
-  /** Per-element token so a late promise cannot overwrite a newer texture. */
-  const textureTokens = new Map<HTMLElement, number>();
+  /**
+   * Per-element, per-property token so a late promise cannot overwrite a newer
+   * texture. Keyed by property as well as element because one element can carry
+   * several variants at once (a tab has `--if-texture` *and*
+   * `--if-texture-selected`; a pager button has three variants).
+   */
+  const textureTokens = new Map<HTMLElement, Map<string, number>>();
 
   function textureUrl(id: string): Promise<string | null> {
     const cached = textureUrls.get(id);
@@ -563,13 +607,24 @@ export function createCreativeInventoryPreset(
     return pending;
   }
 
-  function setTexture(el: HTMLElement, id: string, target: 'backgroundImage' | 'borderImageSource'): void {
-    const token = (textureTokens.get(el) ?? 0) + 1;
-    textureTokens.set(el, token);
+  /**
+   * Resolve sprite `id` and publish its URL as custom property `property`.
+   *
+   * The stylesheet does the painting (`background-image: var(--if-texture)`); the
+   * preset never writes `backgroundImage` itself, because an inline declaration
+   * would make the sprite impossible for a page to override. `property` names
+   * which variant slot the URL belongs in — plain, `--if-texture-selected`,
+   * `--if-texture-hover`, `--if-texture-disabled`, `--if-texture-size`… — and CSS
+   * chooses between the variants by state.
+   */
+  function setTexture(el: HTMLElement, id: string, property = '--if-texture'): void {
+    const tokens = textureTokens.get(el) ?? new Map<string, number>();
+    textureTokens.set(el, tokens);
+    const token = (tokens.get(property) ?? 0) + 1;
+    tokens.set(property, token);
     void textureUrl(id).then((url) => {
-      if (disposed || !url || textureTokens.get(el) !== token) return;
-      if (target === 'backgroundImage') el.style.backgroundImage = `url("${url}")`;
-      else el.style.borderImageSource = `url("${url}")`;
+      if (disposed || !url || tokens.get(property) !== token) return;
+      el.style.setProperty(property, `url("${url}")`);
     });
   }
 
@@ -628,165 +683,90 @@ export function createCreativeInventoryPreset(
   );
 
   // --------------------------------------------------------------------- DOM
+  /**
+   * Root: the box the page lays out.
+   *
+   * It reserves the *scaled* footprint (`195×216 × --if-scale`) because the menu
+   * is drawn with a transform, and a transformed child contributes its unscaled
+   * size to normal flow. The visual root rules are in the preset stylesheet; the
+   * only thing the preset writes on the root is `--if-scale` (see `applyScale`).
+   */
   const el = h('div', {
-    className: cls('creative-inventory'),
-    attrs: { 'data-creative-inventory': '', role: 'dialog', 'aria-label': 'Creative inventory' },
-    style: {
-      position: 'relative',
-      imageRendering: 'pixelated',
-      userSelect: 'none',
-      fontFamily: "'Minecraft', 'Unifont', monospace",
-      lineHeight: '1',
-      color: '#404040',
+    className: CLS_ROOT(),
+    attrs: {
+      'data-screen': 'minecraft:creative',
+      role: 'dialog',
+      'aria-label': 'Creative inventory',
     },
+    dataset: { creativeInventory: '' },
   });
-  /** Authored-size layer; the root box is `width/height × scale`. */
-  const layer = h('div', {
-    className: cls('creative-layer'),
-    style: {
-      position: 'absolute',
-      left: '0',
-      top: '0',
-      width: `${LAYOUT.width}px`,
-      height: `${LAYOUT.height}px`,
-      transformOrigin: '0 0',
-      transform: 'scale(1)',
-      imageRendering: 'pixelated',
-    },
-  });
+
+  /** Authored-size layer; the stylesheet scales it by the inherited `--if-scale`. */
+  const layer = h('div', { className: part('layer') });
   el.append(layer);
 
-  const shell = h('div', {
-    className: cls('creative-shell'),
-    style: {
-      position: 'relative',
-      width: `${LAYOUT.width}px`,
-      height: `${LAYOUT.height}px`,
-    },
-  });
+  // `.creative-shell { width: 195px; height: 216px }`
+  const shell = h('div', { className: part('shell') });
   layer.append(shell);
 
-  // Pager: prev / "n / m" / next, above the stage (`.creative-pager`).
-  const pager = h('div', {
-    className: cls('creative-pager'),
-    style: {
-      position: 'absolute',
-      left: '0',
-      top: '0',
-      width: `${LAYOUT.width}px`,
-      height: `${LAYOUT.pager.height}px`,
-    },
-  });
+  // Pager: prev / "n / m" / next, above the stage.
+  const pager = h('div', { className: part('pager') });
   shell.append(pager);
 
   const pageLabel = h('div', {
-    className: cls('creative-page-label'),
+    className: part('page-label'),
     dataset: { creativePageLabel: '' },
-    style: {
-      position: 'absolute',
-      left: '0',
-      right: '0',
-      top: `${LAYOUT.pager.labelTop}px`,
-      textAlign: 'center',
-      color: '#ffffff',
-      fontFamily: "'Minecraft', 'Unifont', monospace",
-      fontSize: '9px',
-      lineHeight: '12px',
-      letterSpacing: '1px',
-      textShadow: '1px 1px 0 #3f3f3f',
-      pointerEvents: 'none',
-    },
   });
   pageLabel.textContent = '1 / 1';
 
+  /**
+   * Create one page button.
+   *
+   * Geometry and the 9-slice sprite are stylesheet rules; the preset only
+   * resolves the three texture variants (normal / hovered / disabled) that the
+   * stylesheet chooses between with `:hover` and `:disabled`. That is why there
+   * is no per-button hover bookkeeping any more.
+   */
   function createPageButton(which: 'previous' | 'next'): HTMLButtonElement {
     const button = h('button', {
-      className: cls(`creative-page-button-${which}`),
+      className: part('page-button'),
       attrs: {
         type: 'button',
         'data-creative-page': which,
         'aria-label': which === 'previous' ? FALLBACK_PREVIOUS_PAGE : FALLBACK_NEXT_PAGE,
       },
-      style: {
-        position: 'absolute',
-        top: `${LAYOUT.pager.buttonTop}px`,
-        width: `${LAYOUT.pager.buttonSize}px`,
-        height: `${LAYOUT.pager.buttonSize}px`,
-        boxSizing: 'border-box',
-        padding: '0',
-        border: '3px solid transparent',
-        borderImageSlice: '3 fill',
-        borderImageRepeat: 'stretch',
-        borderImageWidth: '3',
-        background: 'transparent',
-        color: '#ffffff',
-        fontFamily: "'Minecraft', 'Unifont', monospace",
-        fontSize: '10px',
-        lineHeight: '10px',
-        textAlign: 'center',
-        textShadow: '1px 1px 0 #3f3f3f',
-        imageRendering: 'pixelated',
-        cursor: 'pointer',
-      },
     });
     button.textContent = which === 'previous' ? '<' : '>';
-    if (which === 'previous') button.style.left = '0px';
-    else button.style.right = '0px';
     return button;
+  }
+
+  /** Publish the three widget-button sprite variants the stylesheet chooses between. */
+  function applyPageButtonTextures(button: HTMLButtonElement): void {
+    setTexture(button, `${WIDGET_SPRITE_BASE}/button`, '--if-texture');
+    setTexture(button, `${WIDGET_SPRITE_BASE}/button_highlighted`, '--if-texture-hover');
+    setTexture(button, `${WIDGET_SPRITE_BASE}/button_disabled`, '--if-texture-disabled');
   }
 
   const previousButton = createPageButton('previous');
   const nextButton = createPageButton('next');
+  applyPageButtonTextures(previousButton);
+  applyPageButtonTextures(nextButton);
   pager.append(previousButton, pageLabel, nextButton);
 
-  // Stage: panel + tab buttons (`.creative-stage`).
-  const stage = h('div', {
-    className: cls('creative-stage'),
-    style: {
-      position: 'absolute',
-      left: '0',
-      top: `${LAYOUT.pager.height}px`,
-      width: `${LAYOUT.stage.width}px`,
-      height: `${LAYOUT.stage.height}px`,
-    },
-  });
+  // `.creative-stage { width: 195px; height: 192px }` — tabs attach to the stage.
+  const stage = h('div', { className: part('stage') });
   shell.append(stage);
 
-  // Panel (`.creative-panel`) — the 256×256 sheet's top-left 195×136.
+  // Panel: the 256×256 sheet's top-left 195×136, cropped by `--if-texture-size`.
   const panel = h('div', {
-    className: cls('creative-panel'),
+    className: part('panel'),
     dataset: { creativePanel: '' },
-    style: {
-      position: 'absolute',
-      left: `${LAYOUT.panel.x}px`,
-      top: `${LAYOUT.panel.y}px`,
-      width: `${LAYOUT.panel.width}px`,
-      height: `${LAYOUT.panel.height}px`,
-      backgroundRepeat: 'no-repeat',
-      backgroundSize: `${LAYOUT.sheet.size}px ${LAYOUT.sheet.size}px`,
-      imageRendering: 'pixelated',
-      // Unselected tabs poke out from behind the panel; the selected one is above
-      // it (`.creative-panel { z-index: 1 }`, `.creative-tab.selected { z-index: 3 }`).
-      zIndex: '1',
-    },
   });
   stage.append(panel);
 
   const titleEl = h('div', {
-    className: cls('creative-title'),
+    className: part('title'),
     dataset: { creativeTitle: '' },
-    style: {
-      position: 'absolute',
-      left: `${LAYOUT.title.x}px`,
-      top: `${LAYOUT.title.y}px`,
-      fontFamily: "'Minecraft', 'Unifont', monospace",
-      fontSize: '8px',
-      lineHeight: '8px',
-      letterSpacing: '1px',
-      color: '#404040',
-      pointerEvents: 'none',
-      zIndex: '2',
-    },
   });
 
   const searchPlaceholder = environment.locale
@@ -795,10 +775,11 @@ export function createCreativeInventoryPreset(
 
   // The original painted a mirrored copy of the text (the site font could not
   // display inside an `<input>`); a plain transparent-background input is enough
-  // for a library, and keeps the same authored box.
+  // for a library, and keeps the same authored box. Visibility is a data
+  // attribute because the stylesheet owns `display`.
   const searchInput = h('input', {
-    className: cls('creative-search'),
-    dataset: { creativeSearch: '' },
+    className: part('search'),
+    dataset: { creativeSearch: '', visible: 'false' },
     attrs: {
       type: 'text',
       autocomplete: 'off',
@@ -806,88 +787,53 @@ export function createCreativeInventoryPreset(
       placeholder: searchPlaceholder,
       'aria-label': searchPlaceholder,
     },
-    style: {
-      position: 'absolute',
-      left: `${LAYOUT.search.x}px`,
-      top: `${LAYOUT.search.y}px`,
-      width: `${LAYOUT.search.width}px`,
-      height: `${LAYOUT.search.height}px`,
-      padding: '0',
-      border: '0',
-      outline: '0',
-      background: 'transparent',
-      color: '#ffffff',
-      caretColor: '#ffffff',
-      fontFamily: "'Minecraft', 'Unifont', monospace",
-      fontSize: '8px',
-      lineHeight: '9px',
-      textShadow: '1px 1px 0 #3f3f3f',
-      display: 'none',
-      zIndex: '5',
-    },
   });
 
   /**
    * Slot layers.
    *
-   * They are `display: contents`, not absolutely-positioned full-size boxes: a
-   * visible overlay with `inset: 0` would sit on top of the grid and swallow every
-   * pointer event (the original page's bug). With `contents` the layer generates
-   * no box at all, so the only things that can be hit are the slot widgets
-   * themselves — and no ancestor sets `pointer-events: none`.
+   * The stylesheet makes them `display: contents`, not absolutely-positioned
+   * full-size boxes: a visible overlay with `inset: 0` would sit on top of the
+   * grid and swallow every pointer event (the original page's bug). With
+   * `contents` the layer generates no box at all, so the only things that can be
+   * hit are the slot widgets themselves — and no ancestor opts out of hit
+   * testing. Visibility is a `data-visible` attribute so the rule stays in CSS.
    */
   const gridLayer = h('div', {
-    className: cls('creative-grid'),
-    style: { position: 'absolute', inset: '0', display: 'none', zIndex: '4' },
+    className: part('grid'),
+    dataset: { creativeGrid: '', visible: 'false' },
   });
   const mainLayer = h('div', {
-    className: cls('creative-main'),
-    style: { position: 'absolute', inset: '0', display: 'none', zIndex: '4' },
+    className: part('main'),
+    dataset: { creativeMain: '', visible: 'false' },
   });
   const hotbarLayer = h('div', {
-    className: cls('creative-hotbar'),
-    style: { position: 'absolute', inset: '0', display: 'contents', zIndex: '4' },
+    className: part('hotbar'),
+    dataset: { creativeHotbar: '', visible: 'true' },
   });
 
   // Scrollbar track at (175, 18), 112 tall; the handle is the only visible part
   // (the groove is painted into the panel sheet).
   const scrollerTrack = h('div', {
-    className: cls('creative-scroll-track'),
-    dataset: { creativeScrollTrack: '' },
-    style: {
-      position: 'absolute',
-      left: `${LAYOUT.scroller.x}px`,
-      top: `${LAYOUT.scroller.y}px`,
-      width: `${LAYOUT.scroller.width}px`,
-      height: `${LAYOUT.scroller.trackHeight}px`,
-      zIndex: '6',
-      cursor: 'pointer',
-    },
+    className: part('scroller'),
+    dataset: { creativeScrollTrack: '', enabled: 'false', visible: 'false' },
   });
-  // Vanilla never stretches the 12×15 `scroller` sprite: it is a fixed-size sprite
-  // that is *moved* along the 112 px track. Only the travel is proportional to
-  // the page position, which is why the height below is written once and never
-  // recalculated.
+  /**
+   * The thumb.
+   *
+   * Vanilla never stretches the 12×15 `scroller` sprite: it is a fixed-size sprite
+   * that is *moved* along the 112 px track. The authored 12×15 box is a stylesheet
+   * rule and only `--if-scroller-top` is written by `renderScroller`; that is what
+   * makes "travel without stretching" structural rather than a comment.
+   */
   const scrollerHandle = h('div', {
-    className: cls('creative-scroller'),
+    className: part('scroller-handle'),
     dataset: { creativeScroller: '' },
-    style: {
-      position: 'absolute',
-      left: '0',
-      top: '0',
-      width: `${LAYOUT.scroller.width}px`,
-      height: `${LAYOUT.scroller.handleHeight}px`,
-      backgroundRepeat: 'no-repeat',
-      backgroundSize: `${LAYOUT.scroller.width}px ${LAYOUT.scroller.handleHeight}px`,
-      imageRendering: 'pixelated',
-      pointerEvents: 'none',
-    },
   });
   scrollerTrack.append(scrollerHandle);
-  // The sprite keeps its native 12×15 box; `renderScroller` only ever changes
-  // `top`. Write the size through the camelCase accessor as well so hosts that
-  // introspect the element see the authored values.
-  scrollerHandle.style.backgroundSize = `${LAYOUT.scroller.width}px ${LAYOUT.scroller.handleHeight}px`;
+  // Both variants live as variables; `[data-enabled]` on the track picks one.
+  setTexture(scrollerHandle, `${CREATIVE_SPRITE_BASE}/scroller`, '--if-texture');
+  setTexture(scrollerHandle, `${CREATIVE_SPRITE_BASE}/scroller_disabled`, '--if-texture-disabled');
 
   panel.append(titleEl, searchInput, gridLayer, mainLayer, hotbarLayer, scrollerTrack);
 
@@ -902,8 +848,6 @@ export function createCreativeInventoryPreset(
     Number.isFinite(requestedScale) && requestedScale > 0 ? requestedScale : 1;
   let previousDisabled = false;
   let nextDisabled = false;
-  let previousHovered = false;
-  let nextHovered = false;
   /** Slot the pointer is over; the number keys target it. */
   let hoveredSlot: string | null = null;
 
@@ -913,21 +857,21 @@ export function createCreativeInventoryPreset(
   /**
    * Build the chrome around one widget.
    *
-   * The widget already owns the icon, count label and hover class, but the
-   * original page painted the 18×18 slot sprite and the two 24×24 highlight
-   * sprites from the creative atlas, so the chrome elements are appended to the
-   * widget's own box. The back highlight is prepended (behind the icon), the front
-   * one appended (above it) — DOM order is the whole z-index story.
+   * The widget already owns the icon and count label; the original page painted
+   * the 18×18 slot sprite and the two 24×24 highlight sprites from the creative
+   * atlas, so the chrome elements are appended to the widget's own box. Every
+   * size/position/visibility rule is in the stylesheet (keyed on the widget's
+   * `:hover`/`.is-hover`/`[data-locked]` state); here the preset only labels the
+   * widget with the preset class and resolves the sprite URLs into variables. The
+   * back highlight is prepended (behind the icon), the front one appended (above
+   * it) — DOM order is the whole z-index story.
    */
   function createSlotView<T extends SlotWidget>(
     widget: T,
     withLock: boolean,
-  ): SlotView & { readonly widget: T } {
-    widget.el.style.backgroundRepeat = 'no-repeat';
-    widget.el.style.backgroundSize = `${LAYOUT.slot.spriteSize}px ${LAYOUT.slot.spriteSize}px`;
-    widget.el.style.backgroundPosition = `${LAYOUT.slot.spriteOffset}px ${LAYOUT.slot.spriteOffset}px`;
-    widget.el.style.cursor = 'pointer';
-    setTexture(widget.el, `${SLOT_SPRITE_BASE}/slot`, 'backgroundImage');
+  ): SlotView<T> {
+    widget.el.classList.add(part('slot'));
+    setTexture(widget.el, `${SLOT_SPRITE_BASE}/slot`);
 
     const hoverBack = createSlotHighlight('back');
     const hoverFront = createSlotHighlight('front');
@@ -936,62 +880,38 @@ export function createCreativeInventoryPreset(
     widget.el.prepend(hoverBack);
     widget.el.append(hoverFront);
 
-    let lock: HTMLElement | null = null;
     if (withLock) {
-      lock = h('div', {
-        className: cls('creative-lock'),
-        style: {
-          position: 'absolute',
-          inset: '0',
-          background: 'rgba(0, 0, 0, 0.55)',
-          pointerEvents: 'none',
-          display: 'none',
-          zIndex: '5',
-        },
-      });
-      widget.el.append(lock);
+      widget.el.append(h('div', { className: part('lock') }));
     }
 
-    const view = { widget, hoverBack, hoverFront, lock };
+    // The chrome elements stay local: the stylesheet reaches them through the
+    // `__slot-highlight` / `__lock` classes and the widget's state attributes.
+    // The visual hover state is CSS; the class is the explicit hook the preset
+    // keeps in sync (the number-key target needs the same pointerenter anyway).
+    // That is why no handler touches `style.display` any more.
     widget.el.addEventListener('pointerenter', () => {
       hoveredSlot = widget.id;
-      setSlotHover(view, true);
+      widget.el.classList.add('is-hover');
     });
     widget.el.addEventListener('pointerleave', () => {
       if (hoveredSlot === widget.id) hoveredSlot = null;
-      setSlotHover(view, false);
+      widget.el.classList.remove('is-hover');
     });
-    return view;
+    return { widget };
   }
 
   function createSlotHighlight(kind: 'back' | 'front'): HTMLElement {
     const highlight = h('div', {
-      className: cls(`creative-slot-highlight-${kind}`),
-      style: {
-        position: 'absolute',
-        left: `${LAYOUT.slot.highlightOffset}px`,
-        top: `${LAYOUT.slot.highlightOffset}px`,
-        width: `${LAYOUT.slot.highlightSize}px`,
-        height: `${LAYOUT.slot.highlightSize}px`,
-        backgroundRepeat: 'no-repeat',
-        backgroundSize: `${LAYOUT.slot.highlightSize}px ${LAYOUT.slot.highlightSize}px`,
-        imageRendering: 'pixelated',
-        pointerEvents: 'none',
-        display: 'none',
-      },
+      className: `${part('slot-highlight')} ${part(`slot-highlight--${kind}`)}`,
+      dataset: { highlight: kind },
     });
-    setTexture(highlight, `${SLOT_SPRITE_BASE}/slot_highlight_${kind}`, 'backgroundImage');
+    setTexture(highlight, `${SLOT_SPRITE_BASE}/slot_highlight_${kind}`);
     return highlight;
-  }
-
-  function setSlotHover(view: SlotView, on: boolean): void {
-    view.hoverBack.style.display = on ? 'block' : 'none';
-    view.hoverFront.style.display = on ? 'block' : 'none';
   }
 
   /** Every widget that must be disposed and that gets a tooltip registration. */
   const slotViews: SlotView[] = [];
-  const gridViews: (SlotView & { readonly widget: ItemPickerSlotWidget })[] = [];
+  const gridViews: SlotView<ItemPickerSlotWidget>[] = [];
   const gridIndexById = new Map<string, number>();
   const boundViews = new Map<string, SlotView>();
 
@@ -1065,8 +985,9 @@ export function createCreativeInventoryPreset(
     environment,
   });
   destroyWidget.el.dataset.creativeDestroy = '';
+  destroyWidget.el.dataset.visible = 'false';
+  destroyWidget.el.classList.add(part('destroy'));
   destroyWidget.el.setAttribute('aria-label', FALLBACK_DESTROY);
-  destroyWidget.el.style.display = 'none';
   const destroyView = createSlotView(destroyWidget, false);
   slotViews.push(destroyView);
   panel.append(destroyWidget.el);
@@ -1114,14 +1035,8 @@ export function createCreativeInventoryPreset(
    * page. Each slot registers `() => menu.describe(id)` so the destroy slot can
    * explain itself while the cursor is full and picker tooltips always describe
    * the item currently under the pointer.
-   *
-   * The shared stylesheet is installed here explicitly: the slot widgets rely on
-   * `.if-slot` / `.if-slot-icon` / `.if-count-text` for their positioning, and a
-   * standalone preset may be the first ItemFrame widget on the page.
    */
-  const tooltipDocument = environment.document ?? document;
-  ensureStyles(tooltipDocument);
-  const tooltips = TooltipManager.for(tooltipDocument, environment.locale);
+  const tooltips = TooltipManager.for(presetDocument, environment.locale);
   const tooltipRegistrations: { dispose(): void }[] = [];
   for (const view of slotViews) {
     tooltipRegistrations.push(
@@ -1194,35 +1109,11 @@ export function createCreativeInventoryPreset(
     iconStack: ItemStack | null,
   ): TabButtonView {
     const button = h('button', {
-      className: cls('creative-tab'),
-      dataset,
+      className: part('tab'),
+      dataset: { ...dataset, visible: 'false' },
       attrs: { type: 'button', 'aria-label': plainTextOf(label, environment.locale) },
-      style: {
-        position: 'absolute',
-        left: '0',
-        top: '0',
-        width: `${LAYOUT.tabs.width}px`,
-        height: `${LAYOUT.tabs.height}px`,
-        padding: '0',
-        border: '0',
-        backgroundColor: 'transparent',
-        backgroundRepeat: 'no-repeat',
-        backgroundSize: `${LAYOUT.tabs.width}px ${LAYOUT.tabs.height}px`,
-        imageRendering: 'pixelated',
-        cursor: 'pointer',
-        display: 'none',
-      },
     });
-    const iconWrap = h('div', {
-      style: {
-        position: 'absolute',
-        left: `${LAYOUT.tabs.iconLeft}px`,
-        top: `${LAYOUT.tabs.iconTop}px`,
-        width: `${LAYOUT.slot.size}px`,
-        height: `${LAYOUT.slot.size}px`,
-        pointerEvents: 'none',
-      },
-    });
+    const iconWrap = h('div', { className: part('tab-icon') });
     if (iconStack) {
       const icon = createIcon(iconStack, { size: LAYOUT.slot.size });
       icons.push(icon);
@@ -1230,7 +1121,7 @@ export function createCreativeInventoryPreset(
     }
     button.append(iconWrap);
     stage.append(button);
-    return { button, iconWrap, index: -1, persistent: undefined };
+    return { button, index: -1, persistent: undefined };
   }
 
   const itemTabViews: TabButtonView[] = itemTabs.map((tab, index) => {
@@ -1276,15 +1167,29 @@ export function createCreativeInventoryPreset(
   }
 
   // ------------------------------------------------------------------ paint
-  function applyTabSprite(button: HTMLElement, row: 'top' | 'bottom', column: number, selected: boolean): void {
+  /**
+   * Publish a tab's two sprite variants and its row.
+   *
+   * The stylesheet picks between the variants with `[aria-selected="true"]` and
+   * offsets the icon by `[data-sprite-row="bottom"]`, so both URLs are resolved
+   * here once and selection never has to be re-rendered for the sprite. N = the
+   * column + 1 (the `tab_*_N` sprites exist for N = 1..7).
+   */
+  function applyTabSprite(button: HTMLElement, row: 'top' | 'bottom', column: number): void {
     const index = clamp(column + 1, 1, LAYOUT.tabs.spriteColumns);
     button.dataset.spriteRow = row;
     button.dataset.spriteIndex = String(index);
+    setTexture(button, `${CREATIVE_SPRITE_BASE}/tab_${row}_unselected_${index}`);
     setTexture(
       button,
-      `${CREATIVE_SPRITE_BASE}/tab_${row}_${selected ? 'selected' : 'unselected'}_${index}`,
-      'backgroundImage',
+      `${CREATIVE_SPRITE_BASE}/tab_${row}_selected_${index}`,
+      '--if-texture-selected',
     );
+  }
+
+  /** Show/hide a part by state; the display value itself lives in the stylesheet. */
+  function setVisible(target: HTMLElement, visible: boolean): void {
+    target.dataset.visible = visible ? 'true' : 'false';
   }
 
   function renderTabs(): void {
@@ -1292,16 +1197,16 @@ export function createCreativeInventoryPreset(
     for (const view of itemTabViews) {
       const slotIndex = view.index - pageStart;
       const visible = slotIndex >= 0 && slotIndex < LAYOUT.tabs.perPage;
-      view.button.style.display = visible ? 'block' : 'none';
+      setVisible(view.button, visible);
       if (!visible) continue;
       const slot = itemTabSlot(slotIndex);
-      view.button.style.left = `${slot.x}px`;
-      view.button.style.top = `${slot.y}px`;
-      view.iconWrap.style.top = `${slot.row === 'top' ? LAYOUT.tabs.iconTop : LAYOUT.tabs.iconBottomTop}px`;
+      // The authored position is a custom property, not an inline `left`; the tab
+      // strip is paged, so x depends on the current tab page.
+      view.button.style.setProperty('--if-x', `${slot.x}px`);
+      view.button.style.setProperty('--if-y', `${slot.y}px`);
       const selected = viewMode === 'items' && model.tabIndex === view.index;
-      view.button.classList.toggle(cls('creative-tab-selected'), selected);
       view.button.setAttribute('aria-selected', selected ? 'true' : 'false');
-      applyTabSprite(view.button, slot.row, slot.column, selected);
+      applyTabSprite(view.button, slot.row, slot.column);
     }
     for (const view of persistentViews) {
       const tab = view.persistent;
@@ -1309,20 +1214,16 @@ export function createCreativeInventoryPreset(
       const slot = PERSISTENT_SLOTS[tab.kind];
       // Persistent buttons are created hidden like every tab; the layout pass
       // must show them unconditionally — they are not paged.
-      view.button.style.display = 'block';
-      view.button.style.left = `${persistentTabX(slot.column)}px`;
-      view.button.style.top = `${slot.row === 'top' ? LAYOUT.tabs.top : LAYOUT.tabs.bottom}px`;
-      view.iconWrap.style.top = `${slot.row === 'top' ? LAYOUT.tabs.iconTop : LAYOUT.tabs.iconBottomTop}px`;
+      setVisible(view.button, true);
+      view.button.style.setProperty('--if-x', `${persistentTabX(slot.column)}px`);
+      view.button.style.setProperty(
+        '--if-y',
+        `${slot.row === 'top' ? LAYOUT.tabs.top : LAYOUT.tabs.bottom}px`,
+      );
       const selected = viewMode === tab.kind;
-      view.button.classList.toggle(cls('creative-tab-selected'), selected);
       view.button.setAttribute('aria-selected', selected ? 'true' : 'false');
-      applyTabSprite(view.button, slot.row, slot.column, selected);
+      applyTabSprite(view.button, slot.row, slot.column);
     }
-  }
-
-  /** Show/hide an element. `visibleDisplay` carries the layer trick: `contents`. */
-  function setDisplay(target: HTMLElement, visible: boolean, visibleDisplay = 'block'): void {
-    target.style.display = visible ? visibleDisplay : 'none';
   }
 
   function renderTitle(component: TextComponent | undefined): void {
@@ -1344,20 +1245,24 @@ export function createCreativeInventoryPreset(
     const showSearch = viewMode === 'search';
     const panelSheet = showSearch ? 'tab_item_search' : showInventory ? 'tab_inventory' : 'tab_items';
     panel.dataset.background = panelSheet;
-    setTexture(panel, `${PANEL_TEXTURE_BASE}/${panelSheet}`, 'backgroundImage');
+    // The sheet URL is dynamic (per tab); its crop (`--if-texture-size`) is static
+    // CSS. `data-background` keeps the sheet name queryable for hosts/tests.
+    setTexture(panel, `${PANEL_TEXTURE_BASE}/${panelSheet}`);
 
     let heading: TextComponent | undefined;
     if (viewMode === 'items') heading = model.tab?.title;
     else if (viewMode !== 'inventory') heading = persistentFor(viewMode)?.title;
     renderTitle(heading);
 
-    setDisplay(searchInput, showSearch);
-    // `contents` keeps the layer from generating a hit-test box over the panel.
-    setDisplay(gridLayer, showGrid, 'contents');
-    setDisplay(mainLayer, showInventory, 'contents');
-    // The hotbar row is part of every creative panel sheet, so it is always shown.
-    setDisplay(hotbarLayer, true, 'contents');
-    setDisplay(destroyWidget.el, showInventory);
+    setVisible(searchInput, showSearch);
+    // `display: contents` (stylesheet) keeps a layer from generating a hit-test
+    // box over the panel; `data-visible` only records which layer is on.
+    setVisible(gridLayer, showGrid);
+    setVisible(mainLayer, showInventory);
+    // The hotbar row is part of every creative panel sheet: its stylesheet rule is
+    // `display: contents` unconditionally, so `renderPanel` never toggles it (the
+    // `data-visible` marker is set once at creation).
+    setVisible(destroyWidget.el, showInventory);
     if (!showSearch) searchInput.blur();
   }
 
@@ -1385,7 +1290,8 @@ export function createCreativeInventoryPreset(
    * Paint one catalogue slot.
    *
    * Unlocked mode still draws locked items; only the picker source filters them
-   * out, so the lock overlay is presentation, not semantics.
+   * out. The lock overlay is presentation, so it is keyed on `[data-locked]` in
+   * the stylesheet — `refresh()` just repaints the attribute.
    */
   function paintPickerSlot(index: number, stack: ItemStack | null): void {
     const view = gridViews[index];
@@ -1395,8 +1301,6 @@ export function createCreativeInventoryPreset(
     widget.setItem(stack);
     widget.el.dataset.item = stack ? stack.id : '';
     widget.el.dataset.locked = locked ? 'true' : 'false';
-    widget.el.classList.toggle(cls('creative-slot-locked'), locked);
-    if (view.lock) view.lock.style.display = locked ? 'block' : 'none';
     widget.el.setAttribute('aria-label', stack ? itemLabel(stack) : 'empty slot');
   }
 
@@ -1416,48 +1320,33 @@ export function createCreativeInventoryPreset(
     for (const slotId of boundViews.keys()) paintBoundSlot(slotId, inventory.get(slotId));
   }
 
-  // Scrollbar: the sprite is 12×15 and stays 12×15; only `top` is proportional.
+  // Scrollbar: the 12×15 sprite keeps its box; only `--if-scroller-top` is proportional.
   function renderScroller(): void {
     const state = activeGridState();
     if (!state) {
-      setDisplay(scrollerTrack, false);
+      setVisible(scrollerTrack, false);
       return;
     }
-    setDisplay(scrollerTrack, true);
+    setVisible(scrollerTrack, true);
     const enabled = state.maxPage > 0;
     const travel = Math.max(0, LAYOUT.scroller.trackHeight - LAYOUT.scroller.handleHeight);
     const ratio = enabled ? state.page / state.maxPage : 0;
-    scrollerHandle.style.top = `${Math.round(travel * ratio)}px`;
+    scrollerHandle.style.setProperty('--if-scroller-top', `${Math.round(travel * ratio)}px`);
     scrollerTrack.dataset.enabled = enabled ? 'true' : 'false';
-    scrollerTrack.style.cursor = enabled ? 'pointer' : 'default';
-    setTexture(
-      scrollerHandle,
-      `${CREATIVE_SPRITE_BASE}/${enabled ? 'scroller' : 'scroller_disabled'}`,
-      'backgroundImage',
-    );
   }
 
   function tabPageCount(): number {
     return Math.max(1, Math.ceil(itemTabViews.length / LAYOUT.tabs.perPage));
   }
 
-  function applyPageButtonTexture(button: HTMLButtonElement, which: 'previous' | 'next'): void {
-    const disabled = which === 'previous' ? previousDisabled : nextDisabled;
-    const hovered = which === 'previous' ? previousHovered : nextHovered;
-    const sprite = disabled ? 'button_disabled' : hovered ? 'button_highlighted' : 'button';
-    setTexture(button, `${WIDGET_SPRITE_BASE}/${sprite}`, 'borderImageSource');
-    button.style.color = disabled ? '#a0a0a0' : '#ffffff';
-    button.style.cursor = disabled ? 'default' : 'pointer';
-  }
-
   function renderPager(): void {
     pageLabel.textContent = `${tabPage + 1} / ${tabPageCount()}`;
     previousDisabled = tabPage <= 0;
     nextDisabled = tabPage >= tabPageCount() - 1;
+    // `:disabled` in the stylesheet owns the dimmed colour, the default cursor and
+    // the disabled sprite; the preset only sets the button state.
     previousButton.disabled = previousDisabled;
     nextButton.disabled = nextDisabled;
-    applyPageButtonTexture(previousButton, 'previous');
-    applyPageButtonTexture(nextButton, 'next');
   }
 
   function refresh(): void {
@@ -1586,22 +1475,8 @@ export function createCreativeInventoryPreset(
     event.stopPropagation();
     changeTabPage(1);
   });
-  previousButton.addEventListener('pointerenter', () => {
-    previousHovered = true;
-    applyPageButtonTexture(previousButton, 'previous');
-  });
-  previousButton.addEventListener('pointerleave', () => {
-    previousHovered = false;
-    applyPageButtonTexture(previousButton, 'previous');
-  });
-  nextButton.addEventListener('pointerenter', () => {
-    nextHovered = true;
-    applyPageButtonTexture(nextButton, 'next');
-  });
-  nextButton.addEventListener('pointerleave', () => {
-    nextHovered = false;
-    applyPageButtonTexture(nextButton, 'next');
-  });
+  // No pointerenter/pointerleave here: the hovered sprite variant and the hover
+  // colour are `:hover` rules in the stylesheet.
 
   // Wheel over the panel scrolls item pages, as the original did.
   panel.addEventListener(
@@ -1715,11 +1590,17 @@ export function createCreativeInventoryPreset(
   el.addEventListener('contextmenu', (event) => event.preventDefault());
 
   // ------------------------------------------------------------------ scale
+  /**
+   * Change the GUI scale.
+   *
+   * The stylesheet derives both the root's reserved size and the authored layer's
+   * transform from `--if-scale`, so this is the *only* thing the preset writes:
+   * no inline width/height/transform. A page can therefore pin a scale by setting
+   * the same variable in CSS.
+   */
   function applyScale(next: number): void {
     scale = next;
-    layer.style.transform = `scale(${next})`;
-    el.style.width = `${LAYOUT.width * next}px`;
-    el.style.height = `${LAYOUT.height * next}px`;
+    el.style.setProperty('--if-scale', String(next));
     // The tooltip is a document-wide layer; matching the GUI scale keeps it the
     // same visual size as the slot it describes.
     tooltips.setScale(next);

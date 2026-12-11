@@ -5,8 +5,15 @@
  * shim: structure, authored coordinates, tab paging, the `Menu` click matrix, the
  * per-tab quick-move rule, tooltips and lifetimes. Textures are resolved through
  * a stub environment — their content is never asserted, only that the right
- * sprite ids are requested and applied, so the tests do not depend on any pack
- * being loaded.
+ * sprite ids are requested and published as CSS variables, so the tests do not
+ * depend on any pack being loaded.
+ *
+ * The preset has no inline visual styles (that is the styling contract): geometry,
+ * sprites and state live in `creative-styles.ts`. The shim has no CSS engine, so
+ * assertions read custom properties (`--if-x`, `--if-texture`, …), classes and
+ * data attributes; the stylesheet's own rules are asserted against `creativeCss()`
+ * where the rule is what has to be guaranteed (e.g. `display: contents`, the
+ * `:hover`/`[aria-selected]` states, the reserved scaled footprint).
  *
  * The tests drive clicks the way the preset's own handlers do: a synthetic
  * `pointerdown` on the slot element with `button` / `shiftKey`, exactly the
@@ -32,6 +39,10 @@ import {
   type CreativeInventoryPresetOptions,
   type CreativePickAction,
 } from '../src/creative-inventory.ts';
+import {
+  CREATIVE_STYLES_KEY,
+  creativeCss,
+} from '../src/creative-styles.ts';
 
 let dom: FakeDocument;
 let restore: () => void;
@@ -114,6 +125,28 @@ function elements(preset: CreativeInventoryPreset, selector: string): TestElemen
 /** The shim element behind a typed element, for `setBoundingRect`/`hasListener`. */
 function shim(preset: CreativeInventoryPreset, selector: string): FakeElement {
   return element(preset, selector) as unknown as FakeElement;
+}
+
+/**
+ * Read a custom property the preset wrote on an element.
+ *
+ * The DOM shim does not apply CSS, so `style.left`/`style.display` are no longer
+ * observable by design: geometry and state are variables, classes and data
+ * attributes now, and the stylesheet is asserted separately where the rule itself
+ * matters.
+ */
+function styleVar(el: HTMLElement, name: string): string {
+  return el.style.getPropertyValue(name);
+}
+
+/** The creative `<style>` element injected into the fake document. */
+function creativeStyleElement(): FakeElement | null {
+  const styles = dom.querySelectorAll('style[data-itemframe-preset]') as FakeElement[];
+  return (
+    styles.find(
+      (style) => style.getAttribute('data-itemframe-preset') === CREATIVE_STYLES_KEY,
+    ) ?? null
+  );
 }
 
 function tabButton(preset: CreativeInventoryPreset, id: string): TestElement {
@@ -231,22 +264,31 @@ describe('layout constants', () => {
 });
 
 describe('root element and scaling', () => {
-  it('sizes itself to the authored shell and scales as one unit', (t) => {
+  it('hands the scale to the stylesheet through --if-scale', (t) => {
     const preset = create();
     t.after(() => preset.dispose());
-    assert.equal(preset.el.style.width, '195px');
-    assert.equal(preset.el.style.height, '216px');
-    const layer = preset.el.children[0] as HTMLElement;
-    assert.equal(layer.style.transform, 'scale(1)');
+
+    // The stylesheet owns the boxes: the root reserves `195/216 × --if-scale` and
+    // the authored-size layer transforms by the same variable. JS writes neither.
+    assert.equal(styleVar(preset.el, '--if-scale'), '1');
+    assert.equal(preset.el.style.getPropertyValue('width'), '', 'no inline width');
+    assert.equal(preset.el.style.getPropertyValue('height'), '', 'no inline height');
+    assert.equal(preset.el.style.getPropertyValue('transform'), '', 'no inline transform');
+
+    // The footprint contract from the library: a transformed child does not
+    // contribute its scaled size to flow, so the root has to reserve it in CSS.
+    const css = creativeCss();
+    assert.match(css, /calc\(195px \* var\(--if-scale, 1\)\)/);
+    assert.match(css, /calc\(216px \* var\(--if-scale, 1\)\)/);
+    assert.match(css, /transform: scale\(var\(--if-scale, 1\)\)/);
 
     preset.setScale(2);
-    assert.equal(preset.el.style.width, '390px');
-    assert.equal(preset.el.style.height, '432px');
-    assert.equal(layer.style.transform, 'scale(2)');
+    assert.equal(styleVar(preset.el, '--if-scale'), '2');
+    assert.equal(styleVar(preset.el, 'width'), '', 'the box is still a CSS rule');
 
     preset.setScale(Number.NaN);
     preset.setScale(0);
-    assert.equal(layer.style.transform, 'scale(2)', 'invalid scales are ignored');
+    assert.equal(styleVar(preset.el, '--if-scale'), '2', 'invalid scales are ignored');
   });
 
   it('fitTo scales to the container and respects the cap', (t) => {
@@ -255,8 +297,9 @@ describe('root element and scaling', () => {
     const container = dom.createElement('div');
     container.setBoundingRect({ width: 390, height: 432 });
     assert.equal(preset.fitTo(container as unknown as HTMLElement), 2);
-    assert.equal(preset.el.style.width, '390px');
+    assert.equal(styleVar(preset.el, '--if-scale'), '2');
     assert.equal(preset.fitTo(container as unknown as HTMLElement, 1.25), 1.25);
+    assert.equal(styleVar(preset.el, '--if-scale'), '1.25');
 
     const tall = dom.createElement('div');
     tall.setBoundingRect({ width: 1950, height: 216 });
@@ -272,13 +315,13 @@ describe('root element and scaling', () => {
     // No ancestor of an interactive element may opt out of hit testing.
     const ancestors = [
       preset.el,
-      element(preset, '.if-creative-layer'),
-      element(preset, '.if-creative-shell'),
-      element(preset, '.if-creative-stage'),
-      element(preset, '.if-creative-panel'),
-      element(preset, '.if-creative-grid'),
-      element(preset, '.if-creative-main'),
-      element(preset, '.if-creative-hotbar'),
+      element(preset, '.if-preset-creative__layer'),
+      element(preset, '.if-preset-creative__shell'),
+      element(preset, '.if-preset-creative__stage'),
+      element(preset, '.if-preset-creative__panel'),
+      element(preset, '.if-preset-creative__grid'),
+      element(preset, '.if-preset-creative__main'),
+      element(preset, '.if-preset-creative__hotbar'),
     ];
     for (const node of ancestors) {
       assert.notEqual(node.style.pointerEvents, 'none');
@@ -288,12 +331,16 @@ describe('root element and scaling', () => {
     }
 
     // The always-visible layers must not be full-panel boxes covering the grid:
-    // they are `display: contents` and contain only their own slots.
-    assert.equal(element(preset, '.if-creative-grid').style.display, 'contents');
-    assert.equal(element(preset, '.if-creative-hotbar').style.display, 'contents');
-    assert.equal(shim(preset, '.if-creative-grid').childCount, 45);
-    assert.equal(shim(preset, '.if-creative-hotbar').childCount, 9);
-    assert.equal(shim(preset, '.if-creative-main').childCount, 27);
+    // the stylesheet makes them `display: contents` and they contain only their
+    // own slots. This is the CSS half of the regression guard — the shim does not
+    // apply CSS, so assert the rule text rather than a computed display.
+    const css = creativeCss();
+    assert.match(css, /__hotbar\s*\{[^}]*display: contents/);
+    assert.match(css, /__grid\[data-visible="true"\][\s\S]*?display: contents/);
+    assert.match(css, /__main\[data-visible="true"\][\s\S]*?display: contents/);
+    assert.equal(shim(preset, '.if-preset-creative__grid').childCount, 45);
+    assert.equal(shim(preset, '.if-preset-creative__hotbar').childCount, 9);
+    assert.equal(shim(preset, '.if-preset-creative__main').childCount, 27);
 
     // Every control has a real listener, not just a visual.
     assert.equal(gridSlot(preset, 0).dataset.kind, 'picker', 'catalogue slots are picker widgets');
@@ -323,29 +370,35 @@ describe('tab strip', () => {
     const tabs = elements(preset, '[data-tab-kind="item"]');
     assert.equal(tabs.length, 7);
 
-    // `placeTabButton()`: x = 27 * column, top row y=0, bottom row y=160.
+    // `placeTabButton()`: x = 27 * column, top row y=0, bottom row y=160. The
+    // position is a custom property, not an inline `left`, so the tab page can be
+    // restyled from CSS.
     const expected = [
-      { left: '0px', top: '0px' },
-      { left: '27px', top: '0px' },
-      { left: '54px', top: '0px' },
-      { left: '81px', top: '0px' },
-      { left: '108px', top: '0px' },
-      { left: '0px', top: '160px' },
-      { left: '27px', top: '160px' },
+      { x: '0px', y: '0px' },
+      { x: '27px', y: '0px' },
+      { x: '54px', y: '0px' },
+      { x: '81px', y: '0px' },
+      { x: '108px', y: '0px' },
+      { x: '0px', y: '160px' },
+      { x: '27px', y: '160px' },
     ];
     for (let index = 0; index < expected.length; index += 1) {
       const button = tabButton(preset, `tab_${index}`);
-      assert.equal(button.style.left, expected[index].left, `tab ${index} left`);
-      assert.equal(button.style.top, expected[index].top, `tab ${index} top`);
-      assert.equal(button.style.display, 'block');
+      assert.equal(styleVar(button, '--if-x'), expected[index].x, `tab ${index} x`);
+      assert.equal(styleVar(button, '--if-y'), expected[index].y, `tab ${index} y`);
+      assert.equal(button.dataset.visible, 'true');
+      assert.equal(button.style.getPropertyValue('left'), '', 'no inline left');
     }
 
-    // Sprites: N = column + 1, row decides top/bottom, selection decides suffix.
+    // Sprites: N = column + 1, row decides top/bottom. The selection decides
+    // which variable the stylesheet paints, so both variants are resolved.
     await flush();
-    assert.match(tabButton(preset, 'tab_0').style.backgroundImage, /tab_top_selected_1/);
-    assert.match(tabButton(preset, 'tab_4').style.backgroundImage, /tab_top_unselected_5/);
-    assert.match(tabButton(preset, 'tab_5').style.backgroundImage, /tab_bottom_unselected_1/);
-    assert.match(tabButton(preset, 'tab_6').style.backgroundImage, /tab_bottom_unselected_2/);
+    assert.match(styleVar(tabButton(preset, 'tab_0'), '--if-texture-selected'), /tab_top_selected_1/);
+    assert.match(styleVar(tabButton(preset, 'tab_4'), '--if-texture'), /tab_top_unselected_5/);
+    assert.match(styleVar(tabButton(preset, 'tab_5'), '--if-texture'), /tab_bottom_unselected_1/);
+    assert.match(styleVar(tabButton(preset, 'tab_6'), '--if-texture'), /tab_bottom_unselected_2/);
+    // The row is a data attribute, because the icon offset is a CSS rule.
+    assert.equal(tabButton(preset, 'tab_6').dataset.spriteRow, 'bottom');
   });
 
   it('places the persistent tabs in the fixed right-hand slots and shows them', async (t) => {
@@ -355,28 +408,28 @@ describe('tab strip', () => {
 
     // hotbar: top column 5 → 195 - 27*(7-5) + 1 = 142
     const hotbar = tabButton(preset, 'hotbar');
-    assert.equal(hotbar.style.left, '142px');
-    assert.equal(hotbar.style.top, '0px');
+    assert.equal(styleVar(hotbar, '--if-x'), '142px');
+    assert.equal(styleVar(hotbar, '--if-y'), '0px');
     // search: top column 6 → 169
     const search = tabButton(preset, 'search');
-    assert.equal(search.style.left, '169px');
-    assert.equal(search.style.top, '0px');
+    assert.equal(styleVar(search, '--if-x'), '169px');
+    assert.equal(styleVar(search, '--if-y'), '0px');
     // inventory: bottom column 6 → 169 / y 160
     const inventory = tabButton(preset, 'inventory');
-    assert.equal(inventory.style.left, '169px');
-    assert.equal(inventory.style.top, '160px');
-    // Regression: persistent tabs used to be created `display: none` and never
-    // shown, so the page saw no tabs at all.
+    assert.equal(styleVar(inventory, '--if-x'), '169px');
+    assert.equal(styleVar(inventory, '--if-y'), '160px');
+    // Regression: persistent tabs used to be created hidden and never shown, so
+    // the page saw no tabs at all. Visibility is `data-visible` now.
     for (const button of [hotbar, search, inventory]) {
-      assert.equal(button.style.display, 'block');
+      assert.equal(button.dataset.visible, 'true');
     }
     // op_blocks/admin was hidden by commit 79a6341.
     assert.equal(preset.el.querySelector('[data-tab-id="admin"]'), null);
     assert.equal(preset.el.querySelector('[data-persistent-kind="admin"]'), null);
 
     await flush();
-    assert.match(search.style.backgroundImage, /tab_top_unselected_7/);
-    assert.match(inventory.style.backgroundImage, /tab_bottom_unselected_7/);
+    assert.match(styleVar(search, '--if-texture'), /tab_top_unselected_7/);
+    assert.match(styleVar(inventory, '--if-texture'), /tab_bottom_unselected_7/);
   });
 
   it('renders exactly the persistent tabs the page asks for', (t) => {
@@ -388,11 +441,11 @@ describe('tab strip', () => {
 
     assert.equal(elements(preset, '[data-tab-kind="persistent"]').length, 3);
     for (const id of ['search', 'hotbar', 'inventory']) {
-      assert.equal(tabButton(preset, id).style.display, 'block', `${id} is laid out`);
+      assert.equal(tabButton(preset, id).dataset.visible, 'true', `${id} is laid out`);
     }
-    assert.equal(tabButton(preset, 'hotbar').style.left, '142px');
-    assert.equal(tabButton(preset, 'search').style.left, '169px');
-    assert.equal(tabButton(preset, 'inventory').style.left, '169px');
+    assert.equal(styleVar(tabButton(preset, 'hotbar'), '--if-x'), '142px');
+    assert.equal(styleVar(tabButton(preset, 'search'), '--if-x'), '169px');
+    assert.equal(styleVar(tabButton(preset, 'inventory'), '--if-x'), '169px');
     assert.equal(preset.el.querySelector('[data-tab-id="admin"]'), null);
   });
 
@@ -405,9 +458,9 @@ describe('tab strip', () => {
     assert.ok(tabButton(preset, 'search'));
     const admin = tabButton(preset, 'admin');
     // admin is bottom column 5 → 142 / 160
-    assert.equal(admin.style.left, '142px');
-    assert.equal(admin.style.top, '160px');
-    assert.equal(admin.style.display, 'block');
+    assert.equal(styleVar(admin, '--if-x'), '142px');
+    assert.equal(styleVar(admin, '--if-y'), '160px');
+    assert.equal(admin.dataset.visible, 'true');
     assert.equal(preset.el.querySelector('[data-tab-id="hotbar"]'), null);
     assert.equal(preset.el.querySelector('[data-tab-id="inventory"]'), null);
   });
@@ -422,11 +475,15 @@ describe('tab strip', () => {
     assert.equal(preset.model.tabIndex, 2);
 
     await flush();
-    assert.match(tabButton(preset, 'tab_2').style.backgroundImage, /tab_top_selected_3/);
-    assert.match(tabButton(preset, 'tab_0').style.backgroundImage, /tab_top_unselected_1/);
+    // Selection is an attribute; the stylesheet picks the selected sprite through
+    // [aria-selected="true"], so the unselected variant stays untouched.
+    assert.equal(tabButton(preset, 'tab_2').getAttribute('aria-selected'), 'true');
+    assert.match(styleVar(tabButton(preset, 'tab_2'), '--if-texture-selected'), /tab_top_selected_3/);
+    assert.equal(tabButton(preset, 'tab_0').getAttribute('aria-selected'), 'false');
+    assert.match(styleVar(tabButton(preset, 'tab_0'), '--if-texture'), /tab_top_unselected_1/);
     assert.equal(element(preset, '[data-creative-title]').textContent, 'Tab 2');
     assert.match(
-      element(preset, '[data-creative-panel]').style.backgroundImage,
+      styleVar(element(preset, '[data-creative-panel]'), '--if-texture'),
       /container\/creative_inventory\/tab_items/,
     );
     assert.ok(requested.includes('minecraft:gui/container/creative_inventory/tab_items'));
@@ -439,16 +496,16 @@ describe('tab strip', () => {
 
     const searchInputEl = element(preset, '[data-creative-search]');
     const searchInput = searchInputEl as unknown as HTMLInputElement;
-    assert.equal(searchInput.style.display, 'none', 'hidden outside the search tab');
+    assert.equal(searchInputEl.dataset.visible, 'false', 'hidden outside the search tab');
     assert.equal(searchInput.getAttribute('placeholder'), '搜索...');
 
     tabButton(preset, 'search').dispatchEvent({ type: 'click' });
-    assert.equal(searchInput.style.display, 'block');
+    assert.equal(searchInputEl.dataset.visible, 'true');
     assert.equal(dom.activeElement, searchInputEl as unknown as FakeElement, 'the field is focused');
     assert.equal(element(preset, '[data-creative-title]').textContent, '搜索物品');
     await flush();
     assert.match(
-      element(preset, '[data-creative-panel]').style.backgroundImage,
+      styleVar(element(preset, '[data-creative-panel]'), '--if-texture'),
       /container\/creative_inventory\/tab_item_search/,
     );
 
@@ -461,7 +518,7 @@ describe('tab strip', () => {
 
     // Leaving the search tab restores the item grid.
     tabButton(preset, 'tab_0').dispatchEvent({ type: 'click' });
-    assert.equal(searchInput.style.display, 'none');
+    assert.equal(searchInputEl.dataset.visible, 'false');
     assert.equal(gridSlot(preset, 0).dataset.item, 'minecraft:item_0_0');
   });
 
@@ -471,18 +528,18 @@ describe('tab strip', () => {
     t.after(() => preset.dispose());
 
     const destroy = destroySlot(preset);
-    assert.equal(destroy.style.display, 'none');
+    assert.equal(destroy.dataset.visible, 'false');
     tabButton(preset, 'inventory').dispatchEvent({ type: 'click' });
 
-    assert.equal(destroy.style.display, 'block');
+    assert.equal(destroy.dataset.visible, 'true');
     assert.equal(element(preset, '[data-creative-title]').textContent, '');
-    assert.equal(element(preset, '.if-creative-grid').style.display, 'none');
-    assert.equal(element(preset, '.if-creative-main').style.display, 'contents');
+    assert.equal(element(preset, '.if-preset-creative__grid').dataset.visible, 'false');
+    assert.equal(element(preset, '.if-preset-creative__main').dataset.visible, 'true');
     // The hotbar row is drawn on every creative panel sheet.
-    assert.equal(element(preset, '.if-creative-hotbar').style.display, 'contents');
+    assert.equal(element(preset, '.if-preset-creative__hotbar').dataset.visible, 'true');
     await flush();
     assert.match(
-      element(preset, '[data-creative-panel]').style.backgroundImage,
+      styleVar(element(preset, '[data-creative-panel]'), '--if-texture'),
       /container\/creative_inventory\/tab_inventory/,
     );
   });
@@ -493,10 +550,10 @@ describe('tab strip', () => {
 
     tabButton(preset, 'hotbar').dispatchEvent({ type: 'click' });
     assert.equal(element(preset, '[data-creative-title]').textContent, '已保存的快捷栏');
-    assert.equal(element(preset, '.if-creative-grid').style.display, 'none');
-    assert.equal(element(preset, '.if-creative-main').style.display, 'none');
-    assert.equal(element(preset, '.if-creative-hotbar').style.display, 'contents');
-    assert.equal(destroySlot(preset).style.display, 'none');
+    assert.equal(element(preset, '.if-preset-creative__grid').dataset.visible, 'false');
+    assert.equal(element(preset, '.if-preset-creative__main').dataset.visible, 'false');
+    assert.equal(element(preset, '.if-preset-creative__hotbar').dataset.visible, 'true');
+    assert.equal(destroySlot(preset).dataset.visible, 'false');
   });
 
   it('the admin tab becomes an empty item grid when enabled', (t) => {
@@ -504,7 +561,7 @@ describe('tab strip', () => {
     t.after(() => preset.dispose());
     tabButton(preset, 'admin').dispatchEvent({ type: 'click' });
     assert.equal(element(preset, '[data-creative-title]').textContent, '管理员用品');
-    assert.equal(element(preset, '.if-creative-grid').style.display, 'contents');
+    assert.equal(element(preset, '.if-preset-creative__grid').dataset.visible, 'true');
     assert.equal(gridSlot(preset, 0).dataset.item, '');
     assert.equal(element(preset, '[data-creative-scroll-track]').dataset.enabled, 'false');
   });
@@ -521,30 +578,33 @@ describe('tab paging', () => {
     const previous = previousEl as unknown as HTMLButtonElement;
     const next = nextEl as unknown as HTMLButtonElement;
 
-    // NeoForge widget geometry: 18×18 at top 3, left/right edges.
-    assert.equal(previous.style.left, '0px');
-    assert.equal(next.style.right, '0px');
-    assert.equal(previous.style.top, '3px');
-    assert.equal(previous.style.width, '18px');
+    // NeoForge widget geometry: 18×18 at top 3, left/right edges. Geometry and
+    // the sprite variants are stylesheet rules; the preset only flips `disabled`.
+    assert.equal(styleVar(previousEl, 'left'), '', 'no inline left');
+    assert.equal(styleVar(nextEl, 'right'), '', 'no inline right');
+    const css = creativeCss();
+    assert.match(css, /__page-button\s*\{[^}]*width: 18px;[^}]*height: 18px/);
+    assert.match(css, /__page-button\[data-creative-page="previous"\]\s*\{\s*left: 0;/);
+    assert.match(css, /__page-button\[data-creative-page="next"\]\s*\{\s*right: 0;/);
 
     assert.equal(label.textContent, '1 / 2');
     assert.equal(previous.disabled, true);
     assert.equal(next.disabled, false);
-    assert.equal(tabButton(preset, 'tab_0').style.display, 'block');
-    assert.equal(tabButton(preset, 'tab_10').style.display, 'none');
+    assert.equal(tabButton(preset, 'tab_0').dataset.visible, 'true');
+    assert.equal(tabButton(preset, 'tab_10').dataset.visible, 'false');
 
     nextEl.dispatchEvent({ type: 'click' });
     assert.equal(label.textContent, '2 / 2');
-    assert.equal(tabButton(preset, 'tab_10').style.display, 'block');
-    assert.equal(tabButton(preset, 'tab_10').style.left, '0px');
-    assert.equal(tabButton(preset, 'tab_11').style.left, '27px');
-    assert.equal(tabButton(preset, 'tab_0').style.display, 'none');
+    assert.equal(tabButton(preset, 'tab_10').dataset.visible, 'true');
+    assert.equal(styleVar(tabButton(preset, 'tab_10'), '--if-x'), '0px');
+    assert.equal(styleVar(tabButton(preset, 'tab_11'), '--if-x'), '27px');
+    assert.equal(tabButton(preset, 'tab_0').dataset.visible, 'false');
     assert.equal(previous.disabled, false);
     assert.equal(next.disabled, true);
 
     previousEl.dispatchEvent({ type: 'click' });
     assert.equal(label.textContent, '1 / 2');
-    assert.equal(tabButton(preset, 'tab_0').style.display, 'block');
+    assert.equal(tabButton(preset, 'tab_0').dataset.visible, 'true');
   });
 
   it('disables both buttons when there is a single tab page', (t) => {
@@ -575,15 +635,18 @@ describe('scrollbar paging', () => {
 
     const handle = element(preset, '[data-creative-scroller]');
     // Vanilla keeps the 12×15 sprite; the old code stretched it to 101 px here.
-    assert.equal(handle.style.width, '12px', 'the authored thumb width');
-    assert.equal(handle.style.height, '15px', 'the authored thumb height');
-    assert.equal(handle.style.backgroundSize, '12px 15px');
-    assert.equal(handle.style.top, '0px');
+    // The size is a stylesheet rule now (asserted below) and the only dynamic
+    // value is the thumb's travel.
+    const css = creativeCss();
+    assert.match(css, /__scroller-handle\s*\{[^}]*width: 12px;[^}]*height: 15px/);
+    assert.equal(styleVar(handle, 'width'), '', 'no inline thumb width');
+    assert.equal(styleVar(handle, 'height'), '', 'no inline thumb height');
+    assert.equal(styleVar(handle, '--if-scroller-top'), '0px');
 
     preset.model.setPage(1);
     // Only the travel is proportional: the 112 px track minus the 15 px thumb.
-    assert.equal(handle.style.top, '97px');
-    assert.equal(handle.style.height, '15px', 'the thumb never stretches');
+    assert.equal(styleVar(handle, '--if-scroller-top'), '97px');
+    assert.equal(styleVar(handle, 'height'), '', 'the thumb never stretches');
   });
 
   it('drags and click-jumps using the native handle', async (t) => {
@@ -599,20 +662,20 @@ describe('scrollbar paging', () => {
     track.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 6, clientY: 110, pointerId: 1 });
     assert.equal(preset.model.page, 1);
     assert.equal(gridSlot(preset, 0).dataset.item, 'minecraft:item_0_45');
-    assert.equal(handle.style.top, '97px');
+    assert.equal(styleVar(handle, '--if-scroller-top'), '97px');
 
     // While captured, moving the pointer pages continuously.
     track.dispatchEvent({ type: 'pointermove', clientX: 6, clientY: 0, pointerId: 1 });
     assert.equal(preset.model.page, 0);
     assert.equal(gridSlot(preset, 0).dataset.item, 'minecraft:item_0_0');
-    assert.equal(handle.style.top, '0px');
+    assert.equal(styleVar(handle, '--if-scroller-top'), '0px');
 
     track.dispatchEvent({ type: 'pointerup', pointerId: 1 });
     track.dispatchEvent({ type: 'pointermove', clientX: 6, clientY: 110, pointerId: 1 });
     assert.equal(preset.model.page, 0, 'the drag ends with pointerup');
 
     await flush();
-    assert.match(handle.style.backgroundImage, /creative_inventory\/scroller"/);
+    assert.match(styleVar(handle, '--if-texture'), /creative_inventory\/scroller"/);
   });
 
   it('shows the disabled sprite and ignores the track when there is one page', async (t) => {
@@ -624,14 +687,19 @@ describe('scrollbar paging', () => {
     track.setBoundingRect({ left: 0, top: 0, width: 12, height: 112 });
     assert.equal(track.dataset.enabled, 'false');
     const handle = element(preset, '[data-creative-scroller]');
-    assert.equal(handle.style.height, '15px', 'the authored handle size');
-    assert.equal(handle.style.top, '0px');
+    assert.equal(styleVar(handle, 'height'), '', 'the authored handle size is CSS');
+    assert.equal(styleVar(handle, '--if-scroller-top'), '0px');
 
     track.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 6, clientY: 90, pointerId: 1 });
     assert.equal(preset.model.page, 0);
 
     await flush();
-    assert.match(handle.style.backgroundImage, /creative_inventory\/scroller_disabled/);
+    // Both variants are variables; [data-enabled="false"] picks the disabled one.
+    assert.match(styleVar(handle, '--if-texture-disabled'), /creative_inventory\/scroller_disabled/);
+    assert.match(
+      creativeCss(),
+      /data-enabled="false"\][^}]*__scroller-handle[\s\S]*?--if-texture-disabled/,
+    );
   });
 });
 
@@ -728,9 +796,11 @@ describe('picker click matrix', () => {
     const lockedSlot = gridSlot(preset, 0);
     const openSlot = gridSlot(preset, 1);
     assert.equal(lockedSlot.dataset.locked, 'true');
-    const lock = lockedSlot.querySelector('.if-creative-lock') as HTMLElement | null;
+    const lock = lockedSlot.querySelector('.if-preset-creative__lock') as HTMLElement | null;
     assert.ok(lock, 'the lock overlay exists');
-    assert.equal(lock.style.display, 'block');
+    // Visibility is a stylesheet rule keyed on [data-locked]; no inline display.
+    assert.equal(lock.style.getPropertyValue('display'), '', 'the lock visibility is CSS');
+    assert.match(creativeCss(), /__slot\[data-locked="true"\] > [^{]*__lock\s*\{\s*display: block;/);
     assert.equal(openSlot.dataset.locked, 'false');
     assert.equal(preset.menu.cursor.stack, null);
 
@@ -758,9 +828,12 @@ describe('destroy slot', () => {
     t.after(() => preset.dispose());
     const cursor = preset.menu.cursor;
 
-    assert.equal(destroySlot(preset).style.display, 'none');
+    assert.equal(destroySlot(preset).dataset.visible, 'false');
     tabButton(preset, 'inventory').dispatchEvent({ type: 'click' });
-    assert.equal(destroySlot(preset).style.display, 'block');
+    assert.equal(destroySlot(preset).dataset.visible, 'true');
+    // The destroy slot's own sprite/positioning is stylesheet work; the preset
+    // only marks the widget as the destroy slot.
+    assert.ok(destroySlot(preset).className.includes('if-preset-creative__destroy'));
 
     cursor.set({ id: 'minecraft:item_0_0', count: 2 });
     destroySlot(preset).dispatchEvent({ type: 'pointerdown', button: 0 });
@@ -909,6 +982,9 @@ describe('icons and textures', () => {
     assert.ok(
       requested.includes('minecraft:gui/sprites/container/creative_inventory/tab_top_selected_1'),
     );
+    assert.ok(
+      requested.includes('minecraft:gui/sprites/container/creative_inventory/tab_top_unselected_1'),
+    );
     assert.ok(requested.includes('minecraft:gui/sprites/container/slot'));
     assert.ok(requested.includes('minecraft:gui/sprites/container/slot_highlight_back'));
     assert.ok(requested.includes('minecraft:gui/sprites/container/slot_highlight_front'));
@@ -916,15 +992,191 @@ describe('icons and textures', () => {
       requested.includes('minecraft:gui/sprites/container/creative_inventory/scroller_disabled'),
     );
     assert.ok(requested.includes('minecraft:gui/sprites/widget/button_disabled'));
+    assert.ok(requested.includes('minecraft:gui/sprites/widget/button_highlighted'));
+
+    // Each sprite lands in the variable its state consumes.
+    assert.match(
+      styleVar(element(preset, '[data-creative-panel]'), '--if-texture'),
+      /tab_items/,
+    );
+    assert.match(styleVar(gridSlot(preset, 0), '--if-texture'), /container\/slot"/);
+    const previous = element(preset, '[data-creative-page="previous"]');
+    assert.match(styleVar(previous, '--if-texture'), /sprites\/widget\/button"/);
+    assert.match(styleVar(previous, '--if-texture-hover'), /button_highlighted/);
+    assert.match(styleVar(previous, '--if-texture-disabled'), /button_disabled/);
   });
 
   it('works without a texture resolver (backgrounds stay unset)', (t) => {
     const preset = create(makeOptions({ environment: {} }));
     t.after(() => preset.dispose());
+    assert.equal(styleVar(element(preset, '[data-creative-panel]'), '--if-texture'), '');
+  });
+});
+
+describe('stylesheet contract', () => {
+  it('injects one stylesheet per document and keeps every value overridable', (t) => {
+    const first = create();
+    const second = create();
+    t.after(() => {
+      first.dispose();
+      second.dispose();
+    });
+
+    const styles = dom.querySelectorAll('style[data-itemframe-preset]') as FakeElement[];
     assert.equal(
-      element(preset, '[data-creative-panel]').style.backgroundImage,
-      undefined,
+      styles.filter(
+        (style) => style.getAttribute('data-itemframe-preset') === CREATIVE_STYLES_KEY,
+      ).length,
+      1,
+      'injected once, not once per preset',
     );
+    const creative = creativeStyleElement();
+    assert.ok(creative, 'the creative stylesheet is in the document');
+    const css = creative.textContent;
+    // The rules are layered, so an unlayered host stylesheet wins without
+    // !important — that is the whole point of moving out of inline styles.
+    assert.match(css, /@layer itemframe/);
+
+    // Every runtime value the preset writes has a consuming rule with a fallback.
+    for (const variable of [
+      '--if-scale',
+      '--if-x',
+      '--if-y',
+      '--if-texture',
+      '--if-texture-size',
+      '--if-texture-selected',
+      '--if-texture-hover',
+      '--if-texture-disabled',
+      '--if-scroller-top',
+    ]) {
+      assert.ok(css.includes(variable), `${variable} is part of the stylesheet contract`);
+    }
+
+    // The class list is the documented override surface.
+    for (const name of [
+      'if-preset-creative__layer',
+      'if-preset-creative__shell',
+      'if-preset-creative__pager',
+      'if-preset-creative__page-button',
+      'if-preset-creative__stage',
+      'if-preset-creative__panel',
+      'if-preset-creative__title',
+      'if-preset-creative__search',
+      'if-preset-creative__grid',
+      'if-preset-creative__hotbar',
+      'if-preset-creative__tab',
+      'if-preset-creative__tab-icon',
+      'if-preset-creative__scroller',
+      'if-preset-creative__scroller-handle',
+      'if-preset-creative__slot',
+      'if-preset-creative__destroy',
+    ]) {
+      assert.ok(css.includes(`.${name}`), `${name} is styleable`);
+    }
+
+    // The root keeps the shared preset hook and the stable screen id.
+    assert.ok(first.el.className.includes('if-preset '), 'shares the .if-preset hook');
+    assert.ok(first.el.className.includes('if-preset-creative'));
+    assert.equal(first.el.getAttribute('data-screen'), 'minecraft:creative');
+  });
+
+  it('leaves layout, sprites and state to the stylesheet', (t) => {
+    const { environment } = texturedEnvironment();
+    const preset = create(makeOptions({ environment }));
+    t.after(() => preset.dispose());
+
+    const chrome = [
+      '.if-preset-creative__layer',
+      '.if-preset-creative__shell',
+      '.if-preset-creative__pager',
+      '.if-preset-creative__page-label',
+      '.if-preset-creative__page-button',
+      '.if-preset-creative__stage',
+      '.if-preset-creative__panel',
+      '.if-preset-creative__title',
+      '.if-preset-creative__search',
+      '.if-preset-creative__grid',
+      '.if-preset-creative__main',
+      '.if-preset-creative__hotbar',
+      '.if-preset-creative__scroller',
+      '.if-preset-creative__scroller-handle',
+    ];
+    const forbidden = [
+      'left',
+      'top',
+      'right',
+      'width',
+      'height',
+      'display',
+      'transform',
+      'background-image',
+      'background-size',
+      'background-position',
+      'border-image-source',
+      'color',
+      'cursor',
+      'z-index',
+    ];
+    for (const selector of chrome) {
+      const el = element(preset, selector);
+      for (const property of forbidden) {
+        assert.equal(
+          el.style.getPropertyValue(property),
+          '',
+          `${selector} must not write inline ${property}`,
+        );
+      }
+    }
+
+    // Dynamic geometry travels as custom properties instead.
+    const tab = tabButton(preset, 'tab_0');
+    assert.equal(tab.style.getPropertyValue('left'), '');
+    assert.equal(styleVar(tab, '--if-x'), '0px');
+    assert.equal(styleVar(tab, '--if-y'), '0px');
+    // Slot index → grid cell: 9×5 at (9, 18) with an 18 px pitch.
+    const tenth = gridSlot(preset, 10);
+    assert.equal(styleVar(tenth, '--if-x'), '27px');
+    assert.equal(styleVar(tenth, '--if-y'), '36px');
+  });
+
+  it('expresses hover as a state class, with :hover rules in the stylesheet', async (t) => {
+    const { environment } = texturedEnvironment();
+    const preset = create(makeOptions({ environment }));
+    t.after(() => preset.dispose());
+    await flush();
+
+    const slot = gridSlot(preset, 0);
+    const highlights = Array.from(
+      slot.querySelectorAll<HTMLElement>('.if-preset-creative__slot-highlight'),
+    );
+    assert.equal(highlights.length, 2, 'back + front highlight layers');
+    for (const highlight of highlights) {
+      // The overlay is always in the DOM; the stylesheet decides when it paints.
+      assert.equal(styleVar(highlight, 'display'), '');
+      assert.match(styleVar(highlight, '--if-texture'), /slot_highlight_/);
+    }
+
+    slot.dispatchEvent({ type: 'pointerenter' });
+    assert.ok(slot.classList.contains('is-hover'), 'hover is a state class');
+    // The handler writes the class only — no inline visibility.
+    assert.equal(slot.style.getPropertyValue('display'), '');
+    for (const highlight of highlights) {
+      assert.equal(styleVar(highlight, 'display'), '');
+    }
+    // pointerenter still feeds the number-key target (hover tracking survives).
+    pressKey(preset, '1');
+    assert.deepEqual(preset.inventory.get('hotbar.0'), { id: 'minecraft:item_0_0', count: 64 });
+
+    slot.dispatchEvent({ type: 'pointerleave' });
+    assert.equal(slot.classList.contains('is-hover'), false);
+
+    const css = creativeCss();
+    assert.match(css, /__slot\.is-hover > [^{]*__slot-highlight\s*\{\s*display: block;/);
+    assert.match(css, /__slot:hover > [^{]*__slot-highlight/);
+    assert.match(css, /__slot:focus-visible > [^{]*__slot-highlight/);
+    assert.match(css, /__page-button:hover:not\(:disabled\)/);
+    assert.match(css, /__page-button:disabled/);
+    assert.match(css, /__tab:hover:not\(\[aria-selected="true"\]\)/);
   });
 });
 

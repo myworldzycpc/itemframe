@@ -70,7 +70,7 @@ describe('floating layers', () => {
     assert.ok(el!.className.includes(cls('root')), 'tooltip carries the palette root class');
 
     tooltip.setScale(3);
-    assert.equal(el!.style.transform, 'scale(3)');
+    assert.equal(el!.style.getPropertyValue('--if-tooltip-scale'), '3');
     tooltip.dispose();
   });
 
@@ -154,13 +154,15 @@ describe('progress widgets', () => {
 
     view.setProgress('test.flame', 0.5);
     const flame = view.widget('test.flame')!;
-    // Half of 14 is 7, anchored to the bottom of the authored box.
-    assert.equal(flame.style.height, '7px');
-    assert.equal(flame.style.top, '43px');
+    // The fraction is a variable; the stylesheet turns it into height and anchoring.
+    assert.equal(flame.style.getPropertyValue('--if-progress'), '0.5');
+    assert.equal(flame.style.getPropertyValue('--if-h'), '14px');
+    assert.equal(flame.dataset.direction, 'up');
 
     view.setProgress('test.arrow', 2);
     assert.equal(view.progress('test.arrow'), 1);
-    assert.equal(view.widget('test.arrow')!.style.width, '24px');
+    assert.equal(view.widget('test.arrow')!.style.getPropertyValue('--if-progress'), '1');
+    assert.equal(view.widget('test.arrow')!.style.getPropertyValue('--if-w'), '24px');
 
     view.setProgress('test.arrow', -3);
     assert.equal(view.progress('test.arrow'), 0);
@@ -179,7 +181,7 @@ describe('modal scaling', () => {
     assert.ok(backdrop!.className.includes(cls('root')));
 
     const panel = findByClass(backdrop!, cls('modal'));
-    assert.equal(panel!.style.transform, 'scale(2)');
+    assert.equal(panel!.style.getPropertyValue('--if-modal-scale'), '2');
     modal.close();
   });
 });

@@ -380,7 +380,7 @@ export class Modal implements Disposable {
     });
     const scale = options.scale ?? 1;
     if (Number.isFinite(scale) && scale > 0 && scale !== 1) {
-      panel.style.transform = `scale(${scale})`;
+      panel.style.setProperty('--if-modal-scale', String(scale));
     }
     const title = h('div', { className: cls('modal-title') });
     title.append(

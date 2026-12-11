@@ -106,7 +106,10 @@ export class FakeElement extends FakeEventTarget {
   nodeType = 1;
   parentNode: FakeElement | null = null;
   childNodes: (FakeElement | FakeText)[] = [];
-  style: Record<string, string> & { setProperty(name: string, value: string): void };
+  style: Record<string, any> & {
+    setProperty(name: string, value: string): void;
+    getPropertyValue(name: string): string;
+  };
   dataset: Record<string, string> = {};
   className = '';
   tabIndex = 0;

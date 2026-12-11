@@ -141,10 +141,11 @@ describe('ScreenView', () => {
     });
     assert.equal(view.slotElements.size, 3);
     const a = view.slotElements.get('a')!;
-    assert.equal(a.style.left, '8px');
-    assert.equal(a.style.top, '8px');
+    // Coordinates are custom properties so a stylesheet can override them.
+    assert.equal(a.style.getPropertyValue('--if-x'), '8px');
+    assert.equal(a.style.getPropertyValue('--if-y'), '8px');
     assert.equal(a.dataset.slot, 'a');
-    assert.equal(view.slotElements.get('b')!.style.left, '26px');
+    assert.equal(view.slotElements.get('b')!.style.getPropertyValue('--if-x'), '26px');
     assert.equal(view.definition.size?.[0], GUI_WIDTH);
     view.dispose();
   });
@@ -207,9 +208,10 @@ describe('ScreenView', () => {
       environment: { document: dom as unknown as Document },
     });
     view.setScale(2);
-    assert.equal(view.gui.style.transform, 'scale(2)');
-    assert.equal(view.el.style.width, `${GUI_WIDTH * 2}px`);
-    assert.equal(view.el.style.height, `${GUI_HEIGHT * 2}px`);
+    // One variable drives the GUI transform and the outer box (see the stylesheet).
+    assert.equal(view.el.style.getPropertyValue('--if-scale'), '2');
+    assert.equal(view.el.style.getPropertyValue('--if-screen-w'), `${GUI_WIDTH}px`);
+    assert.equal(view.el.style.getPropertyValue('--if-screen-h'), `${GUI_HEIGHT}px`);
     view.dispose();
   });
 

@@ -118,11 +118,14 @@ describe('furnace progress widgets', () => {
     const cook = preset.view.progress('furnace.cook');
     assert.ok(cook !== null && cook > 0 && cook <= 1, `cook arrow advanced (${cook})`);
 
-    // The widgets crop rather than scale: the authored box is 14×14 / 24×16.
+    // The authored box and the fill fraction are custom properties; the stylesheet
+    // crops rather than scaling (see the `.if-progress` rules).
     const flame = preset.view.widget('furnace.lit')!;
-    assert.ok(Number.parseInt(flame.style.height, 10) <= 14);
+    assert.equal(flame.style.getPropertyValue('--if-h'), '14px');
+    assert.ok(Number.parseFloat(flame.style.getPropertyValue('--if-progress')) > 0);
     const arrow = preset.view.widget('furnace.cook')!;
-    assert.ok(Number.parseInt(arrow.style.width, 10) <= 24);
+    assert.equal(arrow.style.getPropertyValue('--if-w'), '24px');
+    assert.ok(Number.parseFloat(arrow.style.getPropertyValue('--if-progress')) > 0);
     preset.dispose();
   });
 });
