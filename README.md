@@ -13,6 +13,9 @@ It is built for **wikis, simulators and personal sites** — anything that needs
 look and feel of an item or a container screen without shipping the game.
 
 ```ts
+import '@itemframe/render/style.css';
+import '@itemframe/ui/style.css';
+import '@itemframe/presets/style.css';
 import { createItemFrame } from 'itemframe';
 
 const frame = await createItemFrame({
@@ -24,8 +27,16 @@ const frame = await createItemFrame({
 document.body.append(frame.createIcon({ id: 'minecraft:diamond_sword' }).el);
 ```
 
-Styles are injected on first use (`@layer itemframe`, every class prefixed `if-`),
-so there is no stylesheet to import and nothing to configure in your bundler.
+Three packages ship a stylesheet: `@itemframe/render/style.css` (icon boxes and
+CSS 3D faces), `@itemframe/ui/style.css` (screens, slots, tooltips, modals) and
+`@itemframe/presets/style.css` (the creative inventory and recipe book panels).
+With a bundler, import the ones you use; a native-ESM page links the built files
+instead (a module script cannot import CSS), and a page that fetches the CSS
+itself can call `injectStylesheet()` from `@itemframe/ui`. The rules live in
+`@layer itemframe` and every class carries the fixed `if-` prefix, so unlayered
+host CSS overrides them through the normal cascade. The stylesheets are not
+assembled from JavaScript at runtime, so the browser caches them across page
+loads.
 
 > ItemFrame is not an official Minecraft product. It is not approved by or
 > associated with Mojang Studios or Microsoft. No game assets are included or
@@ -64,13 +75,13 @@ ItemFrame rebuilds that as a typed library with the problems fixed at the root:
 | `@itemframe/core` | resource locations, registries, events, disposables, locales, text components, `ItemStack`, stack limits, maths | no |
 | `@itemframe/assets` | pack sources (directory, zip, memory, HTTP), override stack, JSON cache, manifest | no |
 | `@itemframe/model` | `parent` chains, item definitions (1.21.4+), blockstates, `overrides`, tint sources → `ModelIR` | no |
-| `@itemframe/render` | Canvas and CSS 3D backends, a pure-TS software rasteriser, texture animation, bitmap font, icons | yes |
+| `@itemframe/render` | Canvas and CSS 3D backends, a pure-TS software rasteriser, texture animation, bitmap font, icons, static `style.css` | yes |
 | `@itemframe/inventory` | DOM-free state machine + `Menu`/`Cursor`: slots, containers, carried stack, full click matrix, picker/destroy slots | no |
 | `@itemframe/recipes` | parse, match (incl. mirroring), place, dependency graph, patches, deterministic planner | no |
 | `@itemframe/ui` | declarative screens, slot widgets, shared tooltip/held layers, fonts, search, paging, tabs, modals, ponder | yes |
 | `@itemframe/presets` | vanilla screens: inventory, crafting table, furnace, creative, recipe book, calculator | yes |
 | `@itemframe/entity-models` | **optional**, opt-in geometry for entity-rendered items (chests, beds, banners, skulls) | no |
-| `itemframe` | umbrella package: `createItemFrame()`, custom elements, stylesheet | yes |
+| `itemframe` | umbrella package: `createItemFrame()`, re-exports, custom elements | yes |
 | `itemframe-cli` | build / merge / validate packs; pre-render icons to PNG | Node |
 
 Only the packages you import end up in your bundle, and only the ones marked
@@ -155,12 +166,18 @@ console.log(plan.missing);   // what you still need to gather
 
 ```bash
 npm install
-npm run build       # tsc -b: every package, with project references
+npm run build       # tsc -b + copy static CSS (node scripts/copy-css.mjs)
 npm run typecheck   # build + typecheck tests and examples
 npm test            # node --test, no bundler required
 npm run demo        # static server for examples/playground (run build first)
 npm run verify      # typecheck + test, the CI gate
 ```
+
+`build` compiles JavaScript and declarations with `tsc -b`, then copies each
+package's `src/*.css` into its `dist/`; the published `./style.css` subpaths point
+at those copies (`@itemframe/render/style.css` → `dist/icons.css`,
+`@itemframe/ui/style.css` → `dist/itemframe.css`,
+`@itemframe/presets/style.css` → `dist/presets.css`).
 
 Requires Node 22.6+ (the test runner executes TypeScript directly through Node's
 type stripping). No runtime dependencies at all; `typescript` and `@types/node`
@@ -188,7 +205,7 @@ docs/         guides and design notes
 
 ### Tests
 
-732 tests across 119 suites, executed by Node's built-in runner against the
+734 tests across 119 suites, executed by Node's built-in runner against the
 TypeScript sources. There is no bundler in the test path, which keeps the feedback
 loop under a second and removes a whole class of "works in Vite, fails in CI"
 failures. `npm run typecheck` also typechecks the test files themselves.

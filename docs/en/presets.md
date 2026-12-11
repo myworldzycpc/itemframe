@@ -5,9 +5,8 @@ creative inventory, the recipe book and the crafting calculator. Geometry lives
 in `src/definitions.ts` as plain `ScreenDefinition` data; behaviour lives in
 `screens.ts` and the four models. The creative inventory and recipe book also
 have complete DOM panels (`creative-inventory.ts`, `recipe-book-preset.ts`),
-documented in [presets-ui.md](presets-ui.md); their chrome is CSS, injected once
-per document from `creative-styles.ts` / `recipe-book-styles.ts` through
-`preset-styles.ts`.
+documented in [presets-ui.md](presets-ui.md); their chrome is CSS in the static
+`@itemframe/presets/style.css` (built from `src/presets.css`).
 
 Two rules shaped the package:
 

@@ -205,7 +205,7 @@ icon.setBackend('css3d');                 // or 'canvas'
 icon.setStack({ id: 'minecraft:compass', count: 1 });  // re-bakes automatically
 ```
 
-应用级默认值来自 `createItemFrame({ renderer: 'css3d' })`，单个图标可以用 `setBackend` 切换。注意 `OpenScreenOptions.renderer` 目前只是声明了，并未被 `app.openScreen()` 应用——界面使用应用级渲染器，所以今天要按界面切换，只能用该后端创建渲染器或切换它的图标。旧的 CSS 类名和 `body` 模式已不存在；渲染器的样式表只注入一次，作用域由 `@layer itemframe` 和 `if-` 前缀限定。
+应用级默认值来自 `createItemFrame({ renderer: 'css3d' })`，单个图标可以用 `setBackend` 切换。注意 `OpenScreenOptions.renderer` 目前只是声明了，并未被 `app.openScreen()` 应用——界面使用应用级渲染器，所以今天要按界面切换，只能用该后端创建渲染器或切换它的图标。旧的 CSS 类名和 `body` 模式已不存在；视觉规则以静态文件发布——`@itemframe/ui/style.css`，面板另有 `@itemframe/presets/style.css`——作用域由 `@layer itemframe` 和固定的 `if-` 前缀限定。`setClassPrefix` 也随之移除：前缀属于这些静态选择器。
 
 ## 语义上的变化
 

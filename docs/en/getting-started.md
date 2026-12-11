@@ -23,6 +23,23 @@ npm install @itemframe/render     # icons only
 npm install @itemframe/inventory  # inventory state only
 ```
 
+The UI-facing packages ship their visual rules as static `.css` files rather than
+injecting them from JavaScript. With a bundler, import the sheets you use:
+
+```ts
+import '@itemframe/render/style.css';    // icon boxes and CSS 3D faces
+import '@itemframe/ui/style.css';        // screens, slots, tooltips, modals
+import '@itemframe/presets/style.css';   // only for the creative inventory / recipe book
+```
+
+Without a bundler, link the built files — a native module script cannot import CSS
+— e.g. `<link rel="stylesheet" href="/node_modules/@itemframe/render/dist/icons.css">`
+(and `/node_modules/@itemframe/ui/dist/itemframe.css`,
+`/node_modules/@itemframe/presets/dist/presets.css`). A page that fetches the text
+itself can call `injectStylesheet(document, cssText)` from `@itemframe/ui`. The
+rules live in `@layer itemframe` and every class carries the fixed `if-` prefix, so
+the host's unlayered CSS overrides them without `!important`.
+
 ## 2. Build a pack
 
 ItemFrame never ships Minecraft assets, so the first step is turning files you
@@ -72,6 +89,9 @@ npx itemframe-cli pack validate ./public/packs/vanilla-1.21.5
 ## 3. Render your first icon
 
 ```html
+<!-- The icon box and CSS 3D rules are a static stylesheet; a native module
+     script cannot import it, so the page links it. -->
+<link rel="stylesheet" href="/node_modules/@itemframe/render/dist/icons.css" />
 <div id="row"></div>
 <script type="module">
   import { createItemFrame } from 'itemframe';
@@ -99,6 +119,8 @@ Things to notice:
 ## 4. Open a screen
 
 ```ts
+import '@itemframe/render/style.css';
+import '@itemframe/ui/style.css';
 import { createItemFrame } from 'itemframe';
 
 const frame = await createItemFrame({

@@ -511,9 +511,31 @@ resolveFont(fonts, 0x77ff);  // unifont（'矿'）
 
 `UiEnvironment.fonts` 喂给视图拥有的每个渲染器（标题、标签、控件文字），`TextRenderOptions.fonts` 对 `textElement(component, { fonts })` / `textToFragment(component, { fonts })` 做同样的事，`TooltipOptions.fonts` 则用于工具提示。任何地方省略 `fonts` 都会使用 `VANILLA_FONT_STACK`，因此宿主升级后无需配置就能得到分字体阴影。默认 ASCII spec 的 `family` 是 `var(--if-font)` 而不是字面字体列表，因此已有的 `--if-font` 主题继续生效；阴影颜色是 `--if-shadow`。每个生成的 span 还会带上 `data-font="<id>"`，作为测试和宿主样式的稳定钩子。
 
+## 加载样式表
+
+界面和控件的规则是静态 CSS 文件，而不是运行时拼装的模板字符串：
+
+| 文件 | 内容 |
+|---|---|
+| `@itemframe/render/style.css`（构建为 `dist/icons.css`） | 图标盒子和 CSS 3D 面；任何渲染图标的页面都需要 |
+| `@itemframe/ui/style.css`（构建为 `dist/itemframe.css`） | `@itemframe/ui` 的全部规则：界面、槽位、图层、工具提示、模态框、调色板 |
+| `@itemframe/presets/style.css`（构建为 `dist/presets.css`） | 创造模式物品栏与配方书的界面装饰，叠在 UI 样式表之上 |
+
+`import '@itemframe/ui/style.css'`——再加上用于槽位内图标的 `@itemframe/render/style.css`，以及使用面板时的 `@itemframe/presets/style.css`——是打包器路径：每个包的 `exports` 映射都会把 `./style.css` 解析到构建产物。直接使用原生 ESM 的宿主则用 `<link>` 链接同样的文件，因为模块脚本不能 `import` CSS：
+
+```html
+<link rel="stylesheet" href="/node_modules/@itemframe/render/dist/icons.css" />
+<link rel="stylesheet" href="/node_modules/@itemframe/ui/dist/itemframe.css" />
+<link rel="stylesheet" href="/node_modules/@itemframe/presets/dist/presets.css" />
+```
+
+自行抓取或内嵌 CSS 文本的宿主用 `injectStylesheet(doc, cssText, key?)` 挂载它：每个 document 只追加一个 `<style data-itemframe-styles="key">`，重复调用无副作用；`removeStylesheet(doc, key?)` 再把它移除（测试、热重载、卸载）。
+
+把 UI 的 CSS 作为真实文件发布带来三个好处：浏览器只缓存一次样式表，而不是反复执行负责拼装它的 JavaScript；CSS 只编写一次，运行时不做任何模板组装；宿主通过普通层叠即可覆盖它，因为规则位于 `@layer itemframe`（见下文）。包本身不导出任何 CSS 文本：文件就是唯一来源。
+
 ## 样式契约
 
-`ensureStyles(document)` 注入的样式表是视觉规则唯一的所在。凡是页面可以改的东西——位置、尺寸、缩放、背景、可见性——运行时都不写内联*声明*：运行时只写**自定义属性**（只有它知道的取值：编写坐标、解析后的精灵 URL、GUI 缩放、进度比例）以及表示状态的**类 / data 属性**。样式表读取这些值：
+静态样式表——`@itemframe/ui/style.css`、图标使用的 `@itemframe/render/style.css`，以及预设的 `@itemframe/presets/style.css`——是视觉规则唯一的所在。凡是页面可以改的东西——位置、尺寸、缩放、背景、可见性——运行时都不写内联*声明*：运行时只写**自定义属性**（只有它知道的取值：编写坐标、解析后的精灵 URL、GUI 缩放、进度比例）以及表示状态的**类 / data 属性**。样式表读取这些值：
 
 | 运行时写入 | 样式表负责 |
 |---|---|
@@ -522,7 +544,7 @@ resolveFont(fonts, 0x77ff);  // unifont（'矿'）
 | `element.dataset.visible = 'false'` | `[data-visible="false"] { display: none }` |
 | `element.classList.toggle('is-hover', on)` | `.is-hover > … { display: block }` |
 
-样式表位于 `@layer itemframe`，每个类都带前缀（默认 `if-`；`setClassPrefix` 可在创建第一个元素之前修改）。未分层的宿主 CSS 优先于所有分层规则，因此页面可以覆盖任何规则，既不用玩优先级，也不用 `!important`——这就是下面的覆盖方式。
+样式表位于 `@layer itemframe`，每个类都带固定的 `if-` 前缀。前缀写进了静态选择器，因此它属于包的契约，而不是运行时设置：`getClassPrefix()` 返回常量 `'if-'`（`DEFAULT_CLASS_PREFIX` 和 `cls()` 使用同一个常量），而 `setClassPrefix` 已被移除。需要不同选择器命名空间的宿主必须在构建时后处理 `itemframe.css`。未分层的宿主 CSS 优先于所有分层规则，因此页面可以覆盖任何规则，既不用玩优先级，也不用 `!important`——这就是下面的覆盖方式。
 
 ### 变量表
 
@@ -543,7 +565,7 @@ resolveFont(fonts, 0x77ff);  // unifont（'矿'）
 | `--if-tooltip-scale` | `TooltipController.setScale` | 工具提示缩放 |
 | `--if-modal-scale` | `Modal` | 面板 `transform: scale()` |
 | `--if-layer-w`、`--if-layer-h` | `GuiLayer` | 编写图层尺寸；其占位为 `calc(var(--if-layer-w) * var(--if-scale))` |
-| `--if-icon-size` | `SlotWidget`（`options.size`，默认 `16`） | 图标框；也用于配方书的占位图标 |
+| `--if-icon-size` | `SlotWidget`（`options.size`，默认 `16`）和 `@itemframe/render` 的 `IconElement` | 图标框；也用于配方书的占位图标 |
 
 预设样式表还会加入自己的变量：
 
@@ -624,7 +646,7 @@ height: calc(var(--if-screen-h, 166px) * var(--if-scale, 1));
 
 ### 预设样式表
 
-预设沿用同一契约，而不是内联声明。`@itemframe/presets` 通过 `injectPresetStyles(doc, key, css)` 为每个面板按 document 注入一次 CSS（以 `data-itemframe-preset` 属性为键），导出 `ensureCreativeStyles` / `ensureRecipeBookStyles`，并为每个面板使用一个 BEM 块（`.if-preset-creative__*`、`.if-preset-recipe-book__*`）。`removePresetStyles(doc, key)` 用于热重载时移除单个样式表。键、变量和示例见 [presets-ui.md](presets-ui.md#样式预设)。
+预设沿用同一契约，而不是内联声明。它们的规则全部位于第二张静态文件 `@itemframe/presets/style.css` 中，仍在 `@layer itemframe` 内，每个面板一个 BEM 块（`.if-preset-creative__*`、`.if-preset-recipe-book__*`）。与 render 和 UI 样式表一起导入或链接一次即可；预设本身不再在运行时注入任何东西——不再有 `injectPresetStyles` / `removePresetStyles`、`ensureCreativeStyles` / `ensureRecipeBookStyles`、`creativeCss` / `recipeBookCss` 或 `*_STYLES_KEY` 导出。变量和示例见 [presets-ui.md](presets-ui.md#样式预设)。
 
 ### 仍然内联的部分
 
@@ -632,7 +654,7 @@ height: calc(var(--if-screen-h, 166px) * var(--if-scale, 1));
 
 ## 释放
 
-`ensureStyles(document)` 是幂等的，`removeStyles(document)` 会移除注入的样式表，用于测试和热重载。
+样式表不属于控件的生命周期：导入或链接的 CSS 文件会一直保留到 document 结束。只有宿主自己通过 `injectStylesheet(doc, cssText, key?)` 挂载的样式表才需要释放——用 `removeStylesheet(doc, key?)` 移除，用于测试、热重载或卸载。
 
 | 对象 | `dispose()` 效果 |
 |---|---|

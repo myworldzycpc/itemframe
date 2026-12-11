@@ -9,6 +9,7 @@ npm install itemframe itemframe-cli
 ```
 
 ```ts
+import '@itemframe/render/style.css';
 import '@itemframe/ui/style.css';
 import '@itemframe/presets/style.css';
 import { createItemFrame } from 'itemframe';
@@ -25,9 +26,10 @@ document.body.append(screen.el);
 ```
 
 The umbrella package has no stylesheet of its own: the visual rules live in the
-sub-packages, so import `@itemframe/ui/style.css` (and
-`@itemframe/presets/style.css` when the creative inventory or recipe book is
-used). A native-ESM page links the built files instead of importing them.
+sub-packages, so import `@itemframe/render/style.css` for icons,
+`@itemframe/ui/style.css` for screens, and `@itemframe/presets/style.css` when the
+creative inventory or recipe book is used. A native-ESM page links the built files
+instead of importing them.
 
 It re-exports every `@itemframe/*` package, so `import { ModelResolver } from 'itemframe'`
 works too. Sub-path imports (`itemframe/render`, `itemframe/inventory`,
@@ -48,8 +50,8 @@ works too. Sub-path imports (`itemframe/render`, `itemframe/inventory`,
 
 Nothing is global: two apps on one page have separate readers, caches, locales and
 inventories. The stylesheets are static files the host loads once
-(`@itemframe/ui/style.css`, plus `@itemframe/presets/style.css` for the panels) —
-not per-app state.
+(`@itemframe/render/style.css`, `@itemframe/ui/style.css`, plus
+`@itemframe/presets/style.css` for the panels) — not per-app state.
 
 ## Pack inputs
 

@@ -86,7 +86,7 @@ grid from the original `styles.css`, with each group naming the rule it came
 from; every number below is authored pixels at scale 1. The runtime publishes
 those numbers as custom properties per part (`--if-x`, `--if-y`, `--if-w`,
 `--if-h`, `--if-texture`); the boxes themselves live in
-`.if-preset-creative__*` rules in the injected stylesheet.
+`.if-preset-creative__*` rules in the static `@itemframe/presets/style.css`.
 
 | Part | Geometry |
 |---|---|
@@ -380,7 +380,8 @@ storage.
 
 ## Styling the presets
 
-Both panels ship their own stylesheet. The rules follow the same contract as
+All preset rules ship in one static stylesheet,
+`@itemframe/presets/style.css`. They follow the same contract as
 `@itemframe/ui` (see the [styling contract](ui.md#styling-the-css-contract)):
 visual rules live in `@layer itemframe`, JS supplies custom properties for values
 only it knows (coordinates, resolved sprite URLs, scroller travel, tab page) and
@@ -389,26 +390,31 @@ classes/data attributes for state (`data-visible`, `aria-selected`,
 `style.left` / `style.width` / `style.backgroundImage` writes are gone, so a page
 can restyle or reskin any part by loading one stylesheet after the library.
 
-### Injection
+### Loading the stylesheet
 
-Each preset injects its CSS once per document, keyed by a
-`data-itemframe-preset` attribute:
+The presets do not inject CSS: every rule for both panels lives in
+`@itemframe/presets/style.css` (built from `src/presets.css` to
+`dist/presets.css`). Load it alongside the render and UI sheets, once per
+document:
 
-| Export | Purpose |
-|---|---|
-| `injectPresetStyles(doc, key, css)` | append `<style data-itemframe-preset="key">` once; safe to call repeatedly (the key set is per document) |
-| `removePresetStyles(doc, key)` | remove that `<style>` and forget the key — for hot reload and for re-injecting after `setClassPrefix` |
-| `ensureCreativeStyles(doc)` | inject the creative stylesheet; called by the preset |
-| `ensureRecipeBookStyles(doc)` | inject the recipe-book stylesheet; called by the preset |
-| `creativeCss()` | build the creative CSS text with the current class prefix |
-| `CREATIVE_STYLES_KEY` | `'creative-inventory'` — the `data-itemframe-preset` value |
-| `RECIPE_BOOK_STYLES_KEY` | `'recipe-book'` |
+```ts
+import '@itemframe/render/style.css';
+import '@itemframe/ui/style.css';
+import '@itemframe/presets/style.css';
+```
 
-The CSS text is rebuilt on every `ensure*Styles` call so the current class prefix
-is respected. If the prefix changes after a preset was mounted, remove the old
-sheet (`removePresetStyles(doc, CREATIVE_STYLES_KEY)`) and call the matching
-`ensure*Styles` function again. That is also the hot-reload path: remove the
-keyed sheet, re-ensure it, and the new rule text is injected.
+A native-ESM host links `dist/presets.css` with `<link rel="stylesheet">` (a
+module script cannot import CSS), and a host that fetches the text calls
+`injectStylesheet(document, cssText)` from `@itemframe/ui`; `removeStylesheet`
+detaches it again.
+
+There are no preset style exports: `injectPresetStyles`, `removePresetStyles`,
+`ensureCreativeStyles`, `ensureRecipeBookStyles`, `creativeCss`, `recipeBookCss`,
+`CREATIVE_STYLES_KEY` and `RECIPE_BOOK_STYLES_KEY` were removed with the runtime
+assembly. Because the file is static, hot reload means swapping the linked
+stylesheet — or calling `removeStylesheet` and then `injectStylesheet` again if
+you attached the text yourself. There is no class-prefix hook to re-inject after:
+the prefix is the fixed `if-`.
 
 ### Class naming
 

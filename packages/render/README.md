@@ -37,8 +37,12 @@ ModelIR --projectQuads()--> DrawList --renderToSurface()--> PixelSurface
 - `src/icons.ts` — `ItemRenderer` / `IconElement`: one shared rAF loop for all icons,
   paint tokens for stale async results, `ResizeObserver` for device pixels,
   `prefers-reduced-motion` freeze, full disposal.
-- `src/css.ts` — one idempotent stylesheet in `@layer itemframe`, prefixed (`if-`),
-  safe when the library is loaded twice.
+- `src/icons.css` — the static icon stylesheet (published as
+  `@itemframe/render/style.css`): the `.if-icon` box from `--if-icon-size` and the
+  `.if-css3d*` scene rules, in `@layer itemframe` with the fixed `if-` prefix.
+- `src/css.ts` — the class-name contract only: `STYLE_PREFIX = 'if-'`,
+  `getStylePrefix()` and `cls()` (exported as `styleClass` from the package root).
+  It no longer builds or injects a stylesheet.
 
 ## Backends
 
@@ -53,6 +57,13 @@ ModelIR --projectQuads()--> DrawList --renderToSurface()--> PixelSurface
 | Best for | classic GUI, CLI screenshots | tests, CLI, workers | scalable/GPU-composited icons |
 
 ## Quick start
+
+The icon rules are a static stylesheet, so import it once in the host (see
+[Stylesheet](#stylesheet)):
+
+```ts
+import '@itemframe/render/style.css';
+```
 
 ```ts
 import { ModelResolver } from '@itemframe/model';
@@ -69,4 +80,33 @@ const surface = new SoftwareSurface(16, 16);
 await renderer.renderTo(surface, { id: 'minecraft:diamond_sword', count: 1 });
 ```
 
-Sub-path exports keep bundles small: `@itemframe/render/surface`, `/font`, `/png`.
+Sub-path exports keep bundles small: `@itemframe/render/surface`, `/font`, `/png`,
+and `/style.css`.
+
+## Stylesheet
+
+The icon box and the CSS 3D scene need a small stylesheet, which ships as
+`@itemframe/render/style.css` (built from `src/icons.css` to `dist/icons.css`).
+With a bundler, `import '@itemframe/render/style.css'` loads it once, as in the
+quick start above.
+
+- `.if-icon` sizes the wrapper from `--if-icon-size`. `IconElement` writes that
+  custom property (the `size` option / `setSize()`), so it is not an inline
+  `width`; a CSS resize targets `width`/`height` on `.if-icon`, and the
+  `ResizeObserver` keeps the canvas backing store in step.
+- `.if-icon-canvas` fills the box.
+- `.if-css3d*` lays out the CSS 3D scene; per-face geometry is inline projection
+  output, not restyleable chrome.
+- every rule is in `@layer itemframe` with the fixed `if-` prefix.
+
+A native-ESM host links `dist/icons.css` instead (a module script cannot import
+CSS) — `examples/playground/index.html` links the source files directly. This
+sheet is separate from the UI's: a page that renders screens needs
+`@itemframe/render/style.css`, `@itemframe/ui/style.css` and — for the creative
+inventory or recipe book — `@itemframe/presets/style.css`.
+
+The CSS is authored once and never assembled in JavaScript. The
+`buildIconStyles`, `ensureIconStyles`, `removeIconStyles`, `setStylePrefix` and
+`DEFAULT_STYLE_PREFIX` exports, and the injected `<style>` element, are gone;
+`STYLE_PREFIX`, `getStylePrefix()` and `styleClass()` are the class-name contract.
+A host that needs a different prefix must post-process the CSS at build time.

@@ -29,7 +29,7 @@ Every design decision below exists to make one of those impossible.
 ```
             ┌───────────────────────────────────────────┐
             │                 itemframe                 │  umbrella: createItemFrame,
-            │        (re-exports + custom elements)     │  stylesheet, presets wiring
+            │        (re-exports + custom elements)     │  presets wiring
             └───────────────┬───────────────────────────┘
                             │
             ┌───────────────▼───────────────────────────┐
@@ -218,7 +218,7 @@ could not pass by construction.
 
 ### 4.6 CSS is scoped by construction
 
-Every class is prefixed (`if-`), every rule lives in `@layer itemframe`, every
+Every class carries the fixed `if-` prefix, every rule lives in `@layer itemframe`, every
 custom property is `--if-*`. There is no `body.mode-css3d` equivalent: mode is
 per-instance, not global state.
 
@@ -226,12 +226,32 @@ Scoping is only half of it: the stylesheet also owns the visuals. The runtime
 writes no inline layout or appearance declarations for screen chrome — it writes
 custom properties (coordinates, sizes, the resolved sprite URLs, the GUI scale, a
 progress fraction) and classes/data attributes for state, so a page overrides a
-rule instead of fighting `!important`. Presets extend the same contract with
-their own injected stylesheets (`injectPresetStyles`, one keyed `<style>` per
-panel). The scaled footprint — `calc(var(--if-screen-w) * var(--if-scale))` for a
+rule instead of fighting `!important`. `@itemframe/render` ships its icon and
+CSS 3D rules the same way (`@itemframe/render/style.css`), and presets extend the
+contract in `@itemframe/presets/style.css`.
+The scaled footprint — `calc(var(--if-screen-w) * var(--if-scale))` for a
 screen and the matching calc for a `GuiLayer` — is CSS too, which is what keeps a
 scaled GUI in normal document flow. The full variable table and override
 examples are in the [styling contract](ui.md#styling-the-css-contract).
+
+### 4.7 Stylesheets are build artifacts
+
+The CSS is authored as ordinary files — `src/icons.css` in `render`,
+`src/itemframe.css` in `ui` and `src/presets.css` in `presets` — and ships as
+files, not as template strings:
+
+- `tsc -b` emits the JavaScript and declaration output;
+- `node scripts/copy-css.mjs` copies every `packages/*/src/*.css` into that
+  package's `dist/`;
+- the published `exports` map points `./style.css` at the copy:
+  `@itemframe/render/style.css` → `dist/icons.css`,
+  `@itemframe/ui/style.css` → `dist/itemframe.css`,
+  `@itemframe/presets/style.css` → `dist/presets.css`.
+
+The root `build` script is therefore `tsc -b && node scripts/copy-css.mjs`. Keeping
+the stylesheet outside the module graph is what lets a host import or link it
+directly, cache it once, and override it through the cascade; it is also why the
+class prefix cannot be a runtime setting (see 4.6).
 
 ## 5. Error handling
 

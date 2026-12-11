@@ -252,8 +252,10 @@ individual icons can switch with `setBackend`. Note that
 `OpenScreenOptions.renderer` is currently declared but not applied by
 `app.openScreen()` — screens use the app's renderer, so per-screen switching
 today means creating the renderer with that backend or switching its icons. The
-old CSS class names and `body` mode no longer exist; the renderer's stylesheet is
-injected once, scoped by `@layer itemframe` and the `if-` prefix.
+old CSS class names and `body` mode no longer exist; the visual rules ship as
+static files — `@itemframe/ui/style.css`, plus `@itemframe/presets/style.css` for
+the panels — scoped by `@layer itemframe` and the fixed `if-` prefix.
+`setClassPrefix` is gone with it: the prefix is part of those static selectors.
 
 ## What changed semantically
 

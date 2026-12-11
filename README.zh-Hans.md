@@ -9,6 +9,9 @@ ItemFrame 把一份 Minecraft 客户端 jar、一个资源包和少量 JSON 文�
 它面向 **wiki、模拟器和个人站点**——任何需要物品或容器界面的外观与手感、又不想附带游戏本体的场景。
 
 ```ts
+import '@itemframe/render/style.css';
+import '@itemframe/ui/style.css';
+import '@itemframe/presets/style.css';
 import { createItemFrame } from 'itemframe';
 
 const frame = await createItemFrame({
@@ -20,7 +23,7 @@ const frame = await createItemFrame({
 document.body.append(frame.createIcon({ id: 'minecraft:diamond_sword' }).el);
 ```
 
-样式在首次使用时注入（`@layer itemframe`，所有类名以 `if-` 为前缀），因此没有样式表要导入，也不需要在打包器里配置任何东西。
+有三个包各自发布一张样式表：`@itemframe/render/style.css`（图标盒子和 CSS 3D 面）、`@itemframe/ui/style.css`（界面、槽位、工具提示、模态框）和 `@itemframe/presets/style.css`（创造模式物品栏与配方书面板）。使用打包器时按需导入；原生 ESM 页面则改为链接构建后的文件（模块脚本不能 import CSS），自行抓取 CSS 的页面可以调用 `@itemframe/ui` 的 `injectStylesheet()`。规则位于 `@layer itemframe`，所有类名都带固定的 `if-` 前缀，因此未分层的宿主 CSS 通过普通层叠即可覆盖它们。这些样式表不在运行时由 JavaScript 组装，所以浏览器可以跨页面缓存它们。
 
 > ItemFrame 不是官方 Minecraft 产品。它未经 Mojang Studios 或 Microsoft 批准，也不与其关联。不包含或再分发任何游戏资产：你用自己已有的文件构建包。见 [docs/zh-Hans/legal.md](docs/zh-Hans/legal.md)。
 
@@ -52,13 +55,13 @@ ItemFrame 把它重建成一个有类型的库，并从根源上修复这些问�
 | `@itemframe/core` | 资源位置、注册表、事件、可释放对象、语言区域、文本组件、`ItemStack`、堆叠上限、数学 | 否 |
 | `@itemframe/assets` | 包来源（目录、zip、内存、HTTP）、覆盖堆栈、JSON 缓存、清单 | 否 |
 | `@itemframe/model` | `parent` 链、物品定义（1.21.4+）、方块状态、`overrides`、着色来源 → `ModelIR` | 否 |
-| `@itemframe/render` | Canvas 与 CSS 3D 后端、纯 TS 软件光栅化器、纹理动画、位图字体、图标 | 是 |
+| `@itemframe/render` | Canvas 与 CSS 3D 后端、纯 TS 软件光栅化器、纹理动画、位图字体、图标、静态 `style.css` | 是 |
 | `@itemframe/inventory` | 不依赖 DOM 的状态机 + `Menu`/`Cursor`：槽位、容器、携带堆叠、完整点击矩阵、选择/销毁槽 | 否 |
 | `@itemframe/recipes` | 解析、匹配（含镜像）、放置、依赖图、补丁、确定性规划器 | 否 |
 | `@itemframe/ui` | 声明式界面、槽位控件、共享工具提示/手持层、字体、搜索、分页、标签页、模态框、ponder | 是 |
 | `@itemframe/presets` | 原版界面：物品栏、工作台、熔炉、创造模式、配方书、计算器 | 是 |
 | `@itemframe/entity-models` | **可选**，为以实体方式渲染的物品（箱子、床、旗帜、头颅）提供几何体 | 否 |
-| `itemframe` | 总包：`createItemFrame()`、自定义元素、样式表 | 是 |
+| `itemframe` | 总包：`createItemFrame()`、再导出、自定义元素 | 是 |
 | `itemframe-cli` | 构建/合并/校验包；把图标预渲染成 PNG | Node |
 
 只有你导入的包才会进入打包产物，且只有标为“DOM？是”的包需要浏览器。
@@ -139,12 +142,14 @@ console.log(plan.missing);   // what you still need to gather
 
 ```bash
 npm install
-npm run build       # tsc -b: every package, with project references
+npm run build       # tsc -b + 复制静态 CSS（node scripts/copy-css.mjs）
 npm run typecheck   # build + typecheck tests and examples
 npm test            # node --test, no bundler required
 npm run demo        # static server for examples/playground (run build first)
 npm run verify      # typecheck + test, the CI gate
 ```
+
+`build` 先用 `tsc -b` 编译 JavaScript 和声明文件，再把每个包的 `src/*.css` 复制到它的 `dist/`；发布的 `./style.css` 子路径就指向这些副本（`@itemframe/render/style.css` → `dist/icons.css`，`@itemframe/ui/style.css` → `dist/itemframe.css`，`@itemframe/presets/style.css` → `dist/presets.css`）。
 
 需要 Node 22.6+（测试运行器通过 Node 的类型擦除直接执行 TypeScript）。没有任何运行时依赖；`typescript` 和 `@types/node` 是仅有的 devDependencies。
 
@@ -170,7 +175,7 @@ docs/         guides and design notes
 
 ### 测试
 
-732 个测试，分布在 119 个测试套件中，由 Node 内置运行器直接对 TypeScript 源码执行。测试路径中没有打包器，这让反馈循环保持在一秒以内，并消除了一整类“在 Vite 里能跑、在 CI 里挂”的失败。`npm run typecheck` 也会对测试文件本身做类型检查。
+734 个测试，分布在 119 个测试套件中，由 Node 内置运行器直接对 TypeScript 源码执行。测试路径中没有打包器，这让反馈循环保持在一秒以内，并消除了一整类“在 Vite 里能跑、在 CI 里挂”的失败。`npm run typecheck` 也会对测试文件本身做类型检查。
 
 ## 许可证
 

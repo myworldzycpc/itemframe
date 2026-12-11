@@ -54,6 +54,10 @@ const drawList = projectQuads(ir, {
 | 深度排序 | 来自 `DrawList` 的画家排序 | 浏览器合成器 | 画家排序 |
 | 动画 | 每个 rAF 重绘 | 每帧设置 `background-position` | 每个 rAF 重绘 |
 
+### CSS 3D 场景
+
+`buildCss3dScene` 创建一个 `div.if-css3d` 根节点，其中包含 `div.if-css3d-model` 场景，以及每个四边形一个 `div.if-css3d-face`；扁平精灵使用 `.if-css3d-flat` / `.if-css3d-flat-layer`。对所有图标都相同的规则（绝对居中、`transform-style: preserve-3d`、像素化背景）位于 `@itemframe/render/style.css`；每个图标各自的几何——`width`/`height`、margin、`transform: matrix3d(...)` 以及染色后的 `background-*`——由投影计算，并在每次绘制时内联写入。那部分几何是渲染器输出，不是宿主重设的界面装饰；图标盒子本身由 CSS 定尺寸（见[图标 DOM 与样式表](#图标-dom-与样式表)）。
+
 ### 复用已有的 Canvas
 
 ```ts
@@ -134,11 +138,33 @@ icon.setBackend('css3d');
 icon.dispose();
 ```
 
-`IconElement` 是 `{ el, backend, size, animated, setStack, setSize, setBackend, dispose }`；`el` 保持稳定，因为 setter 修改其内容而不是替换它。canvas 后备存储大小是 `round(size * dpr)`；`ResizeObserver` 和渲染器的 `resize` 监听器在 CSS 或 DPR 变化时保持它正确。
+`IconElement` 是 `{ el, backend, size, animated, setStack, setSize, setBackend, dispose }`；`el` 保持稳定，因为 setter 修改其内容而不是替换它。它的类是 `if-icon` 加上后端的类（Canvas 为 `if-icon-canvas`，CSS 3D 为 `if-css3d*` 场景），盒子尺寸通过 `--if-icon-size` 传递（见[图标 DOM 与样式表](#图标-dom-与样式表)）。canvas 后备存储大小是 `round(size * dpr)`；`ResizeObserver` 和渲染器的 `resize` 监听器在 CSS 或 DPR 变化时保持它正确。
 
 - **一个 rAF 循环。** 动画图标订阅模块级调度器，调度器对订阅者做引用计数。两个动画图标只花一个回调；释放最后一个会取消待处理的帧。
 - **异步安全。** 每次绘制都带 token；如果堆叠在途中改变，过期的烘焙或纹理解码会被丢弃。在 `prefers-reduced-motion: reduce` 下（可用 `reducedMotion` 覆盖），时间冻结在 0，`animated` 为 `false`。
 - **导入时不碰 DOM。** 在 DOM 之外或释放之后，`createElement` 抛出 `render/no-surface`；在 Node 中用 `renderTo`。`renderTo(surface, stack, { context?, time? })` 烘焙、投影并绘制到 `PixelSurface` 上，当模型缺失或纹理加载失败时返回 `false`。诊断：`render/no-model-source`、`render/model-missing`、`render/texture-missing`、`render/no-dom`。
+
+## 图标 DOM 与样式表
+
+`IconElement.el` 是一个带 `data-backend` 的 `div.if-icon`；Canvas 后端在其中追加一个 `.if-icon-canvas`，CSS 3D 后端则使用上面的场景。图标的盒子尺寸作为 `--if-icon-size` 发布在该元素上（`size` 选项，默认 16 CSS px，以及 `setSize()` 写入它），因此盒子由样式表拥有。运行时把该属性内联写入，所以从 CSS 覆盖时应针对计算出的 `width` / `height`——与其他内联自定义属性遵循同一规则——`setSize()` 是 JS 路径；`ResizeObserver` 会把 canvas 后备存储调整为 CSS 实际产生的盒子。
+
+规则作为静态样式表发布：`@itemframe/render/style.css`（由 `src/icons.css` 构建为 `dist/icons.css`），位于 `@layer itemframe`，使用固定的 `if-` 前缀：
+
+| 类 | 负责 |
+|---|---|
+| `.if-icon` | 盒子：`width`/`height: var(--if-icon-size, 16px)`、相对定位、`image-rendering: pixelated` |
+| `.if-icon-canvas` | canvas 填满盒子（`100%`） |
+| `.if-css3d`、`.if-css3d-model`、`.if-css3d-face`、`.if-css3d-flat`、`.if-css3d-flat-layer` | CSS 3D 场景布局；每个面的几何保持内联 |
+
+与其他包的样式表一样加载。使用打包器：
+
+```ts
+import '@itemframe/render/style.css';
+```
+
+原生 ESM 页面用 `<link rel="stylesheet">` 链接 `dist/icons.css`（模块脚本不能 import CSS）——`examples/playground/index.html` 直接链接源文件。这张样式表与 UI 的分开：渲染界面的页面需要全部三张——`@itemframe/render/style.css`、`@itemframe/ui/style.css`，以及（使用创造模式物品栏或配方书时）`@itemframe/presets/style.css`。
+
+CSS 只编写一次，绝不在 JavaScript 中组装。旧的 `buildIconStyles`、`ensureIconStyles`、`removeIconStyles`、`setStylePrefix` 和 `DEFAULT_STYLE_PREFIX` 导出，以及注入的 `<style>` 元素都已不存在。前缀是常量 `if-`（`STYLE_PREFIX`、`getStylePrefix()`），`styleClass(name)`——即 `cls()` 辅助函数，从包根导出——构建带前缀的类名；需要不同选择器命名空间的宿主必须在构建时后处理 CSS。
 
 ## 在 Node 中渲染
 

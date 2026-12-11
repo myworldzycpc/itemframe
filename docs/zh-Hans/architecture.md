@@ -25,7 +25,7 @@ ItemFrame 起源于两个完整的站点。两者合起来已经做到了 Minecr
 ```
             ┌───────────────────────────────────────────┐
             │                 itemframe                 │  umbrella: createItemFrame,
-            │        (re-exports + custom elements)     │  样式表，预设连接
+            │        (re-exports + custom elements)     │  预设连接
             └───────────────┬───────────────────────────┘
                             │
             ┌───────────────▼───────────────────────────┐
@@ -161,9 +161,19 @@ Canvas 和 CSS 3D 后端以有意思的方式不同：Canvas 是带画家排序�
 
 ### 4.6 CSS 从构造上就是作用域隔离的
 
-每个类都有前缀（`if-`），每条规则都在 `@layer itemframe` 中，每个自定义属性都是 `--if-*`。没有 `body.mode-css3d` 之类的东西：模式属于实例，而不是全局状态。
+每个类都带固定的 `if-` 前缀，每条规则都在 `@layer itemframe` 中，每个自定义属性都是 `--if-*`。没有 `body.mode-css3d` 之类的东西：模式属于实例，而不是全局状态。
 
-作用域只是一半：样式表同时拥有视觉。运行时不为界面装饰写内联布局或外观声明——它写自定义属性（坐标、尺寸、解析后的精灵 URL、GUI 缩放、进度比例）以及表示状态的类/data 属性，因此页面覆盖的是规则，而不是和 `!important` 打架。预设通过自己注入的样式表（`injectPresetStyles`，每个面板一个带键的 `<style>`）沿用同一契约。缩放后的占位——界面的 `calc(var(--if-screen-w) * var(--if-scale))`，以及 `GuiLayer` 对应的 calc——同样由 CSS 计算，这正是缩放后的 GUI 能留在普通文档流里的原因。完整的变量表和覆盖示例见[样式契约](ui.md#样式契约)。
+作用域只是一半：样式表同时拥有视觉。运行时不为界面装饰写内联布局或外观声明——它写自定义属性（坐标、尺寸、解析后的精灵 URL、GUI 缩放、进度比例）以及表示状态的类/data 属性，因此页面覆盖的是规则，而不是和 `!important` 打架。`@itemframe/render` 以同样方式发布它的图标与 CSS 3D 规则（`@itemframe/render/style.css`），预设则在 `@itemframe/presets/style.css` 中沿用同一契约。缩放后的占位——界面的 `calc(var(--if-screen-w) * var(--if-scale))`，以及 `GuiLayer` 对应的 calc——同样由 CSS 计算，这正是缩放后的 GUI 能留在普通文档流里的原因。完整的变量表和覆盖示例见[样式契约](ui.md#样式契约)。
+
+### 4.7 样式表是构建产物
+
+CSS 以普通文件的形式编写——`render` 的 `src/icons.css`、`ui` 的 `src/itemframe.css`、`presets` 的 `src/presets.css`——并以文件形式发布，而不是模板字符串：
+
+- `tsc -b` 产出 JavaScript 和声明文件；
+- `node scripts/copy-css.mjs` 把每个 `packages/*/src/*.css` 复制到该包的 `dist/`；
+- 发布的 `exports` 映射把 `./style.css` 指向副本：`@itemframe/render/style.css` → `dist/icons.css`，`@itemframe/ui/style.css` → `dist/itemframe.css`，`@itemframe/presets/style.css` → `dist/presets.css`。
+
+因此根 `build` 脚本是 `tsc -b && node scripts/copy-css.mjs`。把样式表放在模块图之外，宿主才能直接导入或链接它、只缓存一次，并通过层叠覆盖它；这也是类前缀不能作为运行时设置的原因（见 4.6）。
 
 ## 5. 错误处理
 

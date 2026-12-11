@@ -1,6 +1,6 @@
 # 预设界面（Presets）
 
-`@itemframe/presets` 包含原版界面、熔炉模拟、创造模式物品栏、配方书和合成计算器。几何数据位于 `src/definitions.ts`，是普通的 `ScreenDefinition` 数据；行为位于 `screens.ts` 和四个模型里。创造模式物品栏和配方书还各有一个完整的 DOM 面板（`creative-inventory.ts`、`recipe-book-preset.ts`），见 [presets-ui.md](presets-ui.md)；它们的界面装饰是 CSS，由 `preset-styles.ts` 从 `creative-styles.ts` / `recipe-book-styles.ts` 按 document 注入一次。
+`@itemframe/presets` 包含原版界面、熔炉模拟、创造模式物品栏、配方书和合成计算器。几何数据位于 `src/definitions.ts`，是普通的 `ScreenDefinition` 数据；行为位于 `screens.ts` 和四个模型里。创造模式物品栏和配方书还各有一个完整的 DOM 面板（`creative-inventory.ts`、`recipe-book-preset.ts`），见 [presets-ui.md](presets-ui.md)；它们的界面装饰是静态 `@itemframe/presets/style.css`（由 `src/presets.css` 构建）中的 CSS。
 
 两条规则塑造了这个包：
 

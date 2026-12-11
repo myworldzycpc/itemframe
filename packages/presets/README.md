@@ -25,10 +25,11 @@ screen factories. Runtime dependencies: `@itemframe/core`,
 ## Usage
 
 The panels' visual rules are static CSS: with a bundler, import
-`@itemframe/presets/style.css` alongside `@itemframe/ui/style.css` (see
+`@itemframe/presets/style.css` alongside the render and UI sheets (see
 [Styling](#styling)).
 
 ```ts
+import '@itemframe/render/style.css';
 import '@itemframe/ui/style.css';
 import '@itemframe/presets/style.css';
 ```
@@ -125,9 +126,10 @@ plan until `run()` is called again.
 The creative inventory and recipe book ship their visual rules in one static
 stylesheet, `@itemframe/presets/style.css` (built from `src/presets.css`). They do
 not inline `left`/`width`/`background-image`, and they do not inject CSS at
-runtime. Load the file once, next to the UI sheet:
+runtime. Load the file once, next to the render and UI sheets:
 
 ```ts
+import '@itemframe/render/style.css';
 import '@itemframe/ui/style.css';
 import '@itemframe/presets/style.css';
 ```

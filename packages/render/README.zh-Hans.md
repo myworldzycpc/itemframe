@@ -23,7 +23,8 @@ ModelIR --projectQuads()--> DrawList --renderToSurface()--> PixelSurface
 - `src/backends/css3d.ts` —— 构建 `.if-css3d-model` 场景，每个四边形一个 `matrix3d` div，使用染色精灵 data URL 和 background-position 动画。
 - `src/font.ts` —— 用于 `minecraft:font/ascii` 的 `BitmapFont`（16×16 网格，ASCII 从第 2 行开始，前进 6 px，阴影 +1 px）。
 - `src/icons.ts` —— `ItemRenderer` / `IconElement`：所有图标共享一个 rAF 循环，用绘制 token 丢弃过期的异步结果，用 `ResizeObserver` 处理设备像素，`prefers-reduced-motion` 冻结，完整释放。
-- `src/css.ts` —— 一个幂等样式表，位于 `@layer itemframe`，带前缀（`if-`），库被加载两次也安全。
+- `src/icons.css` —— 静态图标样式表（发布为 `@itemframe/render/style.css`）：来自 `--if-icon-size` 的 `.if-icon` 盒子，以及 `.if-css3d*` 场景规则，位于 `@layer itemframe`，使用固定的 `if-` 前缀。
+- `src/css.ts` —— 仅是类名契约：`STYLE_PREFIX = 'if-'`、`getStylePrefix()` 和 `cls()`（从包根导出为 `styleClass`）。它不再构建或注入样式表。
 
 ## 后端
 
@@ -38,6 +39,12 @@ ModelIR --projectQuads()--> DrawList --renderToSurface()--> PixelSurface
 | 最适合 | 经典 GUI、CLI 截图 | 测试、CLI、worker | 可缩放 / GPU 合成的图标 |
 
 ## 快速开始
+
+图标的规则是一张静态样式表，因此在宿主中导入一次（见[样式表](#样式表)）：
+
+```ts
+import '@itemframe/render/style.css';
+```
 
 ```ts
 import { ModelResolver } from '@itemframe/model';
@@ -54,4 +61,17 @@ const surface = new SoftwareSurface(16, 16);
 await renderer.renderTo(surface, { id: 'minecraft:diamond_sword', count: 1 });
 ```
 
-子路径导出让打包产物更小：`@itemframe/render/surface`、`/font`、`/png`。
+子路径导出让打包产物更小：`@itemframe/render/surface`、`/font`、`/png`、`/style.css`。
+
+## 样式表
+
+图标盒子和 CSS 3D 场景需要一张小样式表，以 `@itemframe/render/style.css` 发布（由 `src/icons.css` 构建为 `dist/icons.css`）。使用打包器时按上面的快速开始那样 `import '@itemframe/render/style.css'` 导入一次。
+
+- `.if-icon` 用 `--if-icon-size` 给外层盒子定尺寸。`IconElement` 写入该自定义属性（`size` 选项 / `setSize()`），因此它不是内联 `width`；从 CSS 调整大小时针对 `.if-icon` 的 `width`/`height`，`ResizeObserver` 会让 canvas 后备存储保持同步。
+- `.if-icon-canvas` 填满盒子。
+- `.if-css3d*` 负责 CSS 3D 场景布局；每个面的几何是内联的投影输出，不是可重设的界面装饰。
+- 每条规则都在 `@layer itemframe` 中，使用固定的 `if-` 前缀。
+
+原生 ESM 宿主改为链接 `dist/icons.css`（模块脚本不能 import CSS）——`examples/playground/index.html` 直接链接源文件。这张样式表与 UI 的分开：渲染界面的页面需要 `@itemframe/render/style.css`、`@itemframe/ui/style.css`，以及（使用创造模式物品栏或配方书时）`@itemframe/presets/style.css`。
+
+CSS 只编写一次，绝不在 JavaScript 中组装。`buildIconStyles`、`ensureIconStyles`、`removeIconStyles`、`setStylePrefix` 和 `DEFAULT_STYLE_PREFIX` 导出，以及注入的 `<style>` 元素都已不存在；`STYLE_PREFIX`、`getStylePrefix()` 和 `styleClass()` 是类名契约。需要不同前缀的宿主必须在构建时后处理 CSS。

@@ -662,11 +662,47 @@ without configuring anything. The default ASCII spec's `family` is
 stays in effect; the shadow colour is `--if-shadow`. Each emitted span also gets
 `data-font="<id>"` as a stable hook for tests and host styling.
 
+## Loading the stylesheet
+
+The screen and widget rules are static CSS files, not template strings assembled
+at runtime:
+
+| File | Contents |
+|---|---|
+| `@itemframe/render/style.css` (built to `dist/icons.css`) | icon boxes and the CSS 3D faces; needed by any page that renders icons |
+| `@itemframe/ui/style.css` (built to `dist/itemframe.css`) | every `@itemframe/ui` rule: screens, slots, layers, tooltips, modals, the palette |
+| `@itemframe/presets/style.css` (built to `dist/presets.css`) | the creative inventory and recipe book chrome, on top of the UI sheet |
+
+`import '@itemframe/ui/style.css'` — plus `@itemframe/render/style.css` for the
+icons drawn inside slots and `@itemframe/presets/style.css` when those panels are
+mounted — is the bundler path: each package's `exports` map resolves
+`./style.css` to the built file. A host serving native ESM links the same files,
+because a module script cannot `import` CSS:
+
+```html
+<link rel="stylesheet" href="/node_modules/@itemframe/render/dist/icons.css" />
+<link rel="stylesheet" href="/node_modules/@itemframe/ui/dist/itemframe.css" />
+<link rel="stylesheet" href="/node_modules/@itemframe/presets/dist/presets.css" />
+```
+
+A host that fetches or embeds the text attaches it with
+`injectStylesheet(doc, cssText, key?)`, which appends one
+`<style data-itemframe-styles="key">` per document and is idempotent;
+`removeStylesheet(doc, key?)` detaches it again (tests, hot reload, tear-down).
+
+Three properties come from shipping the UI CSS as real files. The browser caches
+the stylesheet once instead of re-running JavaScript that assembles it; the CSS is
+authored once, with no runtime template assembly; and a host overrides it through
+the ordinary cascade, because the rules live in `@layer itemframe` (see below).
+The packages export no CSS text: the files are the source of truth.
+
 ## Styling: the CSS contract
 
-The stylesheet that `ensureStyles(document)` injects is the single place visual
-rules live. For everything a page is expected to restyle — position, size, scale,
-backgrounds, visibility — the runtime writes no inline *declarations*: it writes
+The static stylesheets — `@itemframe/ui/style.css`, `@itemframe/render/style.css`
+for the icons, and `@itemframe/presets/style.css` for the presets — are the single
+place visual rules live. For everything a page is expected to restyle — position,
+size, scale, backgrounds, visibility — the runtime writes no inline
+*declarations*: it writes
 **custom properties** for values only it knows (authored coordinates, a resolved
 sprite URL, the GUI scale, a progress fraction) and **classes / data attributes**
 for state. The stylesheet reads those values:
@@ -678,10 +714,14 @@ for state. The stylesheet reads those values:
 | `element.dataset.visible = 'false'` | `[data-visible="false"] { display: none }` |
 | `element.classList.toggle('is-hover', on)` | `.is-hover > … { display: block }` |
 
-The stylesheet lives in `@layer itemframe` and every class is prefixed (`if-` by
-default; `setClassPrefix` changes it before the first element). Because unlayered
-host CSS outranks every layered rule, a page can override any of it without
-specificity games and without `!important` — that is the override story below.
+The stylesheet lives in `@layer itemframe` and every class carries the fixed
+`if-` prefix. The prefix is written into the static selectors, so it is part of
+the package contract rather than a runtime setting: `getClassPrefix()` returns the
+constant `'if-'` (`DEFAULT_CLASS_PREFIX` and `cls()` use the same constant), while
+`setClassPrefix` was removed. A host that needs a different selector namespace
+must post-process `itemframe.css` at build time. Because unlayered host CSS
+outranks every layered rule, a page can override any of it without specificity
+games and without `!important` — that is the override story below.
 
 ### The variables
 
@@ -702,7 +742,7 @@ Every value that varies at runtime is a custom property. The core set:
 | `--if-tooltip-scale` | `TooltipController.setScale` | tooltip scale |
 | `--if-modal-scale` | `Modal` | panel `transform: scale()` |
 | `--if-layer-w`, `--if-layer-h` | `GuiLayer` | authored layer size; its footprint is `calc(var(--if-layer-w) * var(--if-scale))` |
-| `--if-icon-size` | `SlotWidget` (`options.size`, default `16`) | icon box; also the recipe book's fallback icon |
+| `--if-icon-size` | `SlotWidget` (`options.size`, default `16`) and `IconElement` from `@itemframe/render` | icon box; also the recipe book's fallback icon |
 
 Preset stylesheets add their own variables:
 
@@ -816,13 +856,14 @@ a `display: none` written by the controller.
 
 ### Preset stylesheets
 
-Presets extend the same contract instead of inlining declarations.
-`@itemframe/presets` injects each panel's CSS once per document through
-`injectPresetStyles(doc, key, css)` (keyed by a `data-itemframe-preset`
-attribute), exposes `ensureCreativeStyles` / `ensureRecipeBookStyles`, and uses
-one BEM block per panel (`.if-preset-creative__*`, `.if-preset-recipe-book__*`).
-`removePresetStyles(doc, key)` removes one stylesheet for hot reload. The keys,
-variables and examples are in
+Presets extend the same contract instead of inlining declarations. All of their
+rules live in the second static file, `@itemframe/presets/style.css`, still in
+`@layer itemframe`, in one BEM block per panel (`.if-preset-creative__*`,
+`.if-preset-recipe-book__*`). Import or link it once alongside the render and UI
+sheets; the presets themselves no longer inject anything at runtime — there are no
+`injectPresetStyles` / `removePresetStyles`, `ensureCreativeStyles` /
+`ensureRecipeBookStyles`, `creativeCss` / `recipeBookCss` or `*_STYLES_KEY`
+exports. The variables and examples are in
 [presets-ui.md](presets-ui.md#styling-the-presets).
 
 ### What is still inline
@@ -841,8 +882,10 @@ restyle the background through `--if-texture`).
 
 ## Disposal
 
-`ensureStyles(document)` is idempotent, and `removeStyles(document)` removes the
-injected sheet for tests and hot reload.
+A stylesheet is not part of a widget's lifecycle: an imported or linked CSS file
+stays for as long as the document does. Disposal only applies to a sheet the host
+attached itself with `injectStylesheet(doc, cssText, key?)`; call
+`removeStylesheet(doc, key?)` to detach it for tests, hot reload or tear-down.
 
 | Object | `dispose()` effect |
 |---|---|

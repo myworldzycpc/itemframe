@@ -16,7 +16,7 @@ npm install @itemframe/ui @itemframe/inventory
 import '@itemframe/ui/style.css';
 ```
 
-原生 ESM 宿主用 `<link rel="stylesheet">` 链接 `dist/itemframe.css`——模块脚本不能 import CSS——或者抓取文本后调用 `injectStylesheet(document, cssText)`；该函数是幂等的，`removeStylesheet(document)` 负责移除。预设另有自己的文件：`@itemframe/presets/style.css`。
+原生 ESM 宿主用 `<link rel="stylesheet">` 链接 `dist/itemframe.css`——模块脚本不能 import CSS——或者抓取文本后调用 `injectStylesheet(document, cssText)`；该函数是幂等的，`removeStylesheet(document)` 负责移除。图标由 `@itemframe/render` 绘制，它自己的样式表（`@itemframe/render/style.css`）负责图标盒子——也要导入；预设还有第三张：`@itemframe/presets/style.css`。
 
 ## 示例
 

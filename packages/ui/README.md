@@ -23,7 +23,9 @@ import '@itemframe/ui/style.css';
 A native-ESM host links `dist/itemframe.css` with `<link rel="stylesheet">` — a
 module script cannot import CSS — or fetches the text and calls
 `injectStylesheet(document, cssText)`; the helper is idempotent and
-`removeStylesheet(document)` detaches the sheet. Presets add their own file:
+`removeStylesheet(document)` detaches the sheet. Icons are drawn by
+`@itemframe/render`, whose own sheet (`@itemframe/render/style.css`) sizes the icon
+box — import it too; presets add a third file:
 `@itemframe/presets/style.css`.
 
 ## Example

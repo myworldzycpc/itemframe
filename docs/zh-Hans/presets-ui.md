@@ -62,7 +62,7 @@ creative.menu.cursor.stack;                   // 玩家携带的东西
 
 ### 布局
 
-`CREATIVE_LAYOUT`（以模块 `LAYOUT` 的别名导出）就是原 `styles.css` 里的精确网格，每一组都注明了来源规则；下面每个数字都是 scale 1 下的编写像素。运行时把这些数字作为每个部件的自定义属性发布（`--if-x`、`--if-y`、`--if-w`、`--if-h`、`--if-texture`）；盒子本身位于注入样式表的 `.if-preset-creative__*` 规则中。
+`CREATIVE_LAYOUT`（以模块 `LAYOUT` 的别名导出）就是原 `styles.css` 里的精确网格，每一组都注明了来源规则；下面每个数字都是 scale 1 下的编写像素。运行时把这些数字作为每个部件的自定义属性发布（`--if-x`、`--if-y`、`--if-w`、`--if-h`、`--if-texture`）；盒子本身位于静态 `@itemframe/presets/style.css` 的 `.if-preset-creative__*` 规则中。
 
 | 部件 | 几何 |
 |---|---|
@@ -251,23 +251,21 @@ const book = createRecipeBookPreset({
 
 ## 样式预设
 
-两个面板都自带样式表。规则沿用 `@itemframe/ui` 的同一契约（见[样式契约](ui.md#样式契约)）：视觉规则位于 `@layer itemframe`，JS 提供只有它知道的取值的自定义属性（坐标、解析后的精灵 URL、滚动条移动量、标签页翻页），并用类/data 属性表示状态（`data-visible`、`aria-selected`、`[disabled]`、`data-locked`、`data-hovered`、`data-highlight` 等）。旧的 `style.left` / `style.width` / `style.backgroundImage` 内联写入已经移除，因此页面只要在库之后加载一张样式表，就能重设或换肤任何部件。
+所有预设规则都在一张静态样式表 `@itemframe/presets/style.css` 中。规则沿用 `@itemframe/ui` 的同一契约（见[样式契约](ui.md#样式契约)）：视觉规则位于 `@layer itemframe`，JS 提供只有它知道的取值的自定义属性（坐标、解析后的精灵 URL、滚动条移动量、标签页翻页），并用类/data 属性表示状态（`data-visible`、`aria-selected`、`[disabled]`、`data-locked`、`data-hovered`、`data-highlight` 等）。旧的 `style.left` / `style.width` / `style.backgroundImage` 内联写入已经移除，因此页面只要在库之后加载一张样式表，就能重设或换肤任何部件。
 
-### 注入
+### 加载样式表
 
-每个预设按 document 注入一次 CSS，并以 `data-itemframe-preset` 属性为键：
+预设不再注入 CSS：两个面板的全部规则都位于 `@itemframe/presets/style.css`（由 `src/presets.css` 构建为 `dist/presets.css`）。与 render 和 UI 样式表一起、每个 document 加载一次：
 
-| 导出 | 用途 |
-|---|---|
-| `injectPresetStyles(doc, key, css)` | 只追加一次 `<style data-itemframe-preset="key">`；可重复调用（键集合按 document 记录） |
-| `removePresetStyles(doc, key)` | 移除该 `<style>` 并忘掉键——用于热重载，以及 `setClassPrefix` 之后重新注入 |
-| `ensureCreativeStyles(doc)` | 注入创造栏样式表；由预设在内部调用 |
-| `ensureRecipeBookStyles(doc)` | 注入配方书样式表；由预设在内部调用 |
-| `creativeCss()` | 用当前类前缀构建创造栏 CSS 文本 |
-| `CREATIVE_STYLES_KEY` | `'creative-inventory'`——`data-itemframe-preset` 的取值 |
-| `RECIPE_BOOK_STYLES_KEY` | `'recipe-book'` |
+```ts
+import '@itemframe/render/style.css';
+import '@itemframe/ui/style.css';
+import '@itemframe/presets/style.css';
+```
 
-CSS 文本会在每次 `ensure*Styles` 调用时重建，因此会使用当前类前缀。如果预设挂载后前缀发生变化，先移除旧样式表（`removePresetStyles(doc, CREATIVE_STYLES_KEY)`），再调用对应的 `ensure*Styles` 重新注入。这也是热重载路径：移除带键的样式表，重新 ensure，新规则文本就会被注入。
+原生 ESM 宿主用 `<link rel="stylesheet">` 链接 `dist/presets.css`（模块脚本不能 import CSS）；自行抓取 CSS 文本的宿主调用 `@itemframe/ui` 的 `injectStylesheet(document, cssText)` 挂载，用 `removeStylesheet` 移除。
+
+不再有任何预设样式导出：`injectPresetStyles`、`removePresetStyles`、`ensureCreativeStyles`、`ensureRecipeBookStyles`、`creativeCss`、`recipeBookCss`、`CREATIVE_STYLES_KEY` 和 `RECIPE_BOOK_STYLES_KEY` 都随运行时组装一起移除了。由于文件是静态的，热重载意味着换掉链接的样式表——如果文本是你自己挂载的，则先调用 `removeStylesheet` 再调用 `injectStylesheet`。也没有类前缀钩子需要在此之后重新注入：前缀固定为 `if-`。
 
 ### 类命名
 

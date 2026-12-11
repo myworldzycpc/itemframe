@@ -20,9 +20,10 @@ ItemFrame 中可玩的界面：`src/definitions.ts` 里的 16 个原版 GUI 定�
 
 ## 用法
 
-面板的视觉规则是静态 CSS：使用打包器时，把 `@itemframe/presets/style.css` 与 `@itemframe/ui/style.css` 一起导入（见[样式](#样式)）。
+面板的视觉规则是静态 CSS：使用打包器时，把 `@itemframe/presets/style.css` 与 render 和 UI 样式表一起导入（见[样式](#样式)）。
 
 ```ts
+import '@itemframe/render/style.css';
 import '@itemframe/ui/style.css';
 import '@itemframe/presets/style.css';
 ```
@@ -78,9 +79,10 @@ calc.toRows(); // 给表格的行：step, base, missing, leftover, unresolved
 
 ## 样式
 
-创造模式物品栏和配方书的视觉规则都在一张静态样式表 `@itemframe/presets/style.css`（由 `src/presets.css` 构建）中。它们不内联 `left`/`width`/`background-image`，也不在运行时注入 CSS。与 UI 样式表一起加载一次即可：
+创造模式物品栏和配方书的视觉规则都在一张静态样式表 `@itemframe/presets/style.css`（由 `src/presets.css` 构建）中。它们不内联 `left`/`width`/`background-image`，也不在运行时注入 CSS。与 render 和 UI 样式表一起加载一次即可：
 
 ```ts
+import '@itemframe/render/style.css';
 import '@itemframe/ui/style.css';
 import '@itemframe/presets/style.css';
 ```

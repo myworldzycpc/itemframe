@@ -21,6 +21,16 @@ npm install @itemframe/render     # icons only
 npm install @itemframe/inventory  # inventory state only
 ```
 
+面向 UI 的包把视觉规则作为静态 `.css` 文件发布，而不是从 JavaScript 注入。使用打包器时按需导入：
+
+```ts
+import '@itemframe/render/style.css';    // 图标盒子和 CSS 3D 面
+import '@itemframe/ui/style.css';        // 界面、槽位、工具提示、模态框
+import '@itemframe/presets/style.css';   // 仅创造模式物品栏 / 配方书需要
+```
+
+不用打包器时改为链接构建后的文件——原生模块脚本不能 import CSS——例如 `<link rel="stylesheet" href="/node_modules/@itemframe/render/dist/icons.css">`（以及 `/node_modules/@itemframe/ui/dist/itemframe.css`、`/node_modules/@itemframe/presets/dist/presets.css`）。自行抓取 CSS 文本的页面可以调用 `@itemframe/ui` 的 `injectStylesheet(document, cssText)`。规则位于 `@layer itemframe`，所有类名都带固定的 `if-` 前缀，因此宿主未分层的 CSS 无需 `!important` 即可覆盖它们。
+
 ## 2. 构建一个包（pack）
 
 ItemFrame 从不附带 Minecraft 资源，所以第一步是把你拥有的文件变成一个*包*。包是一个目录，布局与资源包相同（`assets/`、`data/`），另外多一个 `index/` 目录和一个 `pack.json` 清单。
@@ -68,6 +78,9 @@ npx itemframe-cli pack validate ./public/packs/vanilla-1.21.5
 ## 3. 渲染第一个图标
 
 ```html
+<!-- 图标盒子和 CSS 3D 规则是一张静态样式表；原生模块脚本不能 import 它，
+     所以页面用 link 链接。 -->
+<link rel="stylesheet" href="/node_modules/@itemframe/render/dist/icons.css" />
 <div id="row"></div>
 <script type="module">
   import { createItemFrame } from 'itemframe';
@@ -93,6 +106,8 @@ npx itemframe-cli pack validate ./public/packs/vanilla-1.21.5
 ## 4. 打开一个界面
 
 ```ts
+import '@itemframe/render/style.css';
+import '@itemframe/ui/style.css';
 import { createItemFrame } from 'itemframe';
 
 const frame = await createItemFrame({

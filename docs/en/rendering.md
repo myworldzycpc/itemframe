@@ -93,6 +93,18 @@ and the icon layer repaints when the promise settles. `options` is
 | Depth ordering | painter sort from `DrawList` | browser compositor | painter sort |
 | Animation | repaint per rAF | `background-position` per frame | repaint per rAF |
 
+### CSS 3D scene
+
+`buildCss3dScene` creates a `div.if-css3d` root holding a `div.if-css3d-model`
+scene and one `div.if-css3d-face` per quad; flat sprites use `.if-css3d-flat` /
+`.if-css3d-flat-layer`. The rules that are the same for every icon (absolute
+centring, `transform-style: preserve-3d`, pixelated backgrounds) live in
+`@itemframe/render/style.css`; the per-icon geometry — `width`/`height`, margins,
+`transform: matrix3d(...)` and the tinted `background-*` — is computed by the
+projection and written inline on every paint. That geometry is renderer output,
+not chrome a host restyles; the icon box itself is CSS-sized (see
+[Icon DOM and the stylesheet](#icon-dom-and-the-stylesheet)).
+
 ### Canvas you already own
 
 ```ts
@@ -202,7 +214,10 @@ icon.dispose();
 
 `IconElement` is `{ el, backend, size, animated, setStack, setSize, setBackend,
 dispose }`; `el` is stable because setters mutate its contents rather than
-replacing it. The canvas backing store is `round(size * dpr)`; a
+replacing it. Its classes are `if-icon` plus the backend's own (`if-icon-canvas`
+for Canvas, the `if-css3d*` scene for CSS 3D), and the box size travels as
+`--if-icon-size` (see [Icon DOM and the stylesheet](#icon-dom-and-the-stylesheet)).
+The canvas backing store is `round(size * dpr)`; a
 `ResizeObserver` and the renderer's `resize` listener keep it correct when CSS
 or the DPR changes.
 
@@ -219,6 +234,47 @@ or the DPR changes.
   returning `false` when the model is missing or a texture could not load.
   Diagnostics: `render/no-model-source`, `render/model-missing`,
   `render/texture-missing`, `render/no-dom`.
+
+## Icon DOM and the stylesheet
+
+`IconElement.el` is a `div.if-icon` with `data-backend`; the Canvas backend
+appends one `.if-icon-canvas`, the CSS 3D backend the scene above. The icon's box
+size is published as `--if-icon-size` on that element (the `size` option, default
+16 CSS px, and `setSize()` write it), so the stylesheet owns the box. The runtime
+writes the property inline, so a CSS override targets the computed `width` /
+`height` — the same rule as the other inline custom properties — while
+`setSize()` is the JS path; a `ResizeObserver` re-sizes the canvas backing store
+to whatever box CSS produces.
+
+The rules ship as a static stylesheet, `@itemframe/render/style.css` (built from
+`src/icons.css` to `dist/icons.css`), in `@layer itemframe` with the fixed `if-`
+prefix:
+
+| Class | Owns |
+|---|---|
+| `.if-icon` | the box: `width`/`height: var(--if-icon-size, 16px)`, relative positioning, `image-rendering: pixelated` |
+| `.if-icon-canvas` | the canvas fills the box (`100%`) |
+| `.if-css3d`, `.if-css3d-model`, `.if-css3d-face`, `.if-css3d-flat`, `.if-css3d-flat-layer` | the CSS 3D scene layout; per-face geometry stays inline |
+
+Load it the same way as the other packages' sheets. With a bundler:
+
+```ts
+import '@itemframe/render/style.css';
+```
+
+A native-ESM page links `dist/icons.css` with `<link rel="stylesheet">` (a module
+script cannot import CSS) — `examples/playground/index.html` links the source
+sheet directly. This sheet is separate from the UI's: a page that renders screens
+needs all three files — `@itemframe/render/style.css`, `@itemframe/ui/style.css`
+and, for the creative inventory or recipe book, `@itemframe/presets/style.css`.
+
+The CSS is authored once and never assembled in JavaScript. The old
+`buildIconStyles`, `ensureIconStyles`, `removeIconStyles`, `setStylePrefix` and
+`DEFAULT_STYLE_PREFIX` exports, and the injected `<style>` element, are gone. The
+prefix is the constant `if-` (`STYLE_PREFIX`, `getStylePrefix()`), and
+`styleClass(name)` — the `cls()` helper, exported from the package root — builds a
+prefixed class name; a host that needs a different selector namespace must
+post-process the CSS at build time.
 
 ## Rendering in Node
 
