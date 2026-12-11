@@ -61,13 +61,15 @@ npx itemframe-cli pack build \
 | `--include-namespace <ns>` | `assets/<ns>/` 和 `data/<ns>/` 下的文件 |
 | `--include-path <glob>` | 匹配至少一个 glob 的路径 |
 | `--exclude-path <glob>` | 丢弃匹配任意 glob 的路径 |
-| `--include-id <ns:path>` | 路径与该 id 合理相关的文件 |
+| `--include-id <ns:path>` | 基名恰好等于该 id 路径的文件 |
 
 一个文件被保留的条件是：通过命名空间过滤（若给出）、匹配至少一个 include 路径或 id（若给出）、且不匹配任何 exclude glob。过滤器在解析覆盖之前作用于**每一个**来源；复制步骤和索引构建看到的是同一个过滤后的视图，因此 `index/items.json` 不会列出模型已被过滤掉的物品。根元数据（`pack.mcmeta`、`pack.json`）永远不会被过滤。实际使用的过滤器会记录在 `pack.json` 的 `filters` 字段中，便于审计和复现构建。
 
 glob 语法：`*` 和 `?` 不跨越 `/`；`**` 会跨越，且 `**` 段也匹配零层目录（由 `assets/x/` + `**` + `/foo*` 构成的模式既能匹配 `assets/x/foo.json`，也能匹配 `assets/x/models/foo.json`）。模式区分大小写，且相对于包根。
 
-`--include-id` 是**有文档记录的路径启发式，而不是依赖遍历**：`ns:path` 展开为 `assets/<ns>/**/<path>*` 和 `data/<ns>/**/<path>*`，覆盖以该 id 命名的模型、物品定义、纹理、配方和标签。它不会保留名称翻译（位于共享的 `lang/*.json` 中）、文件名与 id 不同的纹理，也不会保留被保留文件间接引用的其他文件。
+`--include-id` 匹配的是**基名恰好等于该 id 路径的文件**（后面可以跟 `.` 和扩展名），而不是前缀匹配。`ns:path` 展开为 `assets/<ns>/**/<path>.*` 和 `data/<ns>/**/<path>.*`，另外还有 `**/<path>` 本身，因此名为该 id 且没有扩展名的文件也会被保留。于是 `elements-plus:steel_pipe` 会保留 `models/item/steel_pipe.json`、`models/block/steel_pipe.json`、`blockstates/steel_pipe.json`、`textures/block/steel_pipe.png` 和 `recipe/crafting/steel_pipe.json`，但**不会**保留 `steel_pipe_i.json`、`steel_pipe_from_rust.json`、`rust_steel_pipe.json` 或 `waxed_steel_pipe.json`。带命名空间子路径的行为相同：`minecraft:block/stone` 匹配 `**/block/stone.*`。
+
+这是**有文档记录的路径启发式，而不是依赖遍历**：它不会保留名称翻译（位于共享的 `lang/*.json` 中）、文件名与 id 不同的纹理，也不会保留被保留文件间接引用的其他文件。
 
 ## Minecraft 资产库（`.minecraft/assets`）
 
@@ -115,7 +117,7 @@ npx itemframe-cli pack build \
 npx itemframe-cli pack merge ./packs/base ./packs/extras --out ./packs/site
 ```
 
-`--include-id elements-plus:steel_pipe` 会匹配 `steel_pipe*`，但不会匹配 `rust_steel_pipe` / `waxed_steel_pipe` 这些相邻文件；按命名空间的语言文件需要单独的 `--include-path`，因为 id 启发式只看以该 id 命名的路径。合并会从合并后的 `assets/` + `data/` 树重建全部索引（items、models、names、tags、stack limits、creative tabs、recipes），而不是复制某个输入的索引，因此把过滤后的 extras 合并进完整 base 不会丢掉 base 的物品。
+`--include-id elements-plus:steel_pipe` 只保留精确的 `steel_pipe` 文件，不会匹配 `steel_pipe_i` / `rust_steel_pipe` / `waxed_steel_pipe` 这些相邻文件，也不会匹配 `steel_pipe_from_rust`；按命名空间的语言文件需要单独的 `--include-path`，因为 id 启发式只看路径是否恰好以该 id 命名。合并会从合并后的 `assets/` + `data/` 树重建全部索引（items、models、names、tags、stack limits、creative tabs、recipes），而不是复制某个输入的索引，因此把过滤后的 extras 合并进完整 base 不会丢掉 base 的物品。
 
 ## 输出
 

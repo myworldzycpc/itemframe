@@ -22,6 +22,7 @@ import {
 } from '@itemframe/core';
 import {
   InventoryState,
+  Menu,
   type InventoryResultProvider,
   type QuickMoveRule,
   type SlotDefinition,
@@ -79,6 +80,19 @@ export interface ScreenPresetOptions {
    */
   readonly getScale?: () => number;
   /**
+   * Menu used by the binding. Defaults to a plain one over the screen's slots, which
+   * is enough for screens whose every slot is bound to the container.
+   */
+  readonly menu?: Menu;
+  /**
+   * Show the vanilla recipe-book toggle at the container's top-left corner and call
+   * this when it is pressed.
+   *
+   * The button only exists when the host links a book: a crafting table without a
+   * recipe book should not show a dead button.
+   */
+  readonly onToggleRecipeBook?: () => void;
+  /**
    * Called after every user interaction (click, quick-move, drop).
    *
    * Presets own their binding, so without this hook a host cannot play a click
@@ -126,6 +140,10 @@ export interface ScreenPreset extends ScreenModel {
   readonly view: ScreenView;
   /** Pointer/keyboard binding for the inventory. */
   readonly binding: SlotBinding;
+  /** The menu the binding drives (replaceable quick-move, picker slots). */
+  readonly menu: Menu;
+  /** Reflect the linked recipe book's open state on the toggle button. */
+  setRecipeBookOpen(open: boolean): void;
 }
 
 /** A furnace preset always has its simulation. */
@@ -483,6 +501,62 @@ export function createScreenModel(
 }
 
 /**
+ * The vanilla recipe-book toggle: a 20×18 sprite button at the container's top-left.
+ *
+ * It is DOM chrome rather than a slot, so it lives in the preset instead of the
+ * definition (the definition stays data-only). The sprite is cropped from the same
+ * sheet the book uses, and the hovered frame is a second sprite in 26.4.
+ */
+function createRecipeBookButton(
+  view: ScreenView,
+  environment: UiEnvironment | undefined,
+  onToggle: () => void,
+): { setOpen(open: boolean): void } {
+  const el = view.el.ownerDocument.createElement('button');
+  el.type = 'button';
+  el.title = '配方书';
+  el.setAttribute('aria-label', '配方书');
+  el.style.cssText = [
+    'position:absolute',
+    'left:5px',
+    'top:5px',
+    'width:20px',
+    'height:18px',
+    'padding:0',
+    'border:0',
+    'background:transparent center / 20px 18px no-repeat',
+    'image-rendering:pixelated',
+    'cursor:pointer',
+    'z-index:1',
+  ].join(';');
+  const apply = (id: string): void => {
+    void environment?.resolveImageUrl?.(id).then((url) => {
+      if (url) el.style.backgroundImage = `url("${url}")`;
+    });
+  };
+  apply('minecraft:gui/sprites/recipe_book/button');
+  el.addEventListener('pointerenter', () => apply('minecraft:gui/sprites/recipe_book/button_highlighted'));
+  el.addEventListener('pointerleave', () => apply('minecraft:gui/sprites/recipe_book/button'));
+  el.addEventListener('click', (event) => {
+    event.preventDefault();
+    onToggle();
+  });
+  // The view's gui layer is the authored 176×166 coordinate system.
+  view.gui.append(el);
+  return {
+    setOpen(open: boolean): void {
+      el.setAttribute('aria-pressed', String(open));
+      el.style.top = open ? '6px' : '5px';
+    },
+  };
+}
+
+/** The environment a preset was built with, for widget chrome. */
+function environmentFor(options: ScreenPresetOptions): UiEnvironment | undefined {
+  return options.environment;
+}
+
+/**
  * Normalise a definition's shift-click rules.
  *
  * Kept separate from `InventoryState` because a model built on a *shared*
@@ -557,9 +631,18 @@ export function createScreenPreset(
     environment: options.environment,
     getStack: (slotId) => model.inventory.get(slotId),
   });
+  const menu =
+    options.menu ??
+    new Menu({
+      slots: definition.slots.map((slot) => ({ id: slot.id })),
+      inventory: model.inventory,
+    });
+  const recipeBookButton = options.onToggleRecipeBook
+    ? createRecipeBookButton(view, environmentFor(options), options.onToggleRecipeBook)
+    : null;
   const binding = new SlotBinding({
     view,
-    inventory: model.inventory,
+    menu,
     ...(options.getScale ? { getScale: options.getScale } : {}),
     ...(options.onInteraction ? { onInteraction: options.onInteraction } : {}),
   });
@@ -581,6 +664,8 @@ export function createScreenPreset(
     binding,
     quickMoveRules: model.quickMoveRules,
     resultProvider: model.resultProvider,
+    menu,
+    setRecipeBookOpen: (open: boolean) => recipeBookButton?.setOpen(open),
     tick: (ticks = 1): boolean => {
       const changed = model.tick(ticks);
       // Output slots are virtual: a simulation tick can change them without an

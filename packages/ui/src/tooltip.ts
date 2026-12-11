@@ -87,11 +87,11 @@ export class TooltipController {
     const el = this.ensureElement();
     el.replaceChildren();
     const titleEl = h('div', { className: cls('tooltip-title') });
-    titleEl.append(textElement(title, { locale: this.options.locale, document: this.doc }));
+    titleEl.append(textElement(title, { locale: this.options.locale, ...(this.options.fonts ? { fonts: this.options.fonts } : {}), document: this.doc }));
     el.append(titleEl);
     for (const line of lines) {
       const lineEl = h('div', { className: cls('tooltip-line') });
-      lineEl.append(textElement(line, { locale: this.options.locale, document: this.doc }));
+      lineEl.append(textElement(line, { locale: this.options.locale, ...(this.options.fonts ? { fonts: this.options.fonts } : {}), document: this.doc }));
       el.append(lineEl);
     }
     this.move(anchor);
@@ -126,6 +126,20 @@ export class TooltipController {
   setHold(segments: readonly HoldPonderSegment[] | null): void {
     this.holdSegments = segments;
     this.paintHold();
+  }
+
+  /**
+   * Append a line to the tooltip currently shown.
+   *
+   * Widgets add context lines (a slot's description) on top of the item text without
+   * re-rendering the stack, which would reset the anchor and flicker on hover.
+   */
+  appendLine(line: TextComponent): void {
+    const el = this.el;
+    if (!el) return;
+    const lineEl = h('div', { className: cls('tooltip-line') });
+    lineEl.append(textElement(line, { locale: this.options.locale, ...(this.options.fonts ? { fonts: this.options.fonts } : {}), document: this.doc }));
+    el.append(lineEl);
   }
 
   /** Hide the tooltip. */

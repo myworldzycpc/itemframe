@@ -149,8 +149,9 @@ pack build filters (repeatable; a file must pass every active filter):
   --include-namespace <ns>  keep only assets|data of this namespace (default: all)
   --include-path <glob>     keep paths matching a glob; * stops at /, ** crosses it
   --exclude-path <glob>     drop paths matching a glob
-  --include-id <ns:path>    keep files plausibly tied to an id; a path heuristic,
-                            not a dependency walk (no lang, no aliased textures)
+  --include-id <ns:path>    keep files whose basename is exactly the id's path;
+                            a path heuristic, not a dependency walk (no lang,
+                            no aliased textures)
 
 icons:
   --pack <dir|jar|zip>   input pack (repeatable; lowest priority first)

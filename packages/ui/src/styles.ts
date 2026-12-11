@@ -24,6 +24,12 @@ import { cls, getClassPrefix } from './dom.ts';
  */
 const PALETTE = `
     --if-scale: 1;
+    /*
+     * Base font family for the root. Font-stack segment spans carry an inline
+     * font-family that wins over this rule, but --if-font stays the inherited
+     * fallback (and the host's theming hook) for every font spec that points at
+     * it, which is what the default ASCII face does.
+     */
     --if-font: ui-monospace, "Minecraft", "SFMono-Regular", Menlo, Consolas, monospace;
     --if-shadow: #3f3f3f;
     --if-gui-bg: #c6c6c6;

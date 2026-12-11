@@ -9,6 +9,14 @@
  *   not a soft CSS shadow;
  * - obfuscated text (`§k`) must be re-randomised on an interval, because that is
  *   what the game does and ignoring it makes enchanted book names look wrong.
+ *
+ * Text is also split by font. Vanilla draws ASCII with its bitmap sheet (one GUI
+ * pixel per glyph pixel, a 1px shadow) and everything else with Unifont (half a
+ * GUI pixel per glyph pixel, a 0.5px shadow), so "TNT矿车" needs two different
+ * shadow offsets in one string. `./font.ts` models that stack; this module
+ * segments each run and emits one span per segment with an inline
+ * `font-family`/`text-shadow`, while the palette's `--if-font` and
+ * `--if-shadow` remain the inherited fallbacks and colours.
  */
 
 import {
@@ -19,6 +27,7 @@ import {
   type TextRun,
   type TextStyle,
 } from '@itemframe/core';
+import { VANILLA_FONT_STACK, segmentByFont, type FontSpec, type FontStack } from './font.ts';
 import { cls } from './dom.ts';
 
 /** Options for {@link textToFragment}. */
@@ -33,6 +42,12 @@ export interface TextRenderOptions {
   readonly className?: string;
   /** Re-randomise obfuscated runs. Defaults to `true`. */
   readonly obfuscate?: boolean;
+  /**
+   * Font stack used to segment text, giving each font its own shadow offset.
+   * Defaults to {@link VANILLA_FONT_STACK}: 1px shadow for ASCII, 0.5px for
+   * everything else.
+   */
+  readonly fonts?: FontStack;
   readonly document?: Document;
 }
 
@@ -89,21 +104,53 @@ function styleSpan(el: HTMLElement, style: TextStyle): void {
   if (decorations.length) el.style.textDecoration = decorations.join(' ');
 }
 
+/**
+ * Apply one font's inline styling to a segment span.
+ *
+ * These declarations are inline because they differ *within* a single styled
+ * run; the palette's `.if-root`/`:root` properties stay as the inherited values
+ * for anything a stack does not override, and the shadow colour remains
+ * `--if-shadow` so theming keeps working. `font-size` is only written when the
+ * spec actually changes the scale, so the common case adds no declaration.
+ */
+function styleFont(el: HTMLElement, font: FontSpec, options: TextRenderOptions): void {
+  el.style.fontFamily = font.family;
+  const scale = font.scale ?? 1;
+  if (scale !== 1) el.style.fontSize = `calc(${scale} * 1em)`;
+  // Plain mode (`shadow: false`) must not write an inline shadow at all: the
+  // `text-plain` class already says `text-shadow: none`, and any inline value
+  // would win over it.
+  if (font.shadow !== undefined && options.shadow !== false) {
+    el.style.textShadow = `${font.shadow}px ${font.shadow}px var(--if-shadow)`;
+  }
+}
+
 /** Convert resolved runs into spans. */
 export function runsToFragment(
   runs: readonly TextRun[],
   options: TextRenderOptions = {},
 ): DocumentFragment {
   const doc = options.document ?? document;
+  const fonts = options.fonts ?? VANILLA_FONT_STACK;
+  const className = options.className ?? cls(options.shadow === false ? 'text-plain' : 'text');
   const fragment = doc.createDocumentFragment();
   for (const run of runs) {
     if (!run.text) continue;
-    const span = doc.createElement('span');
-    span.className = options.className ?? cls(options.shadow === false ? 'text-plain' : 'text');
-    styleSpan(span, run);
-    span.textContent = run.text;
-    if (run.obfuscated && options.obfuscate !== false) trackObfuscated(span);
-    fragment.append(span);
+    // One span per font segment, because the shadow offset belongs to the font
+    // and not to the run. A single-script run still produces exactly one span,
+    // so the DOM stays as small as it was before font stacks existed.
+    for (const segment of segmentByFont(fonts, run.text)) {
+      const span = doc.createElement('span');
+      span.className = className;
+      styleSpan(span, run);
+      styleFont(span, segment.font, options);
+      // Stable hook for tests and hosts that want to target one face; the text
+      // itself stays untouched.
+      span.dataset.font = segment.font.id;
+      span.textContent = segment.text;
+      if (run.obfuscated && options.obfuscate !== false) trackObfuscated(span);
+      fragment.append(span);
+    }
   }
   return fragment;
 }

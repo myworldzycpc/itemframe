@@ -53,9 +53,9 @@ ItemFrame 把它重建成一个有类型的库，并从根源上修复这些问�
 | `@itemframe/assets` | 包来源（目录、zip、内存、HTTP）、覆盖堆栈、JSON 缓存、清单 | 否 |
 | `@itemframe/model` | `parent` 链、物品定义（1.21.4+）、方块状态、`overrides`、着色来源 → `ModelIR` | 否 |
 | `@itemframe/render` | Canvas 与 CSS 3D 后端、纯 TS 软件光栅化器、纹理动画、位图字体、图标 | 是 |
-| `@itemframe/inventory` | 不依赖 DOM 的状态机：槽位、容器、手持堆叠、完整点击矩阵 | 否 |
+| `@itemframe/inventory` | 不依赖 DOM 的状态机 + `Menu`/`Cursor`：槽位、容器、携带堆叠、完整点击矩阵、选择/销毁槽 | 否 |
 | `@itemframe/recipes` | 解析、匹配（含镜像）、放置、依赖图、补丁、确定性规划器 | 否 |
-| `@itemframe/ui` | 声明式界面、槽位、工具提示、搜索、分页、标签页、模态框、ponder | 是 |
+| `@itemframe/ui` | 声明式界面、槽位控件、共享工具提示/手持层、字体、搜索、分页、标签页、模态框、ponder | 是 |
 | `@itemframe/presets` | 原版界面：物品栏、工作台、熔炉、创造模式、配方书、计算器 | 是 |
 | `@itemframe/entity-models` | **可选**，为以实体方式渲染的物品（箱子、床、旗帜、头颅）提供几何体 | 否 |
 | `itemframe` | 总包：`createItemFrame()`、自定义元素、样式表 | 是 |
@@ -126,7 +126,7 @@ console.log(plan.missing);   // what you still need to gather
 - [快速上手](docs/zh-Hans/getting-started.md) —— 安装、构建包、渲染你的第一个图标
 - [资源包](docs/zh-Hans/packs.md) —— 清单 schema、索引格式、合并与校验
 - [渲染](docs/zh-Hans/rendering.md) —— `ModelIR`、相机、两个后端、纹理动画
-- [物品栏](docs/zh-Hans/inventory.md) —— 点击矩阵、容器、快速移动路由
+- [物品栏](docs/zh-Hans/inventory.md) —— 点击矩阵、容器、`Menu`/`Cursor`、快速移动路由
 - [配方与规划器](docs/zh-Hans/recipes.md) —— 匹配、图、补丁、求解器
 - [预设界面](docs/zh-Hans/presets.md) —— 每个原版界面以及如何扩展它
 - [实体模型](docs/zh-Hans/entity-models.md) —— 箱子、床、旗帜等实体渲染物品的可选叠加层
@@ -170,7 +170,7 @@ docs/         guides and design notes
 
 ### 测试
 
-684 个测试，分布在 111 个测试套件中，由 Node 内置运行器直接对 TypeScript 源码执行。测试路径中没有打包器，这让反馈循环保持在一秒以内，并消除了一整类“在 Vite 里能跑、在 CI 里挂”的失败。`npm run typecheck` 也会对测试文件本身做类型检查。
+727 个测试，分布在 118 个测试套件中，由 Node 内置运行器直接对 TypeScript 源码执行。测试路径中没有打包器，这让反馈循环保持在一秒以内，并消除了一整类“在 Vite 里能跑、在 CI 里挂”的失败。`npm run typecheck` 也会对测试文件本身做类型检查。
 
 ## 许可证
 

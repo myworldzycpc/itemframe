@@ -179,10 +179,37 @@ export class FilteredSource implements PackSource {
   }
 }
 
-/** Create the glob patterns an `--include-id` entry contributes; see {@link prepareFilters}. */
+/**
+ * Create the glob patterns an `--include-id` entry contributes; see
+ * {@link prepareFilters}.
+ *
+ * An id names a *file*, not a prefix: `ns:path` keeps only files whose basename
+ * is exactly `path` (optionally followed by `.` and an extension), anywhere
+ * under `assets/<ns>/` or `data/<ns>/`. So `elements-plus:steel_pipe` matches
+ * `models/item/steel_pipe.json`, `blockstates/steel_pipe.json` and
+ * `textures/item/steel_pipe.png`, but not `steel_pipe_i.json`,
+ * `rust_steel_pipe.json` or `steel_pipe_from_rust.json`; a namespaced subpath
+ * still works: `minecraft:block/stone` matches files named `stone` with any
+ * extension inside a `block/` folder, at any depth under `assets/minecraft/` or
+ * `data/minecraft/`.
+ *
+ * This is a documented **path heuristic, not a dependency walk**: a file that
+ * *references* the id under a different file name (an aliased texture, a shared
+ * `lang/*.json`) is not pulled in.
+ *
+ * `normalizeId` only allows `[a-z0-9_.-/]` in the path, so embedding it here
+ * cannot inject glob metacharacters.
+ */
 function idGlobPatterns(id: string): string[] {
   const { namespace, path } = splitId(id);
-  return [`assets/${namespace}/**/${path}*`, `data/${namespace}/**/${path}*`];
+  const patterns: string[] = [];
+  for (const root of ['assets', 'data'] as const) {
+    // The dot after `<path>` is required, so `steel_pipe_i` / `steel_pipe_foo`
+    // never match; the second pattern keeps an extension-less file named
+    // exactly after the id.
+    patterns.push(`${root}/${namespace}/**/${path}.*`, `${root}/${namespace}/**/${path}`);
+  }
+  return patterns;
 }
 
 /**

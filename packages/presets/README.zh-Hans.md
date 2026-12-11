@@ -13,7 +13,7 @@ ItemFrame 中可玩的界面：`src/definitions.ts` 里的 16 个原版 GUI 定�
 | `creative.ts` | `CreativeInventoryModel`：标签页、9×5 分页、排序搜索 | 否 |
 | `recipe-book.ts` | `RecipeBookModel`：分类、搜索、分页、`placeInto` | 否 |
 | `calculator.ts` | `CalculatorModel`：目标 + 库存 → 方案、摘要、表格行 | 否 |
-| `screens.ts` | `createScreenModel`（状态）和 `createScreenPreset`（状态 + 视图） | 仅预设 |
+| `screens.ts` | `createScreenModel`（状态）和 `createScreenPreset`（状态 + 视图 + 菜单） | 仅预设 |
 | `creative-inventory.ts` | `createCreativeInventoryPreset`：195×216 的创造菜单 | 是 |
 | `recipe-book-preset.ts` | `createRecipeBookPreset`：147×166 的配方书 | 是 |
 
@@ -43,11 +43,13 @@ model.inventory.get('furnace.output'); // { id: 'minecraft:iron_ingot', count: 1
 
 `createScreenModel` 为声明了 `flags.crafting` 的定义安装结果提供者：结果槽位由网格内容通过 `findRecipes` 计算，取走它会从每个非空网格格子消耗一个物品（原版有序配方规则）。熔炉定义得到一个实时的 `FurnaceSimulation`，其输入/燃料槽位在每次 `tick()` 时与物品栏同步，燃烧/烹饪比例会填充 `furnace.lit` / `furnace.cook` 进度挂件。`createPlayerInventoryPreset`、`createCraftingTablePreset` 和 `createFurnacePreset` 是 `createScreenPreset` 的薄封装。
 
-有引擎的界面可以**借用**物品栏而不是自己构建：模型会检查状态包含定义声明的每个槽位，并通过 `setResultProvider` 安装自己的结果提供者。用 `createSharedInventory(definitions)` 构建共享状态（多个界面槽位的并集），并在活动容器变化时切换 `inventory.setQuickMoveRules(preset.quickMoveRules)` / `inventory.setResultProvider(preset.resultProvider)`。两者都暴露在每个预设上，因此关闭的覆盖层可以恢复上一个界面的快速移动规则和结果提供者。`getScale` 和 `onInteraction` 会转发给 `SlotBinding`（当 `GuiLayer` 缩放界面时用 `getScale: () => layer.scale`）。
+`createScreenPreset` 再叠加交互层：`ScreenView`、`Menu`（或通过 `options.menu` 传入的那个）以及 `SlotBinding`。选择槽/销毁槽和快速移动都在 `preset.menu` 上；`options.onToggleRecipeBook` 会在容器左上角加上原版 20×18 配方书开关，`preset.setRecipeBookOpen(open)` 反映它的打开状态。
+
+有引擎的界面可以**借用**物品栏而不是自己构建：模型会检查状态包含定义声明的每个槽位，并通过 `setResultProvider` 安装自己的结果提供者。用 `createSharedInventory(definitions)` 构建共享状态（多个界面槽位的并集），并在活动容器变化时切换 `inventory.setQuickMoveRules(preset.quickMoveRules)` / `inventory.setResultProvider(preset.resultProvider)`。共享状态只有**一个光标**，因此每个界面显示同一个携带堆叠；路由方面，活动菜单的 `setQuickMove` 提供者是首选的接缝（菜单的默认提供者会委托给物品栏的规则）。`getScale` 和 `onInteraction` 会转发给 `SlotBinding`（当 `GuiLayer` 缩放界面时用 `getScale: () => layer.scale`）。
 
 ## 创造模式物品栏与配方书预设
 
-`createCreativeInventoryPreset({ tabs, environment, onPick, ... })` 和 `createRecipeBookPreset({ index, environment, canCraft, onFill, onPonder, ... })` 是建立在上述模型之上的自包含 DOM 面板。两者都不导入物品栏包：拾取或点击配方通过回调报告，由宿主决定其含义。创造菜单重建原站的 195×216 布局（可翻页标签条、滚动条、持久标签页、空的生存/快捷栏行、无工具提示）；配方书重建 147×166 的书（五个分类标签页、5×4 网格、仅可合成开关、备选配方弹窗、点击填充、按住思索）。完整文档：`docs/zh-Hans/presets-ui.md`。
+`createCreativeInventoryPreset({ tabs, environment, inventory?, onPick, ... })` 和 `createRecipeBookPreset({ index, environment, canCraft, onFill, onPonder, placement?, ... })` 是建立在上述模型之上的自包含、可交互 DOM 面板。点击经由带共享 `Cursor` 的 `Menu` 路由，槽位是 `SlotWidget`，工具提示来自 document 级的 `TooltipManager`。创造菜单重建原站的 195×216 布局（可翻页标签条、固定尺寸滚动条滑块、持久标签页、可绑定的生存/快捷栏行、创造模式选择槽点击矩阵、按标签页切换的快速移动提供者，以及销毁槽）；配方书重建 147×166 的书（五个分类标签页、5×4 网格、带高亮精灵的仅可合成开关、3×3 原料预览的备选配方弹窗、点击填充、按住思索，以及可选的自我放置策略）。完整文档：`docs/zh-Hans/presets-ui.md`。
 
 ## 配方书与计算器
 
@@ -72,4 +74,4 @@ calc.toRows(); // 给表格的行：step, base, missing, leftover, unresolved
 - 数量 `count > 1` 的无序原料不受逐格消耗规则建模。
 - 盔甲/副手槽位接受任何物品；装备谓词需要物品数据。
 - 有引擎的界面可以借用物品栏，但它必须包含定义声明的每个槽位，否则构造会抛出 `ItemFrameError`（`core/invalid-argument`）。用 `createSharedInventory` 构建并集。
-- 创造模式物品栏预设的生存/快捷栏行是空占位，也不绘制悬停工具提示或手持物品；物品栏和光标归宿主所有（见 `docs/zh-Hans/presets-ui.md`）。
+- 创造模式物品栏预设的“已保存的快捷栏”标签页没有已保存快捷栏数据源（只显示始终可见的快捷栏行），管理员标签页是空的选择槽网格，而且预设只把拾取作用到 `menu.cursor`、不绘制手持物品层（挂上它的 `CursorLayer` 或使用 `onPick`）。见 `docs/zh-Hans/presets-ui.md`。

@@ -14,12 +14,14 @@
 import { getDeclaredMaxStackSize, type ItemStack } from '@itemframe/core';
 import { cls, h, removeElement } from './dom.ts';
 import { ensureStyles } from './styles.ts';
+import { SlotWidget, type SlotWidgetOptions } from './slot-widget.ts';
 import { textElement } from './text.ts';
 import type {
   IconFactory,
   IconHandle,
   ScreenDefinition,
   SlotPlacement,
+  SlotTooltip,
   UiEnvironment,
   WidgetDefinition,
 } from './types.ts';
@@ -37,6 +39,15 @@ export interface ScreenViewOptions {
   readonly getStack?: (slotId: string) => ItemStack | null;
   /** Initial GUI scale. Defaults to the environment's scale or 1. */
   readonly scale?: number;
+  /**
+   * Build the widget for a slot.
+   *
+   * Defaults to a plain {@link SlotWidget}. Presets pass a factory to swap in
+   * picker/destroy widgets for slots that are not backed by a container.
+   */
+  readonly widgetFactory?: (slot: SlotPlacement) => SlotWidget;
+  /** Tooltip provider per slot; registered with the document's tooltip manager. */
+  readonly tooltipFor?: (slot: SlotPlacement) => (() => SlotTooltip | null) | undefined;
 }
 
 /**
@@ -56,8 +67,9 @@ export class ScreenView {
 
   private readonly environment: UiEnvironment;
   private readonly getStack: (slotId: string) => ItemStack | null;
-  private readonly icons = new Map<string, IconHandle>();
-  private readonly counts = new Map<string, HTMLElement>();
+  private readonly slotWidgets = new Map<string, SlotWidget>();
+  private readonly widgetFactory: ((slot: SlotPlacement) => SlotWidget) | undefined;
+  private readonly tooltipFor: ((slot: SlotPlacement) => (() => SlotTooltip | null) | undefined) | undefined;
   private readonly placements = new Map<string, SlotPlacement>();
   /** Progress widgets, for screens whose state advances over time (furnace). */
   private readonly progressWidgets = new Map<
@@ -65,6 +77,8 @@ export class ScreenView {
     { el: HTMLElement; widget: Extract<WidgetDefinition, { type: 'progress' }>; value: number }
   >();
   private iconFactory: IconFactory;
+  /** The factory the view was built with, used for widgets created later. */
+  private environmentIconFactory: IconFactory | undefined;
   private scale: number;
   private backgroundEl: HTMLElement | null = null;
   private highlighted: string | null = null;
@@ -77,6 +91,7 @@ export class ScreenView {
     this.environment = options.environment ?? {};
     this.getStack = options.getStack ?? (() => null);
     this.iconFactory = this.environment.createIcon ?? ((stack, opts) => placeholder(stack, opts));
+    this.environmentIconFactory = this.environment.createIcon;
     this.scale = options.scale ?? this.environment.scale ?? 1;
 
     const [width, height] = this.definition.size ?? [GUI_WIDTH, GUI_HEIGHT];
@@ -146,34 +161,28 @@ export class ScreenView {
 
   /** Update one slot's icon and count. */
   setStack(slotId: string, stack: ItemStack | null): void {
-    const icon = this.icons.get(slotId);
-    if (icon) {
-      icon.setStack(stack);
-    }
-    const countEl = this.counts.get(slotId);
-    if (countEl) {
-      // Vanilla hides the count for single items; showing "1" everywhere looks wrong.
-      const label = !stack || stack.count <= 1 ? '' : String(stack.count);
-      countEl.textContent = label;
-      countEl.style.display = label ? '' : 'none';
-      countEl.style.color =
-        stack && getDeclaredMaxStackSize(stack) !== null && stack.count >= getDeclaredMaxStackSize(stack)!
-          ? '#ff6060'
-          : '#ffffff';
-    }
-    const slotEl = this.slotElements.get(slotId);
-    if (slotEl) {
-      slotEl.setAttribute('aria-label', stack ? `${stack.id} × ${stack.count}` : 'empty slot');
+    const widget = this.slotWidgets.get(slotId);
+    if (!widget) return;
+    widget.setStack(stack);
+    const limit = stack ? getDeclaredMaxStackSize(stack) : null;
+    if (limit !== null && stack && stack.count >= limit) {
+      widget.el.classList.add(cls('slot-full'));
+    } else {
+      widget.el.classList.remove(cls('slot-full'));
     }
   }
 
+  /** Slot widgets, for hosts that need per-slot behaviour (pickers, destroy). */
+  widgetFor(slotId: string): SlotWidget | undefined {
+    return this.slotWidgets.get(slotId);
+  }
+
   /** Highlight a slot (hover); `null` clears. */
-  setHighlight(slotId: string | null): void {    if (this.highlighted === slotId) return;
-    if (this.highlighted) {
-      this.slotElements.get(this.highlighted)?.classList.remove(cls('slot-hover'));
-    }
+  setHighlight(slotId: string | null): void {
+    if (this.highlighted === slotId) return;
+    if (this.highlighted) this.slotWidgets.get(this.highlighted)?.setHighlight(false);
     this.highlighted = slotId;
-    if (slotId) this.slotElements.get(slotId)?.classList.add(cls('slot-hover'));
+    if (slotId) this.slotWidgets.get(slotId)?.setHighlight(true);
   }
 
   /** The slot element under a target, if any. */
@@ -226,20 +235,15 @@ export class ScreenView {
   /** Swap the icon factory (e.g. when switching Canvas ↔ CSS 3D). */
   setIconFactory(factory: IconFactory): void {
     this.iconFactory = factory;
-    for (const [slotId, icon] of this.icons) {
-      icon.dispose();
-      const next = this.iconFactory(this.getStack(slotId), { size: 16, className: cls('slot-icon') });
-      this.slotElements.get(slotId)?.prepend(next.el);
-      this.icons.set(slotId, next);
-    }
+    this.environmentIconFactory = factory;
+    for (const widget of this.slotWidgets.values()) widget.setIconFactory(factory);
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    for (const icon of this.icons.values()) icon.dispose();
-    this.icons.clear();
-    this.counts.clear();
+    for (const widget of this.slotWidgets.values()) widget.dispose();
+    this.slotWidgets.clear();
     this.slotElements.clear();
     this.widgetElements.clear();
     removeElement(this.el);
@@ -288,6 +292,7 @@ export class ScreenView {
     el.append(
       textElement(this.definition.title, {
         locale: this.environment.locale,
+        ...(this.environment.fonts ? { fonts: this.environment.fonts } : {}),
         shadow: false,
         document: doc,
       }),
@@ -300,28 +305,27 @@ export class ScreenView {
   private buildSlot(doc: Document, slot: SlotPlacement): void {
     if (this.slotElements.has(slot.id)) return;
     this.placements.set(slot.id, slot);
-    const el = h('div', {
-      className: cls('slot'),
-      dataset: { slot: slot.id },
-      attrs: { role: 'button', tabindex: '0' },
-      style: {
-        left: `${slot.x}px`,
-        top: `${slot.y}px`,
-        width: `${slot.width ?? 16}px`,
-        height: `${slot.height ?? 16}px`,
-      },
-    });
+    const widget =
+      this.widgetFactory?.(slot) ??
+      new SlotWidget({
+        id: slot.id,
+        x: slot.x,
+        y: slot.y,
+        ...(slot.width !== undefined ? { size: slot.width } : {}),
+        environment: this.widgetEnvironment(),
+        ...(this.tooltipFor && this.tooltipFor(slot) ? { tooltip: this.tooltipFor(slot)! } : {}),
+      } satisfies SlotWidgetOptions);
+    this.gui.append(widget.el);
+    this.slotWidgets.set(slot.id, widget);
+    this.slotElements.set(slot.id, widget.el);
+  }
 
-    const icon = this.iconFactory(null, { size: 16, className: cls('slot-icon') });
-    el.append(icon.el);
-    this.icons.set(slot.id, icon);
-
-    const count = h('div', { className: cls('count-text'), style: { display: 'none' } });
-    el.append(count);
-    this.counts.set(slot.id, count);
-
-    this.gui.append(el);
-    this.slotElements.set(slot.id, el);
+  /** Environment handed to widgets: the host's, plus the current icon factory. */
+  private widgetEnvironment(): UiEnvironment {
+    return {
+      ...this.environment,
+      ...(this.environmentIconFactory ? { createIcon: this.environmentIconFactory } : {}),
+    };
   }
 
   private buildWidget(doc: Document, widget: WidgetDefinition): void {
@@ -334,6 +338,7 @@ export class ScreenView {
         el.append(
           textElement(widget.text, {
             locale: this.environment.locale,
+            ...(this.environment.fonts ? { fonts: this.environment.fonts } : {}),
             shadow: false,
             document: doc,
           }),
@@ -377,6 +382,7 @@ export class ScreenView {
         });
         const label = textElement(widget.label, {
           locale: this.environment.locale,
+          ...(this.environment.fonts ? { fonts: this.environment.fonts } : {}),
           shadow: false,
           document: doc,
         });

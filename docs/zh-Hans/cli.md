@@ -42,11 +42,16 @@ itemframe-cli pack build [options]
   --include-namespace <ns>   只保留 assets/<ns>/ 和 data/<ns>/
   --include-path <glob>      保留匹配 glob 的路径；`*` 不跨 `/`，`**` 可以跨
   --exclude-path <glob>      丢弃匹配 glob 的路径
-  --include-id <ns:path>     保留与某个 id 可能相关的文件；这是路径启发式，
-                             不是依赖遍历（不包含 lang，也不包含改名的纹理）
+  --include-id <ns:path>     保留基名恰好等于该 id 路径的文件（`**/<path>.*`）；
+                             这是路径启发式，不是依赖遍历（不包含 lang，也不包含改名的纹理）
 ```
 
-复制步骤和索引构建器看到的是**同一份过滤后视图**，因此 `index/items.json` 永远不会列出一个模型已被过滤掉的物品。根元数据（`pack.mcmeta`、`pack.json`）永远不会被过滤，所用过滤器会记录在 `pack.json` 的 `filters` 下以便追溯。`--include-id` 把 `ns:path` 展开为 `assets/<ns>/**/<path>*` 和 `data/<ns>/**/<path>*`：它覆盖以该 id 命名的模型、物品定义、纹理、配方和标签，但不覆盖共享的 `lang/*.json`，也不覆盖文件名与 id 不同的纹理。
+复制步骤和索引构建器看到的是**同一份过滤后视图**，因此 `index/items.json` 永远不会列出一个模型已被过滤掉的物品。根元数据（`pack.mcmeta`、`pack.json`）永远不会被过滤，所用过滤器会记录在 `pack.json` 的 `filters` 下以便追溯。
+
+`--include-id` 命名的是一个**文件**，不是一个前缀。`ns:path` 展开为
+`assets/<ns>/**/<path>.*`、`data/<ns>/**/<path>.*`，外加一个不带扩展名的模式，因此没有扩展名、名字恰好是该 id 的文件也会被保留（`**/` 片段可匹配零层目录，所以顶层的文件同样包含在内）。它覆盖以该 id 命名的模型、物品定义、blockstate、纹理、配方和标签，但不覆盖共享的 `lang/*.json`，也不覆盖文件名与 id 不同的纹理。
+
+这个启发式刻意很浅：它**不会**遍历依赖，因此以另一个名字引用该 id 的文件（改名纹理、共享语言文件、共享路径中的父模型）不会被一并带入。这类文件请用 `--include-path` 补充。
 
 ### Minecraft 资源存储（asset store）
 
@@ -165,7 +170,9 @@ npx itemframe-cli pack build \
 npx itemframe-cli pack merge ./packs/base ./packs/extras --out ./packs/site
 ```
 
-`--include-id elements-plus:steel_pipe` 会匹配 `steel_pipe*`，但不会匹配 `rust_steel_pipe`/`waxed_steel_pipe`；模组的语言文件需要单独的 `--include-path`，因为 id 启发式只看以该 id 命名的路径。
+`--include-id elements-plus:steel_pipe` 只保留精确的 `steel_pipe` 文件：
+`models/item/steel_pipe.json`、`blockstates/steel_pipe.json`、
+`textures/block/steel_pipe.png`、`recipe/crafting/steel_pipe.json` 等等。它**不会**匹配 `steel_pipe_i` / `rust_steel_pipe` / `waxed_steel_pipe` 这些相邻文件，也不会匹配 `steel_pipe_from_rust`，因为基名必须等于该 id 的路径（后面跟 `.` + 扩展名）。模组的语言文件需要单独的 `--include-path`，因为 id 启发式只看路径是否恰好以该 id 命名。带命名空间的子路径行为相同：`minecraft:block/stone` 匹配 `**/block/stone.*`。
 
 ## `pack validate`
 

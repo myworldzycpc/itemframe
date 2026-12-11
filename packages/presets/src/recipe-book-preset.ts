@@ -6,13 +6,17 @@
  * pager, the craftable filter, the recipe-alternatives popup and the two
  * gestures (click to fill, hold to ponder).
  *
- * Three decisions shaped the code:
+ * Four decisions shaped the code:
  *
- * 1. **The host fills, the preset asks.** Clicking a recipe only calls
- *    `onFill(recipe)`. The preset never imports `@itemframe/inventory`, so it
- *    works for a real inventory, a creative catalogue, a server-driven host, or
- *    a demo page — the host decides what "fill" means (`model.placeInto` is the
- *    usual answer).
+ * 1. **Placement is a policy the preset can own.** The default
+ *    `placement: 'host'` keeps the old contract: the book selects the recipe and
+ *    calls `onFill(recipe)`, and the host decides what "fill" means.
+ *    `placement: 'preset'` moves the original page's crafting-grid policy into
+ *    the preset: clicking the recipe already in the grid adds *another set* on
+ *    top of it, clicking a different recipe first returns the grid to storage,
+ *    and `onFill` fires once per successful cycle. The policy lives here because
+ *    it is the same for every host and was previously re-derived (and subtly
+ *    mis-derived) by each one.
  * 2. **Pixels come from the original stylesheet, not from this file.** Every
  *    authored coordinate lives in {@link LAYOUT} with the selector it came from.
  *    The legacy page guessed several of these (a 24×24 filter box around a 26×16
@@ -20,24 +24,48 @@
  * 3. **One scaled unit.** The root element is authored at 147×166 and the whole
  *    thing is transformed by a single `scale()`, exactly like `ScreenView`'s GUI
  *    layer. Shapes and inline labels therefore stay pixel-aligned at every zoom.
+ * 4. **Tooltips are the document's, not the book's.** Hover text for tabs, pager,
+ *    filter, recipe cells and alternatives goes through the shared
+ *    `TooltipManager`, so the book draws the same box as an item slot. A private
+ *    tooltip element would be a second, differently styled tooltip on screen.
  *
  * ```ts
  * const book = createRecipeBookPreset({
  *   index: app.recipes.index,
  *   environment: { createIcon, resolveImageUrl, locale: app.locale },
  *   canCraft: (recipe) => canCraftFromInventory(recipe),
- *   // The preset has already selected the recipe when this runs.
+ *   // Default host placement: the preset selects the recipe before this runs.
  *   onFill: (recipe) => book.model.placeInto(inventory, gridSlots),
  *   onPonder: (recipe) => ponder.open(recipe),
+ * });
+ *
+ * // Or let the preset apply the original placement policy itself:
+ * const gridSlots = ['craft.0', 'craft.1', 'craft.2', 'craft.3', 'craft.4',
+ *   'craft.5', 'craft.6', 'craft.7', 'craft.8'];
+ * const selfPlacing = createRecipeBookPreset({
+ *   index: app.recipes.index,
+ *   environment,
+ *   placement: 'preset',
+ *   inventory,
+ *   gridSlots,
  * });
  * ```
  */
 
 import { humanizePath, idPath, type ItemStack } from '@itemframe/core';
-import type { Recipe, RecipeIndex, TagMap } from '@itemframe/recipes';
-import { cls, type IconHandle, type UiEnvironment } from '@itemframe/ui';
+import type { InventoryState, SlotId } from '@itemframe/inventory';
+import {
+  canPlaceRecipe,
+  matchRecipe,
+  type Ingredient,
+  type Recipe,
+  type RecipeGrid,
+  type RecipeIndex,
+  type TagMap,
+} from '@itemframe/recipes';
+import { TooltipManager, cls, type IconHandle, type UiEnvironment } from '@itemframe/ui';
 
-import { RecipeBookModel } from './recipe-book.ts';
+import { RecipeBookModel, inferRecipeGrid } from './recipe-book.ts';
 
 // --------------------------------------------------------------- geometry
 
@@ -115,20 +143,20 @@ const LAYOUT = {
     maxColumnsLarge: 5,
     largeThreshold: 16,
     buttonY: 1,
-    iconX: 4,
-    iconY: 4,
-    iconSize: 16,
+    /**
+     * `.recipe-overlay-button .mini-icon` and `recipe-book.js:817`
+     * (`appendMiniIcon`). The original removes the option's single output icon and
+     * draws one mini icon per ingredient, so each alternative reads as a crafting
+     * grid preview. A 16px icon is scaled to 6px around its centre, which puts its
+     * visible top-left 5px inside its box; the original positions the box at
+     * `5 + 7*cell - 8 = 7*cell - 3`, i.e. the visible 6px icon at `2 + 7*cell`.
+     */
+    miniGrid: 3,
+    miniPitch: 7,
+    miniScale: 0.375,
+    miniOrigin: -3,
+    miniIconSize: 16,
   },
-
-  /**
-   * Rewrite-only affordance, not in the original page: the legacy rewrite added
-   * an `onOpenFurnace` shortcut to the book. With the filter at its real
-   * 26×16/110,12 box, the only free 24×24 corner inside the 147×166 panel is
-   * bottom-right (x=119..143, y=137..161 — the pager arrows are at 38 and 93 and
-   * the page number is centred). This entry is *not* vanilla geometry; it exists
-   * so the shortcut does not have to be re-derived by eye.
-   */
-  furnaceShortcut: { x: 119, y: 137, width: 24, height: 24 },
 } as const;
 
 /** Authored grid defaults: the original book is 5 wide and 4 tall. */
@@ -153,11 +181,25 @@ const SPRITES = {
   slotManyUncraftable: 'minecraft:gui/sprites/recipe_book/slot_many_uncraftable',
   pageForward: 'minecraft:gui/sprites/recipe_book/page_forward',
   pageBackward: 'minecraft:gui/sprites/recipe_book/page_backward',
+  /**
+   * 26.4 ships `*_highlighted` variants for the pager and the filter (verified in
+   * the 26.4 pack), and that is what the original stylesheet's `:hover` rules
+   * swap in. Packs that lack them fall back to a brightness filter, the original
+   * `.recipe-tab:hover` treatment.
+   */
+  pageForwardHighlighted: 'minecraft:gui/sprites/recipe_book/page_forward_highlighted',
+  pageBackwardHighlighted: 'minecraft:gui/sprites/recipe_book/page_backward_highlighted',
   filterEnabled: 'minecraft:gui/sprites/recipe_book/filter_enabled',
   filterDisabled: 'minecraft:gui/sprites/recipe_book/filter_disabled',
+  filterEnabledHighlighted: 'minecraft:gui/sprites/recipe_book/filter_enabled_highlighted',
+  filterDisabledHighlighted: 'minecraft:gui/sprites/recipe_book/filter_disabled_highlighted',
   /** Furnace-family stations get the flame icon variant, as in 26.4. */
   furnaceFilterEnabled: 'minecraft:gui/sprites/recipe_book/furnace_filter_enabled',
   furnaceFilterDisabled: 'minecraft:gui/sprites/recipe_book/furnace_filter_disabled',
+  furnaceFilterEnabledHighlighted:
+    'minecraft:gui/sprites/recipe_book/furnace_filter_enabled_highlighted',
+  furnaceFilterDisabledHighlighted:
+    'minecraft:gui/sprites/recipe_book/furnace_filter_disabled_highlighted',
   /** Recipe-alternatives button backgrounds, one per recipe family. */
   craftingOverlay: 'minecraft:gui/sprites/recipe_book/crafting_overlay',
   furnaceOverlay: 'minecraft:gui/sprites/recipe_book/furnace_overlay',
@@ -235,22 +277,94 @@ export interface RecipeBookPresetOptions {
   /** Visible grid height; defaults to 4 (see {@link RecipeBookPresetOptions.columns}). */
   readonly rows?: number;
   /**
-   * Tag expansion for `RecipeBookModel.placeInto`.
+   * Tag expansion for ingredient matching and `RecipeBookModel.placeInto`.
    *
-   * Accepted so a host can build one options object for both the preset and its
-   * own placement call. The preset never places recipes itself, so it does not
-   * read this field; `placeInto` already defaults to `index.tags`.
+   * Defaults to `index.tags` (which `placeInto` also defaults to). Kept as an
+   * option so a host building one options object for the preset and its own
+   * placement call does not have to pass tags twice.
    */
   readonly tags?: TagMap;
   /** Extra predicate applied before pagination, in addition to the craftable toggle. */
   readonly filter?: (recipe: Recipe) => boolean;
   /** Whether the player can craft a recipe; drives the toggle and the slot frames. */
   readonly canCraft?: (recipe: Recipe) => boolean;
-  /** Called on click, after `model.select(recipe)`; the host fills its grid. */
+  /**
+   * Called after a placement cycle, with the recipe that was clicked.
+   *
+   * In `'host'` placement mode this fires on every click, because the host is the
+   * one doing the filling. In `'preset'` mode it fires only when the cycle
+   * actually placed items — so a host can play a sound or refresh its widgets
+   * without guessing whether placement succeeded — and it fires once per cycle,
+   * not once per internal step.
+   */
   onFill?(recipe: Recipe): void;
   /** Called after the pointer rests on a recipe for `ponderHoldMs`. */
   onPonder?(recipe: Recipe): void;
-  /** Opens the host's furnace view; renders the rewrite-only shortcut when present. */
+  /**
+   * Who applies the placement policy.
+   *
+   * `'host'` (the default) preserves the preset's original contract: the book
+   * selects the recipe and calls {@link RecipeBookPresetOptions.onFill}, and the
+   * host fills its own grid (usually `model.placeInto`).
+   *
+   * `'preset'` moves the original page's crafting-grid policy into the book:
+   *
+   * - clicking the recipe already in the grid adds **one more set** on top of it,
+   *   so clicking twice prepares two crafts per cell;
+   * - clicking a recipe that does not match the grid first returns the grid
+   *   contents to storage, then fills the new recipe;
+   * - if storage cannot take the returned items, the cycle fails and nothing is
+   *   lost or placed;
+   * - {@link RecipeBookPresetOptions.onFill} fires once per successful cycle.
+   *
+   * This requires {@link RecipeBookPresetOptions.inventory} and
+   * {@link RecipeBookPresetOptions.gridSlots}; the preset never guesses a grid.
+   */
+  readonly placement?: 'host' | 'preset';
+  /**
+   * Inventory the `'preset'` placement policy reads and writes.
+   *
+   * Only read when `placement: 'preset'`. The preset does not bind the inventory
+   * to a screen or own its lifecycle: the host still creates the `SlotBinding`,
+   * paints the slots and calls {@link RecipeBookPreset.refresh} after external
+   * changes. This option exists so the *policy* can be shared, not the binding.
+   */
+  readonly inventory?: InventoryState;
+  /**
+   * Row-major crafting-grid slot ids used by the `'preset'` placement policy.
+   *
+   * Its length decides the grid shape (see `inferRecipeGrid`: 4 → 2×2, 9 → 3×3),
+   * so it must match the screen the book is attached to. The result slot is not
+   * part of this list. Only read when `placement: 'preset'`.
+   */
+  readonly gridSlots?: readonly SlotId[];
+  /**
+   * Slots that count as storage when the `'preset'` policy consumes ingredients
+   * or returns displaced grid items.
+   *
+   * Defaults to every non-grid slot with role `player-inventory`; when the
+   * inventory has no such slot, every non-grid, non-result slot qualifies. Grid,
+   * result and output slots are never storage, matching
+   * `RecipeBookModel.placeInto`.
+   */
+  readonly storageSlots?: readonly SlotId[];
+  /**
+   * Per-item stack limit used when the `'preset'` policy adds another set to an
+   * occupied grid cell.
+   *
+   * Defaults to the inventory's own `StackLimitResolver`, so a stack of 16
+   * snowballs stops at 16 like it does in game. `RecipeBookModel.placeInto`
+   * defaults to 64 because it does not know the inventory's limits.
+   */
+  readonly stackLimit?: number | ((id: string) => number);
+  /**
+   * Opens the host's furnace view.
+   *
+   * Kept for API compatibility with the legacy rewrite, which drew its own
+   * shortcut button in the book's bottom-right corner. That button was never part
+   * of the original page (its stylesheet has no rule for it), so the preset no
+   * longer renders it: opening the furnace is the host's affordance now.
+   */
   onOpenFurnace?(): void;
   /** Initial uniform scale; defaults to `environment.scale ?? 1`. */
   readonly scale?: number;
@@ -284,11 +398,23 @@ export interface RecipeBookPreset {
   readonly craftableOnly: boolean;
   /** Re-run the craftable predicate (after the host inventory changed) and repaint. */
   refresh(): void;
-  /** Drop every listener, icon, timer and the root element. */
+  /** Drop every listener, tooltip registration, icon, timer and the root element. */
   dispose(): void;
 }
 
 // --------------------------------------------------------------- utilities
+
+/**
+ * Structural copy of `@itemframe/ui`'s tooltip contract.
+ *
+ * `SlotTooltip` is the type `TooltipManager.register` expects, but the UI package
+ * does not export it yet, so this local shape keeps the preset honest without
+ * reaching for an internal import. It is structurally assignable both ways.
+ */
+interface RecipeTooltip {
+  readonly stack: ItemStack | null;
+  readonly description?: string;
+}
 
 /** No predicate supplied means "everything is craftable" — documented default. */
 const ALWAYS_CRAFTABLE = (): boolean => true;
@@ -352,10 +478,36 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
   const baseFilter = options.filter ?? null;
   const onFill = options.onFill;
   const onPonder = options.onPonder;
-  const onOpenFurnace = options.onOpenFurnace;
   // 26.4 ships station-specific filter icons; the legacy page only ever showed
   // the crafting variant because it only ever opened a crafting book.
   const furnaceStation = /furnace|smoker/.test(idPath(station));
+
+  // Placement is opt-in: the default preserves "the preset asks, the host fills".
+  const placementMode = options.placement ?? 'host';
+  if (placementMode !== 'host' && placementMode !== 'preset') {
+    throw new Error(`recipe-book placement must be "host" or "preset", got "${String(placementMode)}"`);
+  }
+  if (placementMode === 'preset') {
+    // Fail at construction instead of silently doing nothing on the first click:
+    // a misconfigured self-placing book would otherwise look like a broken button.
+    if (!options.inventory) {
+      throw new Error('recipe-book placement "preset" needs an inventory');
+    }
+    if (!options.gridSlots || options.gridSlots.length === 0) {
+      throw new Error('recipe-book placement "preset" needs at least one grid slot id');
+    }
+  }
+  const placementInventory = placementMode === 'preset' ? options.inventory : undefined;
+  const placementGridSlots = placementMode === 'preset' ? options.gridSlots : undefined;
+  const placementGridSet = new Set<SlotId>(placementGridSlots ?? []);
+
+  // Every tooltip in the book comes from the document's single manager, so the
+  // hover box is the same one item slots use.
+  const tooltips = TooltipManager.for(doc, environment.locale, environment.fonts);
+  const tooltipRegistrations: { dispose(): void }[] = [];
+  function registerTooltip(el: HTMLElement, provider: () => RecipeTooltip | null): void {
+    tooltipRegistrations.push(tooltips.register(el, provider));
+  }
 
   let craftableOnly = true;
   let disposed = false;
@@ -471,6 +623,312 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
     parent.append(handle.el);
   }
 
+  /**
+   * Place a scaled-down ingredient icon on an alternatives button.
+   *
+   * The original used a 16px icon at `scale(0.375)`, so its visible 6px box sits
+   * 5px inside the element box; positioning the element at `-3 + 7*cell` puts the
+   * visible icon at `2 + 7*cell`, exactly as `appendMiniIcon` did.
+   *
+   * The scale lives on a wrapper rather than on the host's icon element: a CSS 3D
+   * icon already owns its `transform`, and overwriting it would flatten the icon
+   * instead of shrinking the preview.
+   */
+  function placeMiniIcon(handle: IconHandle, parent: HTMLElement, x: number, y: number): void {
+    const { miniPitch, miniScale, miniOrigin, miniIconSize } = LAYOUT.overlay;
+    const wrapper = element(
+      'div',
+      {
+        position: 'absolute',
+        left: miniOrigin + x * miniPitch,
+        top: miniOrigin + y * miniPitch,
+        width: miniIconSize,
+        height: miniIconSize,
+        transform: `scale(${miniScale})`,
+        transformOrigin: '50% 50%',
+        pointerEvents: 'none',
+      },
+      cls('recipe-book-mini-icon'),
+    );
+    wrapper.append(handle.el);
+    parent.append(wrapper);
+  }
+
+  // ------------------------------------------------------- placement policy
+  //
+  // `RecipeBookModel.placeInto` fills *one set* and leaves anything already in
+  // the grid alone (or fails when it does not match). The original page's
+  // `placeRecipe` is more than that:
+  //
+  //   1. if the grid already holds this recipe, add one more set on top of it;
+  //   2. otherwise, return the grid to storage, then fill one fresh set;
+  //   3. never consume the grid's own items as "storage".
+  //
+  // `placeInto` has no option for (1) or (2), so the preset implements those two
+  // steps here and delegates the actual one-set layout algorithm to the model.
+  // That keeps the per-cell layout/offset/tag logic in one place while the
+  // cross-click policy moves into the preset, where every host gets it for free.
+
+  /** Stack limit the policy applies to an occupied grid cell. */
+  function stackLimitFor(id: string): number {
+    const override = options.stackLimit;
+    const resolved =
+      typeof override === 'function'
+        ? override(id)
+        : (override ?? placementInventory?.limits.forId(id) ?? 64);
+    return Number.isFinite(resolved) && resolved >= 1 ? Math.floor(resolved) : 1;
+  }
+
+  /** Everything outside the grid and the virtual result/output slots. */
+  function isStorageSlot(slotId: SlotId): boolean {
+    if (placementGridSet.has(slotId)) return false;
+    const role = placementInventory?.getSlot(slotId)?.role;
+    return role !== 'result' && role !== 'output';
+  }
+
+  /**
+   * Slots displaced grid items are returned to.
+   *
+   * The original returned the grid to `storageSlots`, i.e. the player inventory.
+   * If the host's inventory has no `player-inventory` slot (a machine-only
+   * inventory, for instance), every storage slot is a target instead of refusing
+   * to return anything.
+   */
+  const returnSlots: readonly SlotId[] = (() => {
+    const inventory = placementInventory;
+    if (!inventory) return [];
+    if (options.storageSlots && options.storageSlots.length > 0) {
+      return options.storageSlots.filter((slotId) => isStorageSlot(slotId));
+    }
+    const playerSlots = inventory.slotIds.filter(
+      (slotId) => isStorageSlot(slotId) && inventory.getSlot(slotId)?.role === 'player-inventory',
+    );
+    if (playerSlots.length > 0) return playerSlots;
+    return inventory.slotIds.filter(isStorageSlot);
+  })();
+
+  /** Total amount of `id` available outside the grid. */
+  function storageCount(id: string): number {
+    const inventory = placementInventory;
+    if (!inventory) return 0;
+    let total = 0;
+    for (const slotId of inventory.slotIds) {
+      if (!isStorageSlot(slotId)) continue;
+      const stack = inventory.get(slotId);
+      if (stack?.id === id) total += stack.count;
+    }
+    return total;
+  }
+
+  /** Remove up to `count` of `id` from storage; returns how many were removed. */
+  function consumeFromStorage(id: string, count: number): number {
+    const inventory = placementInventory;
+    if (!inventory) return 0;
+    let remaining = Math.max(0, Math.floor(count));
+    let taken = 0;
+    for (const slotId of inventory.slotIds) {
+      if (remaining <= 0) break;
+      if (!isStorageSlot(slotId)) continue;
+      const stack = inventory.get(slotId);
+      if (!stack || stack.id !== id) continue;
+      const take = Math.min(stack.count, remaining);
+      inventory.set(slotId, take >= stack.count ? null : { id: stack.id, count: stack.count - take });
+      remaining -= take;
+      taken += take;
+    }
+    return taken;
+  }
+
+  /** Capacity of one slot for `id`, honouring both the item and slot limits. */
+  function slotCapacity(id: string, maxStack: number | undefined): number {
+    return Math.max(1, Math.min(stackLimitFor(id), maxStack ?? Number.POSITIVE_INFINITY));
+  }
+
+  /**
+   * Add `count` of `id` to the return-target slots; returns the leftover.
+   *
+   * Matching partial stacks are topped up before empty slots are opened, which is
+   * what the original `addToTargets` did. Each write is read back so a slot's
+   * `canPlace` predicate or a per-slot `maxStack` cannot make us count items that
+   * never landed.
+   */
+  function addToStorage(id: string, count: number): number {
+    const inventory = placementInventory;
+    if (!inventory) return count;
+    let remaining = Math.max(0, Math.floor(count));
+    for (const slotId of returnSlots) {
+      if (remaining <= 0) break;
+      const definition = inventory.getSlot(slotId);
+      if (!definition || definition.readOnly) continue;
+      const current = inventory.get(slotId);
+      if (!current || current.id !== id) continue;
+      const room = Math.max(0, slotCapacity(id, definition.maxStack) - current.count);
+      if (room <= 0) continue;
+      const put = Math.min(room, remaining);
+      inventory.set(slotId, { id, count: current.count + put });
+      const after = inventory.get(slotId)?.count ?? current.count;
+      remaining -= Math.max(0, after - current.count);
+    }
+    for (const slotId of returnSlots) {
+      if (remaining <= 0) break;
+      if (inventory.get(slotId)) continue;
+      const definition = inventory.getSlot(slotId);
+      if (!definition || definition.readOnly) continue;
+      const put = Math.min(slotCapacity(id, definition.maxStack), remaining);
+      if (put <= 0) continue;
+      inventory.set(slotId, { id, count: put });
+      const after = inventory.get(slotId);
+      remaining -= after && after.id === id ? after.count : 0;
+    }
+    return remaining;
+  }
+
+  /** Snapshot the crafting grid in the shape `@itemframe/recipes` matches against. */
+  function readGrid(): RecipeGrid {
+    const slots = placementGridSlots ?? [];
+    const shape = inferRecipeGrid(slots.length);
+    const rows: (string | null)[][] = [];
+    for (let y = 0; y < shape.height; y++) {
+      const row: (string | null)[] = [];
+      for (let x = 0; x < shape.width; x++) {
+        row.push(placementInventory?.get(slots[y * shape.width + x])?.id ?? null);
+      }
+      rows.push(row);
+    }
+    return { width: shape.width, height: shape.height, slots: rows };
+  }
+
+  function gridHasItems(grid: RecipeGrid): boolean {
+    return grid.slots.some((row) => row.some((id) => id !== null));
+  }
+
+  /**
+   * Move every grid stack back to storage (the original's `clearGridToStorage`).
+   *
+   * Partial moves are kept where they landed and the caller fails the whole
+   * cycle, exactly like the original: a click that cannot make room must not
+   * silently drop items.
+   */
+  function returnGridToStorage(): boolean {
+    const inventory = placementInventory;
+    if (!inventory || !placementGridSlots) return false;
+    let movedAll = true;
+    for (const slotId of placementGridSlots) {
+      const stack = inventory.get(slotId);
+      if (!stack) continue;
+      const leftover = addToStorage(stack.id, stack.count);
+      if (leftover > 0) {
+        inventory.set(slotId, { id: stack.id, count: leftover });
+        movedAll = false;
+      } else {
+        inventory.set(slotId, null);
+      }
+    }
+    return movedAll;
+  }
+
+  /**
+   * Add one more set to a grid that already matches `recipe`.
+   *
+   * This is the original's `addOneSetToGrid`: every occupied cell is incremented
+   * by one (cells are never merged or moved), one item of the cell's own id is
+   * taken from storage per cell, and the click fails without touching the grid
+   * when any cell is at its stack limit or storage is short. That is why clicking
+   * the same recipe twice prepares two crafts per cell instead of a no-op.
+   */
+  function addOneSet(recipe: Recipe): boolean {
+    const inventory = placementInventory;
+    if (!inventory || !placementGridSlots) return false;
+    if (!matchRecipe(recipe, readGrid(), options.tags ?? options.index.tags)) return false;
+    const cells: { slotId: SlotId; stack: ItemStack }[] = [];
+    for (const slotId of placementGridSlots) {
+      const stack = inventory.get(slotId);
+      if (stack) cells.push({ slotId, stack });
+    }
+    if (cells.length === 0) return false;
+    // Refuse before mutating anything: a full cell means "no more sets fit", not
+    // "clear the grid and start over".
+    for (const cell of cells) {
+      if (cell.stack.count >= stackLimitFor(cell.stack.id)) return false;
+    }
+    const needed = new Map<string, number>();
+    for (const cell of cells) needed.set(cell.stack.id, (needed.get(cell.stack.id) ?? 0) + 1);
+    for (const [id, count] of needed) {
+      if (storageCount(id) < count) return false;
+    }
+    for (const [id, count] of needed) consumeFromStorage(id, count);
+    for (const cell of cells) {
+      inventory.set(cell.slotId, { id: cell.stack.id, count: cell.stack.count + 1 });
+    }
+    return true;
+  }
+
+  /** Options passed through to `RecipeBookModel.placeInto`. */
+  function placementOptions(): { tags?: TagMap; stackLimit?: number | ((id: string) => number) } {
+    return {
+      ...(options.tags ? { tags: options.tags } : {}),
+      ...(options.stackLimit ? { stackLimit: options.stackLimit } : {}),
+    };
+  }
+
+  /**
+   * Apply the original placement policy; reports whether the cycle placed items.
+   *
+   * Order matters: trying to add a set first is what makes a repeated click
+   * craft more, while returning the grid first is what lets a click switch
+   * recipes without dropping the old ingredients.
+   *
+   * The fresh-fill step pre-checks `canPlaceRecipe` instead of relying on
+   * `placeInto`'s best-effort partial fill: the original computed a complete
+   * assignment and showed a ghost preview when ingredients were missing, so it
+   * never left a half-filled grid behind. The grid has already been emptied at
+   * that point, so a shortage leaves the returned items in storage and nothing in
+   * the grid — the same end state as the original's failed placement.
+   */
+  function placeThroughPolicy(recipe: Recipe): boolean {
+    const inventory = placementInventory;
+    if (!inventory || !placementGridSlots) return false;
+    const grid = readGrid();
+    if (gridHasItems(grid)) {
+      if (matchRecipe(recipe, grid, options.tags ?? options.index.tags)) return addOneSet(recipe);
+      if (!returnGridToStorage()) return false;
+    }
+    const shape = inferRecipeGrid(placementGridSlots.length);
+    const tags = options.tags ?? options.index.tags;
+    const canPlace = canPlaceRecipe({
+      recipe,
+      grid: shape,
+      getStack: () => null,
+      setStack: () => {},
+      tags,
+      ...(options.stackLimit ? { stackLimit: options.stackLimit } : {}),
+      countItem: storageCount,
+    });
+    if (!canPlace) return false;
+    const result = model.placeInto(inventory, placementGridSlots, placementOptions());
+    return result?.placed === true;
+  }
+
+  /**
+   * Handle a click on a recipe (from the page grid or the alternatives popup).
+   *
+   * Host mode is unchanged: select, then hand the recipe to `onFill`. Preset mode
+   * runs the placement policy and calls `onFill` once for a successful cycle, so
+   * hosts can keep using the same callback for sounds and for their own repaint.
+   */
+  function activateRecipe(recipe: Recipe): void {
+    closeAlternatives();
+    model.select(recipe);
+    if (placementMode === 'preset') {
+      if (!placeThroughPolicy(recipe)) return;
+      onFill?.(recipe);
+      // The grid and storage both changed, so the craftable frames may be stale.
+      refresh();
+      return;
+    }
+    onFill?.(recipe);
+  }
+
   // ------------------------------------------------------------ root chrome
 
   const root = element(
@@ -568,11 +1026,14 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
     );
     button.type = 'button';
     button.dataset.tab = definition.id;
-    button.title = definition.label;
     button.setAttribute('aria-label', definition.label);
-    // Hover is a brightness filter rather than the `*_highlighted` sprites: it
-    // keeps the sprite resolution to one URL per tab and matches the old page's
-    // `filter: brightness(1.08)`.
+    // The tooltip is the document's shared one, not a `title` attribute, so the
+    // label gets the same box as an item slot. The provider is re-read on hover,
+    // which is what lets a future tab relabel itself without re-registering.
+    registerTooltip(button, () => ({ stack: null, description: definition.label }));
+    // Hover is a brightness filter rather than a `*_highlighted` sprite: the 26.4
+    // pack ships `tab`/`tab_selected` but no `tab_highlighted`, so this reproduces
+    // the original `.recipe-tab:hover { filter: brightness(1.08) }` treatment.
     button.addEventListener('mouseenter', () => {
       button.style.filter = 'brightness(1.08)';
     });
@@ -687,60 +1148,46 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
   );
   filterButton.type = 'button';
   filterButton.dataset.action = 'filter';
+  let filterHovered = false;
   filterButton.addEventListener('click', () => setCraftableOnly(!craftableOnly));
+  // 26.4 ships `filter_enabled_highlighted` / `filter_disabled_highlighted`, so
+  // the hover swaps the sprite like the original `:hover` rules did instead of
+  // only dimming it.
   filterButton.addEventListener('mouseenter', () => {
-    filterButton.style.filter = 'brightness(1.12)';
+    filterHovered = true;
+    syncFilter();
   });
   filterButton.addEventListener('mouseleave', () => {
-    filterButton.style.filter = '';
+    filterHovered = false;
+    syncFilter();
   });
+  registerTooltip(filterButton, () => ({
+    stack: null,
+    description: craftableOnly ? '只显示可合成' : '显示全部配方',
+  }));
   root.append(filterButton);
 
   const filterSprites = {
     enabled: null as string | null,
     disabled: null as string | null,
+    enabledHighlighted: null as string | null,
+    disabledHighlighted: null as string | null,
   };
 
   function syncFilter(): void {
-    const url = craftableOnly ? filterSprites.enabled : filterSprites.disabled;
+    const base = craftableOnly ? filterSprites.enabled : filterSprites.disabled;
+    const highlighted = craftableOnly
+      ? filterSprites.enabledHighlighted
+      : filterSprites.disabledHighlighted;
+    const url = filterHovered && highlighted ? highlighted : base;
     // Clear as well as set: a fast toggle can land before both sprite URLs have
     // resolved, and a stale sprite would show the opposite state.
     filterButton.style.backgroundImage = url ? `url("${url}")` : '';
+    // Packs without the `_highlighted` sprite fall back to the original
+    // stylesheet's brightness hover.
+    filterButton.style.filter = filterHovered && !highlighted ? 'brightness(1.12)' : '';
     filterButton.setAttribute('aria-pressed', String(craftableOnly));
-    const label = craftableOnly ? '只显示可合成' : '显示全部配方';
-    filterButton.title = label;
-    filterButton.setAttribute('aria-label', label);
-  }
-
-  if (onOpenFurnace) {
-    const furnaceButton = element(
-      'button',
-      {
-        position: 'absolute',
-        left: LAYOUT.furnaceShortcut.x,
-        top: LAYOUT.furnaceShortcut.y,
-        width: LAYOUT.furnaceShortcut.width,
-        height: LAYOUT.furnaceShortcut.height,
-        border: '0',
-        padding: '0',
-        background: 'none no-repeat 0 0',
-        backgroundSize: `${LAYOUT.furnaceShortcut.width}px ${LAYOUT.furnaceShortcut.height}px`,
-        cursor: 'pointer',
-        zIndex: 1,
-        imageRendering: 'pixelated',
-      },
-      cls('recipe-book-furnace'),
-    );
-    furnaceButton.type = 'button';
-    furnaceButton.dataset.action = 'open-furnace';
-    furnaceButton.title = '打开熔炉';
-    furnaceButton.setAttribute('aria-label', '打开熔炉');
-    furnaceButton.addEventListener('click', () => onOpenFurnace?.());
-    root.append(furnaceButton);
-    void imageUrl(SPRITES.furnaceOverlay).then((url) => {
-      if (disposed || !url) return;
-      furnaceButton.style.backgroundImage = `url("${url}")`;
-    });
+    filterButton.setAttribute('aria-label', craftableOnly ? '只显示可合成' : '显示全部配方');
   }
 
   // ----------------------------------------------------------------- grid
@@ -749,6 +1196,26 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
   const cells: RecipeCell[] = [];
   const cellRecipes: (Recipe | null)[] = new Array(cellCount).fill(null);
   const cellTimers = new Set<ReturnType<typeof setTimeout>>();
+  /** Output id → number of recipes producing it; repainted with the page. */
+  const variantCounts = new Map<string, number>();
+
+  /**
+   * Tooltip for one recipe cell.
+   *
+   * The original showed the result's name/description and, when several recipes
+   * share the result, a hint that right-click reveals them. `stack` gives the
+   * normal item tooltip; the extra line only appears for multi-variant results.
+   */
+  function cellTooltip(index: number): RecipeTooltip | null {
+    const recipe = cellRecipes[index];
+    const output = recipe?.outputs[0];
+    if (!recipe || !output) return null;
+    const variants = variantCounts.get(output.id) ?? 1;
+    return {
+      stack: { id: output.id, count: output.count },
+      ...(variants > 1 ? { description: `共 ${variants} 个配方，右键查看` } : {}),
+    };
+  }
 
   const slotSprites: Record<string, string | null> = {
     craftable: null,
@@ -797,6 +1264,7 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
     });
     button.append(count);
     bindRecipeCell(button, index);
+    registerTooltip(button, () => cellTooltip(index));
     root.append(button);
     cells.push({ button, icon, count, left, top });
   }
@@ -850,9 +1318,15 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
       }
       const recipe = cellRecipes[index];
       if (!recipe) return;
-      closeAlternatives();
-      model.select(recipe);
-      onFill?.(recipe);
+      activateRecipe(recipe);
+    });
+    // The original `.recipe-button:hover { filter: brightness(1.12) }` treatment;
+    // there is no `*_highlighted` recipe-button sprite in the 26.4 pack.
+    button.addEventListener('mouseenter', () => {
+      button.style.filter = 'brightness(1.12)';
+    });
+    button.addEventListener('mouseleave', () => {
+      button.style.filter = '';
     });
     button.addEventListener('contextmenu', (event) => {
       event.preventDefault();
@@ -868,7 +1342,30 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
   const pager = {
     previousUrl: null as string | null,
     nextUrl: null as string | null,
+    previousHighlightedUrl: null as string | null,
+    nextHighlightedUrl: null as string | null,
+    previousHovered: false,
+    nextHovered: false,
   };
+
+  /**
+   * Paint the pager's normal/hover sprite.
+   *
+   * 26.4 ships `page_backward_highlighted` / `page_forward_highlighted`, which is
+   * exactly what the original `.recipe-page-button:hover` rules swapped in; packs
+   * without them get the stylesheet's brightness fallback instead of no feedback.
+   */
+  function applyPagerSprites(): void {
+    const previous = pager.previousHovered
+      ? (pager.previousHighlightedUrl ?? pager.previousUrl)
+      : pager.previousUrl;
+    previousButton.style.backgroundImage = previous ? `url("${previous}")` : '';
+    previousButton.style.filter =
+      pager.previousHovered && !pager.previousHighlightedUrl ? 'brightness(1.12)' : '';
+    const next = pager.nextHovered ? (pager.nextHighlightedUrl ?? pager.nextUrl) : pager.nextUrl;
+    nextButton.style.backgroundImage = next ? `url("${next}")` : '';
+    nextButton.style.filter = pager.nextHovered && !pager.nextHighlightedUrl ? 'brightness(1.12)' : '';
+  }
 
   const previousButton = element(
     'button',
@@ -896,6 +1393,15 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
     closeAlternatives();
     model.previousPage();
   });
+  previousButton.addEventListener('mouseenter', () => {
+    pager.previousHovered = true;
+    applyPagerSprites();
+  });
+  previousButton.addEventListener('mouseleave', () => {
+    pager.previousHovered = false;
+    applyPagerSprites();
+  });
+  registerTooltip(previousButton, () => ({ stack: null, description: '上一页' }));
 
   const nextButton = element(
     'button',
@@ -923,6 +1429,15 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
     closeAlternatives();
     model.nextPage();
   });
+  nextButton.addEventListener('mouseenter', () => {
+    pager.nextHovered = true;
+    applyPagerSprites();
+  });
+  nextButton.addEventListener('mouseleave', () => {
+    pager.nextHovered = false;
+    applyPagerSprites();
+  });
+  registerTooltip(nextButton, () => ({ stack: null, description: '下一页' }));
 
   const pageLabel = element(
     'span',
@@ -965,6 +1480,8 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
   let craftingOverlayUrl: string | null = null;
   let furnaceOverlayUrl: string | null = null;
   const overlayIcons: IconHandle[] = [];
+  /** Tooltip registrations for the open options; lives exactly as long as the popup. */
+  const overlayTooltips: { dispose(): void }[] = [];
   let overlayOutsideHandler: ((event: Event) => void) | null = null;
   let overlayKeyHandler: ((event: Event) => void) | null = null;
 
@@ -985,11 +1502,88 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
   }
 
   /**
+   * One representative item for an ingredient, as the original
+   * `displayItemForSpec` did: the first concrete id, else the first member of the
+   * first tag. `null` means "nothing to draw".
+   */
+  function displayIdForIngredient(ingredient: Ingredient): string | null {
+    const tags = options.tags ?? options.index.tags;
+    for (const option of ingredient.options) {
+      if (!option.startsWith('#')) return option;
+      const members = tags.get(option.slice(1)) ?? tags.get(option);
+      const first = members?.[0];
+      if (first) return first;
+    }
+    return null;
+  }
+
+  /**
+   * Lay a recipe's ingredients out on the 3×3 alternatives preview.
+   *
+   * Faithful to the original `recipePlacements`: shaped patterns are cropped to
+   * their non-empty bounding box and centred only when narrower/shorter than half
+   * the grid (so a 2×2 pattern sits top-left, as in vanilla), while shapeless
+   * inputs are laid out in ingredient order. The original book only ever listed
+   * shaped/shapeless recipes, so cooking kinds (which our preset also supports)
+   * use that same ingredient-order fallback.
+   */
+  function recipePreviewCells(recipe: Recipe): { x: number; y: number; id: string }[] {
+    const cells: { x: number; y: number; id: string }[] = [];
+    const gridSize = LAYOUT.overlay.miniGrid;
+    const layout = recipe.layout;
+    const key = recipe.key;
+    if (recipe.kind === 'shaped' && layout && key) {
+      let minRow = Number.POSITIVE_INFINITY;
+      let maxRow = -1;
+      let minColumn = Number.POSITIVE_INFINITY;
+      let maxColumn = -1;
+      for (let row = 0; row < layout.length; row++) {
+        for (let column = 0; column < layout[row].length; column++) {
+          if (layout[row][column] === null) continue;
+          minRow = Math.min(minRow, row);
+          maxRow = Math.max(maxRow, row);
+          minColumn = Math.min(minColumn, column);
+          maxColumn = Math.max(maxColumn, column);
+        }
+      }
+      const width = maxColumn - minColumn + 1;
+      const height = maxRow - minRow + 1;
+      if (maxRow >= 0 && width <= gridSize && height <= gridSize) {
+        // The original uses `size < grid / 2`, not `<=`, so a 2-wide pattern on
+        // the 3-wide grid stays top-left instead of being nudged one cell right.
+        const startX = width < gridSize / 2 ? Math.floor(gridSize / 2 - width / 2) : 0;
+        const startY = height < gridSize / 2 ? Math.floor(gridSize / 2 - height / 2) : 0;
+        for (let row = 0; row < height; row++) {
+          for (let column = 0; column < width; column++) {
+            const symbol = layout[minRow + row][minColumn + column];
+            if (symbol === null) continue;
+            const ingredient = key[symbol];
+            const id = ingredient ? displayIdForIngredient(ingredient) : null;
+            if (!id) continue;
+            cells.push({ x: startX + column, y: startY + row, id });
+          }
+        }
+        return cells;
+      }
+    }
+    for (const [index, ingredient] of recipe.ingredients.entries()) {
+      if (index >= gridSize * gridSize) break;
+      const id = displayIdForIngredient(ingredient);
+      if (!id) continue;
+      cells.push({ x: index % gridSize, y: Math.floor(index / gridSize), id });
+    }
+    return cells;
+  }
+
+  /**
    * Show every recipe that produces the same item as `recipe`.
    *
-   * This mirrors the original right-click popup: craftable variants first, then
-   * a 24×24 button per variant, with the crafting/furnace overlay sprite
-   * indicating which family the variant belongs to.
+   * This mirrors the original right-click popup: craftable variants first, then a
+   * 24×24 button per variant, with the crafting/furnace overlay sprite indicating
+   * which family the variant belongs to. Each button is a *grid preview* — the
+   * original `decorateOverlayOption` removed the single result icon and drew one
+   * mini ingredient icon per crafting-grid cell — so the player can tell the
+   * alternatives apart by their inputs.
    */
   function openAlternatives(recipe: Recipe, anchorLeft: number, anchorTop: number): void {
     const output = recipe.outputs[0];
@@ -1041,28 +1635,26 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
       );
       option.type = 'button';
       option.dataset.recipe = variant.id;
-      option.title = recipeTitle(variant, environment);
-      option.setAttribute('aria-label', option.title);
+      const title = recipeTitle(variant, environment);
+      option.setAttribute('aria-label', title);
       const url = isCookingRecipe(variant) ? furnaceOverlayUrl : craftingOverlayUrl;
       if (url) {
         option.style.backgroundImage = `url("${url}")`;
       } else {
         option.style.backgroundColor = '#8b8b8b';
       }
-      const variantOutput = variant.outputs[0];
-      if (variantOutput) {
-        // Popup icons live only as long as the popup: pass `owned = false` so
-        // `closeAlternatives` is the single owner (no double dispose).
-        const handle = createIcon(variantOutput.id, LAYOUT.overlay.iconSize, false);
-        handle.setStack({ id: variantOutput.id, count: variantOutput.count });
+      // Popup icons live only as long as the popup: pass `owned = false` so
+      // `closeAlternatives` is the single owner (no double dispose).
+      for (const preview of recipePreviewCells(variant)) {
+        const handle = createIcon(preview.id, LAYOUT.overlay.miniIconSize, false);
         overlayIcons.push(handle);
-        placeIcon(handle, option, LAYOUT.overlay.iconX, LAYOUT.overlay.iconY);
+        placeMiniIcon(handle, option, preview.x, preview.y);
       }
-      option.addEventListener('click', () => {
-        closeAlternatives();
-        model.select(variant);
-        onFill?.(variant);
-      });
+      // The original hovered an option and showed its title through the shared
+      // tooltip; the option is a grid preview, so there is no single stack to
+      // describe.
+      overlayTooltips.push(tooltips.register(option, () => ({ stack: null, description: title })));
+      option.addEventListener('click', () => activateRecipe(variant));
       overlay.append(option);
     });
 
@@ -1088,6 +1680,8 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
       doc.removeEventListener('keydown', overlayKeyHandler);
       overlayKeyHandler = null;
     }
+    for (const registration of overlayTooltips) registration.dispose();
+    overlayTooltips.length = 0;
     if (overlayIcons.length > 0) {
       for (const handle of overlayIcons) handle.dispose();
       overlayIcons.length = 0;
@@ -1121,10 +1715,10 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
       renderQueued = false;
       if (disposed) return;
       const pageRecipes = model.pageRecipes;
-      const variantsByOutput = new Map<string, number>();
+      variantCounts.clear();
       for (const candidate of model.recipes) {
         const id = candidate.outputs[0]?.id;
-        if (id) variantsByOutput.set(id, (variantsByOutput.get(id) ?? 0) + 1);
+        if (id) variantCounts.set(id, (variantCounts.get(id) ?? 0) + 1);
       }
 
       for (let index = 0; index < cells.length; index++) {
@@ -1140,7 +1734,7 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
         }
         const output = recipe.outputs[0] ?? null;
         const craftable = canCraft(recipe);
-        const many = output ? (variantsByOutput.get(output.id) ?? 1) > 1 : false;
+        const many = output ? (variantCounts.get(output.id) ?? 1) > 1 : false;
         const sprite = spriteFor(craftable, many);
         if (sprite) {
           cell.button.style.backgroundImage = `url("${sprite}")`;
@@ -1156,7 +1750,6 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
         cell.icon.setStack(output ? { id: output.id, count: output.count } : null);
         cell.count.textContent = output && output.count > 1 ? String(output.count) : '';
         const title = recipeTitle(recipe, environment);
-        cell.button.title = title;
         cell.button.setAttribute('aria-label', title);
         cell.button.dataset.recipe = recipe.id;
         cell.button.hidden = false;
@@ -1173,11 +1766,6 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
     // A microtask keeps the first paint after construction and coalesces the
     // burst of events a tab switch can produce (category + filter).
     void Promise.resolve().then(flush);
-  }
-
-  function applyPagerSprites(): void {
-    if (pager.previousUrl) previousButton.style.backgroundImage = `url("${pager.previousUrl}")`;
-    if (pager.nextUrl) nextButton.style.backgroundImage = `url("${pager.nextUrl}")`;
   }
 
   // ------------------------------------------------------------ tab switching
@@ -1266,12 +1854,32 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
       filterSprites.disabled = url;
       if (!disposed) syncFilter();
     }),
+    imageUrl(
+      furnaceStation ? SPRITES.furnaceFilterEnabledHighlighted : SPRITES.filterEnabledHighlighted,
+    ).then((url) => {
+      filterSprites.enabledHighlighted = url;
+      if (!disposed) syncFilter();
+    }),
+    imageUrl(
+      furnaceStation ? SPRITES.furnaceFilterDisabledHighlighted : SPRITES.filterDisabledHighlighted,
+    ).then((url) => {
+      filterSprites.disabledHighlighted = url;
+      if (!disposed) syncFilter();
+    }),
     imageUrl(SPRITES.pageBackward).then((url) => {
       pager.previousUrl = url;
       if (!disposed) applyPagerSprites();
     }),
+    imageUrl(SPRITES.pageBackwardHighlighted).then((url) => {
+      pager.previousHighlightedUrl = url;
+      if (!disposed) applyPagerSprites();
+    }),
     imageUrl(SPRITES.pageForward).then((url) => {
       pager.nextUrl = url;
+      if (!disposed) applyPagerSprites();
+    }),
+    imageUrl(SPRITES.pageForwardHighlighted).then((url) => {
+      pager.nextHighlightedUrl = url;
       if (!disposed) applyPagerSprites();
     }),
     imageUrl(SPRITES.slotCraftable).then((url) => {
@@ -1331,6 +1939,10 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
       cellTimers.clear();
       closeAlternatives();
       subscription.dispose();
+      // Only the registrations are ours; the document's shared manager is the
+      // host's (disposing it would remove every other widget's tooltip too).
+      for (const registration of tooltipRegistrations) registration.dispose();
+      tooltipRegistrations.length = 0;
       for (const handle of ownedIcons) handle.dispose();
       ownedIcons.length = 0;
       model.dispose();

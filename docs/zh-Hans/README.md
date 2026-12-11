@@ -11,8 +11,8 @@
 | [快速上手](getting-started.md) | 安装、构建包、渲染第一个图标、打开界面 |
 | [资源包](packs.md) | 包来源（pack source）、覆盖顺序、`pack.json`、索引文件、诊断 |
 | [渲染](rendering.md) | `ModelIR`、投影、Canvas/CSS 3D/软件表面、纹理、字体、图标 |
-| [GUI 系统](ui.md) | `ScreenView`、`GuiLayer`、进度挂件、输入绑定、工具提示、长按思索、模态框 |
-| [物品栏](inventory.md) | 槽位、容器、点击矩阵、快速移动、结果提供者、事件 |
+| [GUI 系统](ui.md) | `ScreenView`、槽位控件、`GuiLayer`、进度挂件、`CursorLayer`、`TooltipManager`、字体、输入绑定、长按思索、模态框 |
+| [物品栏](inventory.md) | 槽位、容器、光标、`Menu`（选择/销毁槽）、点击矩阵、快速移动、结果提供者、事件 |
 | [配方与规划器](recipes.md) | 解析、匹配、放置、依赖图、补丁、`planCrafting` |
 | [预设界面](presets.md) | 所有原版界面、熔炉模拟、共享物品栏、数据模型 |
 | [UI 预设](presets-ui.md) | 创造模式物品栏与配方书面板 |

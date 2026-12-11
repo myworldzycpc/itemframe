@@ -15,6 +15,7 @@
  */
 
 import type { ItemStack, ItemStackInput, StackLimitResolver } from '@itemframe/core';
+import type { Cursor } from './cursor.ts';
 
 /** Slot ids are opaque strings: `main.12`, `craft.3`, `craft.result`. */
 export type SlotId = string;
@@ -174,6 +175,13 @@ export interface InventoryStateOptions {
   readonly hotbar?: readonly SlotId[];
   /** Slot bound to the offhand swap (F). */
   readonly offhand?: SlotId;
+  /**
+   * Shared carried stack.
+   *
+   * Defaults to a cursor owned by this state. Pass the same instance to several
+   * states so one held item serves every screen a scene keeps alive.
+   */
+  readonly cursor?: Cursor;
 }
 
 /** Result of an operation, so callers can react without diffing state. */

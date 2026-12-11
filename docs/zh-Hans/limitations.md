@@ -34,6 +34,15 @@
 | 没有经验、耐久修复、铁砧命名或附魔机制 | 那些界面只有布局 + 物品栏 | 在宿主中实现机制，并通过 `set()` 写回结果 |
 | 触屏长按和手柄输入未实现 | 仅支持桌面指针 + 键盘 | 从你自己的输入层调用 `click()`/`quickMove()` |
 
+## UI 预设
+
+| 限制 | 影响 | 变通 / 计划 |
+|---|---|---|
+| 创造模式物品栏的“已保存的快捷栏”标签页没有已保存快捷栏数据源 | 它只显示面板图集、标题和始终可见的快捷栏行，没有已保存快捷栏的网格 | 用 `inventory` 共享实时快捷栏；持久化的快捷栏组属于宿主数据 |
+| 创造模式物品栏把拾取作用到 `menu.cursor`，但不绘制手持物品 | 宿主不镜像光标时看不到手持物品 | `CursorLayer.for(document).attach(preset.menu.cursor, createIcon)`，或用 `onPick` 自行绘制 |
+| 配方书接受 `onOpenFurnace`，但不渲染按钮 | 书里没有内置的“打开熔炉”入口 | 在宿主中提供按钮/手势；该回调仅为兼容保留 |
+| 配方书 `placement: 'preset'` 需要 `inventory` + `gridSlots` | 缺少时构造会抛异常 | 传入合成界面的状态及其行优先网格槽位 id |
+
 ## 配方与规划器
 
 | 限制 | 影响 | 变通 / 计划 |
@@ -51,6 +60,7 @@
 | 只有 `@itemframe/assets`、`inventory`、`recipes`、`model`、`ui`、`render`、`cli`、`itemframe` 以 `source`+`dist` 导出发布 | 使用工作区需要 Node 22.6+ 或支持 `source` 条件的打包器 | 先构建（`npm run build`）；之后 `import` 条件指向 `dist/` |
 | CLI 写出 `items`、`models`、`tags` 和 `creative-tabs` 索引，但捆绑的运行时尚未读取 | 包比严格必要的略大 | 它们用于计划中的功能，保留成本很低 |
 | `itemframe-cli atlas` 未实现 | 纹理图集没有打包，图标多时请求数偏多 | 可以用 `itemframe-cli icons` 预渲染图标（见 [cli.md](cli.md)） |
+| `--include-id` 匹配文件名，不遍历依赖 | 引用了改名纹理或共享 `lang/*.json` 的模型不会被一并带入 | 为共享文件补一个 `--include-path`（见 [cli.md](cli.md)） |
 | 没有 WebGL 后端 | 非常大的图标网格由 CPU 光栅化 | CSS 3D 后端把合成交给浏览器 |
 
 ## 刻意排除的范围

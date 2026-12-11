@@ -1,12 +1,14 @@
 # UI 预设：创造模式物品栏与配方书
 
-`@itemframe/presets` 里有两个预置是完整、独立的 DOM 面板，而不是界面工厂：**创造模式物品栏**（`createCreativeInventoryPreset`）和**配方书**（`createRecipeBookPreset`）。两者都建立在无 DOM 的模型（`CreativeInventoryModel`、`RecipeBookModel`）之上，都按固定的 GUI 像素编写并作为整体缩放，而且都不导入 `@itemframe/inventory`——它们通过回调报告用户选了什么，由宿主决定这代表什么。
+`@itemframe/presets` 里有两个预设是完整的、自包含的 DOM 面板，而不是界面工厂：**创造模式物品栏**（`createCreativeInventoryPreset`）和**配方书**（`createRecipeBookPreset`）。两者都建立在无 DOM 的数据模型（`CreativeInventoryModel`、`RecipeBookModel`）之上，都以固定 GUI 像素编写并作为一个整体缩放，而且都是**可交互的**：点击经由 `Menu`（来自 `@itemframe/inventory`）路由，携带的堆叠位于 `Cursor` 上，所有工具提示都走 document 级的 `TooltipManager`。
 
-数据模型见 [presets.md](presets.md)；它们之下的基础件（图标、工具提示、长按手势、模态框）见 [ui.md](ui.md)。
+因此它们不再只是通过回调报告意图。创造模式目录的拾取会落在光标上；生存物品栏和快捷栏行是真正绑定的槽位；配方书可以把配方放进真实物品栏。回调（`onPick`、`onFill`）仍然存在，但它们是音效、分析和宿主自己镜像的接缝，而不是唯一能生效的方式。
+
+数据模型见 [presets.md](presets.md)；它们下面的基础构件（槽位控件、工具提示、菜单、光标、字体）见 [ui.md](ui.md) 和 [inventory.md](inventory.md)。
 
 ## 创造模式物品栏预设
 
-`createCreativeInventoryPreset(options)` 把原站点的创造菜单重建为一个自包含挂件：顶部 5 个 + 底部 5 个物品标签页、用于**标签条**的 NeoForge 风格翻页按钮、用于**物品网格**的右侧可拖动滚动条、生存/快捷栏槽位行、搜索框和销毁槽。
+`createCreativeInventoryPreset(options)` 把原站的创造菜单重建为一个自包含控件：五上五下物品标签页的标签条、为**标签条**翻页的 NeoForge 风格翻页按钮、为**物品网格**翻页的右侧可拖动滚动条、生存/快捷栏槽位行、搜索框、持久标签页和销毁槽。
 
 ```ts
 import { createCreativeInventoryPreset } from '@itemframe/presets';
@@ -17,69 +19,119 @@ const creative = createCreativeInventoryPreset({
     { id: 'tools', title: { text: 'Tools' }, items: ['minecraft:diamond_pickaxe'] },
   ],
   environment: { createIcon, resolveImageUrl, locale },
-  mode: 'all',
+  inventory: playerInventory,                 // 可选；共享堆叠和光标
   onPick: (stack, action) => {
-    if (action === 'take') give(stack!);       // 目录本身永远不会被消耗
-    else clearHeld();                          // Shift 点击 / 销毁槽
+    if (action === 'take') playPickSound();   // 点击已经作用到光标上了
+    else playDestroySound();
   },
 });
 
 document.body.append(creative.el);
 creative.fitTo(container);
+creative.menu.cursor.stack;                   // 玩家携带的东西
 ```
 
 ### 选项
 
 | 选项 | 含义 |
 |---|---|
-| `tabs` | 按显示顺序排列的物品标签页（`CreativeTab`：`id`、`title`、`icon?`、`items`）；先填满顶行，再填底行 |
-| `environment` | `UiEnvironment`；`createIcon` 回退到文字占位，缺少 `resolveImageUrl` 表示没有精灵 |
-| `mode` | `'all'`（默认，原版创造模式）或 `'unlocked'`（绘制所有物品，但只允许拾取 `isUnlocked` 的物品） |
-| `isUnlocked` | `mode: 'unlocked'` 的谓词；默认“所有物品都已解锁” |
+| `tabs` | 按显示顺序排列的物品标签页（`CreativeTab`：`id`、`title`、`icon?`、`items`）；先填顶行，再填底行 |
+| `environment` | `UiEnvironment`；`createIcon` 回退到文字占位，缺少 `resolveImageUrl` 表示没有精灵图 |
+| `mode` | `'all'`（默认，原版创造模式）或 `'unlocked'`（照常绘制，但只允许拾取 `isUnlocked` 的物品） |
+| `isUnlocked` | `mode: 'unlocked'` 的谓词；默认“一切已解锁” |
 | `showPersistentTabs` | 要显示的持久标签页 id；默认除 `admin` 外的全部 |
-| `onPick` | `(stack \| null, 'take' \| 'destroy') => void`，用于目录槽或销毁槽 |
+| `inventory` | 快捷栏行和生存物品栏标签页绑定的玩家 `InventoryState`；省略时预设拥有一个使用标准 `main.0…26` / `hotbar.0…8` id 的空状态 |
+| `onPick` | `(stack \| null, 'take' \| 'destroy') => void`，在目录或销毁槽动作已作用到光标后触发 |
 | `scale` | 初始缩放；默认 `environment.scale ?? 1` |
 | `persistentTabs` | 整体替换四个内置持久标签页 |
+
+`inventory` 必须暴露标准的 `main.N` / `hotbar.N` id（玩家物品栏布局辅助函数会生成它们）；该物品栏没有定义的 id 只会渲染为永久空槽位。传入场景的状态，才能让这些行与其他界面共享堆叠**和光标**。
 
 ### 返回值
 
 | 成员 | 含义 |
 |---|---|
-| `el` | 根元素，已按当前缩放设定尺寸 |
-| `model` | `CreativeInventoryModel`；`tab`、`page`、`setTab`、`setPage`、`setQuery` 都可用 |
-| `setScale(scale)` | 缩放整个挂件；非法值被忽略 |
+| `el` | 根元素，已按当前缩放定好尺寸 |
+| `model` | `CreativeInventoryModel`；可用 `tab`、`page`、`setTab`、`setPage`、`setQuery` |
+| `menu` | 决定每次点击含义的 `Menu`；用 `menu.cursor` 读取携带的堆叠 |
+| `inventory` | 快捷栏/生存行背后的玩家物品栏（传入时为宿主实例） |
+| `setScale(scale)` | 缩放整个控件；非法值被忽略 |
 | `fitTo(container, maxScale = 4)` | 适配 `195×216`，夹紧到 `0.5 … maxScale`；返回实际使用的缩放 |
-| `refresh()` | 按当前模型状态重绘（例如 `isUnlocked` 变化后） |
-| `dispose()` | 移除 DOM、释放图标和两个模型（幂等） |
+| `refresh()` | 从当前模型状态重绘（例如 `isUnlocked` 变化后） |
+| `dispose()` | 移除 DOM，释放图标、工具提示、模型和自有物品栏（幂等） |
 
 ### 布局
 
-`CREATIVE_LAYOUT`（模块内 `LAYOUT` 的导出别名）就是原版 `styles.css` 里的精确网格，每组数字都标注了它来自哪条规则；下面所有数值都是 scale 1 下的编写像素。
+`CREATIVE_LAYOUT`（以模块 `LAYOUT` 的别名导出）就是原 `styles.css` 里的精确网格，每一组都注明了来源规则；下面每个数字都是 scale 1 下的编写像素。
 
 | 部件 | 几何 |
 |---|---|
 | 外壳 | `195 × 216` = 顶部 `195×24` 的翻页条 + `195×192` 的舞台 |
 | 面板 | `195 × 136`，位于 `(0, 28)` |
-| 标题 / 搜索框 | 标题 `(8, 6)`；搜索框 `(82, 6)`，`80 × 9` |
-| 物品网格 | 9×5，位于 `(9, 18)`，间距 18 px，格子 16×16 |
+| 标题 / 搜索 | 标题 `(8, 6)`；搜索框 `(82, 6)`，`80 × 9` |
+| 物品网格 | 9×5，位于 `(9, 18)`，间距 18 px，16×16 格子 |
 | 生存物品栏 | 9×3，位于 `(9, 54)` |
 | 快捷栏 | 9×1，位于 `(9, 112)` |
-| 滚动条 | 轨道 `(175, 18)`，`12 × 112`；滑块 12×15，长度按比例 |
+| 滚动条 | 轨道 `(175, 18)`，`12 × 112`；滑块是原生 **12×15** 精灵且绝不拉伸——只有 `top` 在它未占用的 97 px 内移动 |
 | 销毁槽 | `(173, 112)`，`16 × 16` |
 | 标签页 | `26 × 32`，间距 27 px；顶行 `y = 0`，底行 `y = 160` |
 | 标签图标 | 顶行 `(5, 9)`，底行 `(5, 7)` |
 | 槽位装饰 | 18×18 精灵偏移 −1，24×24 高亮偏移 −4 |
 | 面板图集 | 256×256，画面在左上角 |
 
-### 行为
+### 标签页
 
-- **标签页按“条”翻页。** 一次可见 10 个物品标签页；舞台上方的翻页按钮翻动标签条（`n / m` 标签，两端禁用）。滚动条和鼠标滚轮则翻动当前物品标签页的内容。
-- **持久标签页。** 四个内置标签页是预设自带的装饰（`DEFAULT_PERSISTENT_TABS`）：`hotbar`（顶行第 5 列）、`search`（顶行第 6 列）、`admin`（底行第 5 列）和 `inventory`（底行第 6 列）。标题是可翻译组件（`itemframe.creative.*`，带原始中文回退）。`admin` 默认隐藏——原站在提交 `79a6341` 中移除了它——`showPersistentTabs` 可以把它找回来。
-- **搜索标签页。** 显示搜索框（Escape 清空），并通过 `CreativeInventoryModel` 过滤由所有给定标签页中的物品组成的池，因此“前缀优先、然后子串”的排序来自模型，而不是第二套实现。
-- **点击语义。** 左键取整组（`max_stack_size` 或 64），右键取一个，Shift + 点击为 `'destroy'`；目录本身永远不会被消耗。
-- **`mode: 'unlocked'`。** 所有目录物品仍会绘制，但锁定物品会带锁定覆盖层，并且不报告拾取。
-- **销毁槽。** 只在生存物品栏标签页渲染；点击它调用 `onPick(null, 'destroy')`。
-- **刻意偏差。** 生存物品栏和快捷栏行是空的、不可交互的占位槽位：预设没有可读取的玩家物品栏。`admin` 标签页是空网格。槽位带有供无障碍使用的 `aria-label`，但**没有悬停工具提示**，也**没有手持物品或拖拽**——拾取通过 `onPick` 报告，而不是画在光标上。目录是无限的，原版的 `command_block` 管理员图标换成了 `barrier`，因为 26.4 的物品目录里没有 `command_block`。
+- **物品标签页按条翻页。** 一次可见十个物品标签页；舞台上方的翻页按钮翻动标签条（`n / m` 标签，到两端时禁用），标签条本身不会被滚轮滚动。
+- **滚动条和滚轮翻动当前选中标签页的物品。** 滑块保持原生 12×15 尺寸；`renderScroller` 只在剩余的 97 px 内按比例改变 `top`，单页时使用 `scroller_disabled` 精灵，拖动/点击会把指针坐标映射回编写空间，因此任意缩放下都能工作。
+- **持久标签页是预设自带的界面装饰。** 四个内置标签页位于 `DEFAULT_PERSISTENT_TABS`：`hotbar`（顶行第 5 列）、`search`（顶行第 6 列）、`admin`（底行第 5 列）和 `inventory`（底行第 6 列）。标题是可翻译的（`itemframe.creative.*`，回退到原来的中文）。它们不参与翻页：只要被配置，就会在固定槽位中被布局（`display: block`）。`showPersistentTabs` 选择启用哪些；默认包含 `hotbar`、`search` 和 `inventory`，隐藏 `admin`——原站在 commit `79a6341` 中移除了管理员标签页。
+- **搜索标签页**显示搜索框（进入时聚焦，Escape 清空），并在一个由所有已提供标签页物品并集构成的合成目录上复用 `CreativeInventoryModel`，因此排序（前缀优先于子串）、分页和变更事件都是模型的，而不是第二套实现。
+- **生存物品栏标签页**显示 `tab_inventory` 面板图集、27 个 `main.*` 槽位、始终可见的快捷栏行和销毁槽；标题为空，因为原版图集本身带有标题。
+- **“已保存的快捷栏”标签页**显示 `tab_items` 图集和始终可见的快捷栏行，隐藏网格和主物品栏层。它没有自己的已保存快捷栏数据源（见[尚存的缺口](#尚存的缺口)）。
+- **管理员标签页**被配置时，是 9×5 的空选择槽网格，滚动条为禁用状态；没有管理员物品池。
+
+### 点击语义
+
+每个目录槽在菜单里都是 `picker` 槽，每个生存/快捷栏槽都是绑定的 `slot`，销毁槽是 `destroy` 槽。菜单实现原版创造模式规则：
+
+| 携带的光标 | 输入 | 结果 |
+|---|---|---|
+| 空 | 左键 / 右键 | 取一个 |
+| 空 | 中键 / Shift + 左键 | 取一整堆，不做路由 |
+| 相同物品 | 左键 | 光标加一个（上限 64） |
+| 相同物品 | 右键 | 从光标销毁一个 |
+| 不同物品 | 左键 | 销毁整个光标堆叠 |
+| 不同物品 | 右键 | 从光标销毁一个 |
+| 任意 | 在选择槽上按数字键 `1`–`9` | 把该快捷栏槽位设为选择槽物品的一整堆 |
+| 任意 | 点击销毁槽 | 丢弃携带的堆叠 |
+
+目录永远不会被消耗。`onPick` 在点击**已经作用之后**触发：拾取为 `'take'`，销毁为 `'destroy'`；宿主用它播放音效、做分析，以及自己镜像光标。
+
+### 按标签页的快速移动
+
+Shift 点击行为取决于当前标签页，这正是 `Menu.setQuickMove` 存在的理由——菜单在其整个生命周期内保留同一组槽位，而预设在标签页切换时替换提供者（`syncMenu`）：
+
+| 活动标签页 | 快速移动的槽位 | 结果 |
+|---|---|---|
+| 生存物品栏 | 快捷栏物品 | 移入 `main.*` |
+| 生存物品栏 | 主物品栏物品 | 移入 `hotbar.*` |
+| 其他所有标签页 | 快捷栏 / 主物品栏物品 | 销毁（背后没有生存物品栏） |
+| 所有标签页 | 目录选择槽 | 一整堆放到光标上，不做路由 |
+
+预设从不向宿主的物品栏安装快速移动规则：堆叠 id 属于宿主，但策略（“生存标签页移动，其他标签页删除”）是创造界面的，因此它留在菜单里。
+
+### 工具提示
+
+每个槽位——选择槽、绑定槽、销毁槽——都向 document 的 `TooltipManager` 注册 `() => menu.describe(slotId)`，因此整个页面只有一个工具提示，销毁槽在玩家携带物品时仍能解释自己。GUI 缩放变化时，预设会调用 `tooltips.setScale(next)`。
+
+### 尚存的缺口
+
+本页上一版把整套交互模型都列为缺失，那已不再成立。仍然为真的部分是：
+
+- **没有已保存快捷栏的数据源。** `hotbar` 持久标签页没有可读写的已保存快捷栏组，因此它只渲染面板图集、标题和始终可见的快捷栏行，没有已保存快捷栏的网格。（`hotbar.N` 槽位是实时玩家快捷栏，与生存标签页共享。）
+- **没有管理员物品池。** 管理员标签页被显示时，是一个空的 9×5 选择槽网格。
+- **预设本身不镜像光标。** 预设把拾取作用到 `menu.cursor` 并通过 `onPick` 报告，但不绘制手持物品层。想要原版手持物品的宿主，为同一个光标挂上 document 的 `CursorLayer`（或使用 `SlotBinding`）；`onPick` 仍然是给自绘宿主的钩子。
+- **生存行有多满，取决于你给的物品栏。** 不传 `inventory` 时预设拥有一个空状态，因此这些行一开始是空的。
+- 管理员图标是 `barrier`，因为原版的 `command_block` 不在 26.4 物品目录里。
 
 ## 配方书预设
 
@@ -93,13 +145,25 @@ const book = createRecipeBookPreset({
   environment: { createIcon, resolveImageUrl, locale: app.locale },
   station: 'minecraft:crafting_table',
   canCraft: (recipe) => canCraftFromInventory(recipe),
-  // 调用时预设已经执行过 model.select(recipe)。
+  // 宿主放置（默认）：预设已经调用了 model.select(recipe)。
   onFill: (recipe) => book.model.placeInto(inventory, gridSlots),
   onPonder: (recipe) => ponder.open(recipe),
 });
-
 document.body.append(book.el);
 book.fitTo(container);
+```
+
+或者让预设自己应用原站的放置策略：
+
+```ts
+const book = createRecipeBookPreset({
+  index: app.recipes.index,
+  environment,
+  placement: 'preset',
+  inventory,
+  gridSlots: ['craft.0', 'craft.1', 'craft.2', 'craft.3', 'craft.4',
+    'craft.5', 'craft.6', 'craft.7', 'craft.8'],
+});
 ```
 
 ### 选项
@@ -107,16 +171,21 @@ book.fitTo(container);
 | 选项 | 默认值 | 含义 |
 |---|---|---|
 | `index` | — | 要浏览的 `RecipeIndex`（必需） |
-| `environment` | — | `UiEnvironment`（必需）；图标回退到文字，缺少 `resolveImageUrl` 表示没有精灵 |
-| `station` | `'minecraft:crafting_table'` | 显示哪个工作站的配方 |
+| `environment` | — | `UiEnvironment`（必需）；图标回退到文字，缺少 `resolveImageUrl` 表示没有精灵图 |
+| `station` | `'minecraft:crafting_table'` | 显示其配方的站点；熔炉/烟熏炉站点使用火焰版过滤精灵 |
 | `columns` / `rows` | `5` / `4` | 可见网格；更大的网格保留编写原点与 25 px 间距，会溢出 147 px 的画面 |
-| `tags` | — | 接受但刻意不读取；`placeInto` 已经默认使用 `index.tags` |
-| `filter` | 无 | 分页之前应用的额外谓词 |
-| `canCraft` | 永远 `true` | 驱动仅可合成开关和槽位边框；不传时每个配方都算可合成 |
-| `onFill(recipe)` | 无 | 点击回调，在 `model.select(recipe)` 之后调用 |
+| `tags` | `index.tags` | 用于原料匹配和预设放置策略的标签展开 |
+| `filter` | 无 | 在分页之前应用的额外谓词 |
+| `canCraft` | 恒为 `true` | 驱动仅可合成开关和槽位边框；不传时每个配方都算可合成 |
+| `onFill(recipe)` | 无 | 放置回调：`'host'` 模式每次点击都调用，`'preset'` 模式每个成功周期调用一次 |
 | `onPonder(recipe)` | 无 | 指针停留回调 |
-| `onOpenFurnace()` | 无 | 提供时渲染重写版特有的熔炉快捷按钮 |
-| `scale` | `environment.scale ?? 1` | 初始整体缩放 |
+| `placement` | `'host'` | 由谁应用放置策略，见下 |
+| `inventory` | — | `'preset'` 策略读写所用的物品栏（`placement: 'preset'` 必需） |
+| `gridSlots` | — | `'preset'` 策略使用的行优先合成网格槽位 id（该模式必需）；长度决定形状（4 → 2×2，9 → 3×3） |
+| `storageSlots` | 玩家物品栏槽位 | 在归还被顶替的网格物品、统计原料时算作存储的槽位 |
+| `stackLimit` | 物品栏的 resolver | 向已占用网格格子再添加一套时的按物品堆叠上限 |
+| `onOpenFurnace()` | 无 | 为兼容性接受；预设**不渲染熔炉快捷按钮**（打开熔炉是宿主的职责） |
+| `scale` | `environment.scale ?? 1` | 初始统一缩放 |
 | `tabs` | `DEFAULT_RECIPE_BOOK_TABS` | 五个分类标签页；保持五个，标签条放不下更多 |
 | `ponderHoldMs` | `900` | 触发 `onPonder` 的停留时间 |
 
@@ -125,45 +194,63 @@ book.fitTo(container);
 | 成员 | 含义 |
 |---|---|
 | `el` | 根元素，编写尺寸 147×166，作为一个整体 `transform: scale()` |
-| `model` | `RecipeBookModel`；用它调用 `placeInto`、`select`、`setCategory`、`setQuery` |
+| `model` | `RecipeBookModel`；用它来 `placeInto`、`select`、`setCategory`、`setQuery` |
 | `setScale(scale)` | 重新缩放；忽略非有限/非正值 |
-| `fitTo(container, maxScale = 4)` | 适配书本，夹紧到 `0.25 … maxScale` |
+| `fitTo(container, maxScale = 4)` | 适配书，夹紧到 `0.25 … maxScale` |
 | `setCraftableOnly(on)` | 切换仅可合成过滤（绿色对勾）；默认**开启** |
 | `craftableOnly` | 当前开关状态 |
-| `refresh()` | 重新运行 `canCraft`（通过 `model.invalidateFilters()`）并重绘 |
-| `dispose()` | 清理监听器、图标、定时器和根元素；模型被封闭 |
+| `refresh()` | 重新运行 `canCraft`（经由 `model.invalidateFilters()`）并重绘 |
+| `dispose()` | 丢弃监听器、工具提示注册、图标、定时器和根元素；模型被封存 |
 
 ### 布局
 
-每个编写坐标都在一个私有 `LAYOUT` 表里，并注明了它来自哪条原始 CSS 规则或 `recipe-book-view.js` 行号，因此移植结果可以与源页面逐项对比，而不是靠信任。
+每个编写坐标都在私有的 `LAYOUT` 表里，并注明它来自原 CSS 规则或 `recipe-book-view.js` 的哪一行，因此这个移植版可以与源页面逐项对比，而不是靠信任。
 
 | 部件 | 几何 | 来源 |
 |---|---|---|
 | 书 | `147 × 166` | `.recipe-book` |
 | 标签页 | `35 × 27`，首个 `y = 3`，间距 27 px，`x = -30`（选中 `-32`） | `.recipe-tab(.selected)`、`recipe-book-view.js:89` |
-| 标签图标 | 16×16，`y = 5`；单个居中于 `x = 9`，两个分别位于 `3` 和 `14` | `.recipe-tab-icon(.single/.left/.right)` |
-| 搜索框 | `(25, 13)`，`81 × 14`，内边距 3/1，边框 1 px | `.recipe-search` |
+| 标签图标 | 16×16，`y = 5`；单图标居中于 `x = 9`，双图标在 `3` 与 `14` | `.recipe-tab-icon(.single/.left/.right)` |
+| 搜索 | `(25, 13)`，`81 × 14`，内边距 3/1，边框 1 px | `.recipe-search` |
 | 仅可合成开关 | `(110, 12)`，`26 × 16`（原生精灵尺寸，绝不拉伸） | `.recipe-filter` |
 | 网格 | `(11, 31)`，间距 25 px，格子 25×25，图标 `(4, 4)` 16×16 | `.recipe-button`、`.recipe-icon.front`、`recipe-book-view.js:117-118` |
 | 翻页器 | 上一页 `x = 38`，下一页 `x = 93`，`y = 137`，12×17；页码 `y = 141`，宽 147 | `.recipe-page-button(.previous/.next)`、`.recipe-page-number` |
-| 备选配方弹窗 | 24×24 按钮，间距 25 px，内边距 8 px，九宫格边框 4 px，4 列（≥16 条时 5 列） | `.recipe-overlay(-button)`、`recipe-book-view.js:498-515` |
-| 熔炉快捷按钮 | `(119, 137)`，24×24 | **重写版特有，不是原版几何** |
+| 备选配方弹窗 | 24×24 按钮，间距 25 px，内边距 8 px，九宫格边框 4 px，4 列（超过 16 条时 5 列）；每个按钮是一个 3×3 原料预览（迷你间距 7 px，图标缩放 0.375） | `.recipe-overlay(-button)`、`recipe-book-view.js:498-515`、`appendMiniIcon` |
 
-根元素带有 `overflow: visible`，因为分类标签页挂在它的左边缘之外；`el` 是 `role="dialog"`，并带 `data-preset="recipe-book"`。
+根元素有 `overflow: visible`，因为分类标签页挂在左边缘之外；`el` 是 `role="dialog"` 且带 `data-preset="recipe-book"`。
 
 ### 行为
 
-- **标签页。** 默认五个：搜索、装备、建筑方块、杂项、红石（`DEFAULT_RECIPE_BOOK_TABS`）。它们以模型的分类 id 为键；全配方标签页（`category: null`）清空分类并聚焦搜索框。点击当前工作站没有的分类会被拒绝，之前的标签页保持选中。标签保持中文，因为原站是参考实现，而库没有标签名的翻译——传 `tabs` 可重新命名。
-- **搜索。** 通过模型（`setQuery`）过滤配方 id、组、分类以及输出/副产物 id。
-- **仅可合成开关。** 调用 `model.setFilter`（清空缓存、回到第 0 页并重新分页），并切换 `filter_enabled` / `filter_disabled`（熔炉/烟熏炉工作站用 `furnace_filter_*` 变体）。每个配方的绿色对勾/灰色叉槽位边框来自 `canCraft`。
-- **翻页器。** 标签为 `page+1 / maxPage+1`；两端箭头隐藏，只有一页时页码隐藏。
-- **填充与思索。** 左键选中配方（预设调用 `model.select`）然后调用 `onFill(recipe)`；预设自己从不放置物品。指针停留 `ponderHoldMs`（900 ms）会调用 `onPonder(recipe)`，并抑制随后本应触发的点击。
-- **备选配方弹窗。** 右键配方可列出同一结果的其他配方；选中一个会选中它并调用 `onFill`。弹窗自己拥有并释放图标，集合变化时关闭。
-- **熔炉快捷按钮。** `onOpenFurnace` 会在面板右下角渲染一个 24×24 覆盖按钮；它是重写版添加的便利入口，不是原版几何。
-- **物品栏变化后刷新。** 模型缓存过滤后的列表；移动物品后调用 `refresh()`，以便“仅可合成”视图重新求值。
+- **标签页。** 五个默认值：搜索、装备、建筑方块、杂项、红石（`DEFAULT_RECIPE_BOOK_TABS`）。它们以模型的分类 id 为键；全配方标签页（`category: null`）清除分类并聚焦搜索框。点击该站点没有的分类会被拒绝，上一个标签页保持选中。标签保持中文，因为原站是参照，而库没有标签名的翻译——传入 `tabs` 可改名。悬停使用亮度滤镜，因为 26.4 资源包有 `tab`/`tab_selected` 但没有 `tab_highlighted` 精灵。
+- **搜索。** 通过模型（`setQuery`）在配方 id、组、分类以及输出/副产物 id 上过滤。
+- **仅可合成开关。** 调用 `model.setFilter`（清空缓存、回到第 0 页并重新分页），并切换 `filter_enabled` / `filter_disabled`（熔炉/烟熏炉站点用 `furnace_filter_*` 变体）。悬停时使用 26.4 的 `filter_enabled_highlighted` / `filter_disabled_highlighted` 精灵，资源包缺少它们时回退到 `brightness(1.12)` 滤镜。它根据 `canCraft` 为每个配方显示绿色对勾 / 灰色叉的槽位边框。
+- **翻页器。** 标签为 `page+1 / maxPage+1`；到两端时箭头隐藏，单页时标签隐藏。悬停切换为 `page_forward_highlighted` / `page_backward_highlighted`，同样带亮度回退。
+- **所有工具提示都走 document 的 `TooltipManager`。** 标签名、上一页/下一页按钮、仅可合成开关、配方格子（物品名 + 数量）和备选配方选项都向共享管理器注册提供者，因此它们画出的框与物品槽位一致，而不是第二个私有工具提示。
+- **填充与思索。** 左键选中配方（预设调用 `model.select`），然后要么调用 `onFill(recipe)`（宿主放置），要么执行放置策略（预设放置）。指针停留 `ponderHoldMs`（900 ms）会调用 `onPonder(recipe)`，并抑制随后本应触发的点击。
+- **备选配方弹窗。** 右键配方会列出所有产出相同结果的配方，可合成的在前，每个都是 24×24 按钮。每个按钮是一个 **3×3 原料网格预览**：有序配方裁剪到非空包围盒，并且只在小于网格一半时居中（因此 2×2 靠左上，与原版一致）；无序/烹饪配方按顺序摆放原料，每个原料画一个迷你图标。按钮背景是 `crafting_overlay` 精灵，烹饪变体用 `furnace_overlay`（资源包缺少时用灰色平面）。弹窗被夹紧在面板内，可用时使用 `overlay_recipe` 九宫格边框，并拥有自己的图标和工具提示注册，直到关闭（选择变体、点击外部、Escape 或下一次渲染）。
+- **物品栏变化后刷新。** 模型缓存过滤后的列表；移动物品后调用 `refresh()`，让仅可合成视图重新求值。
+
+### 放置策略
+
+`placement: 'host'`（默认）保留原契约：书选中配方并调用 `onFill(recipe)`；宿主填充自己的网格，通常用 `model.placeInto`。
+
+`placement: 'preset'` 把原站的合成网格策略移进预设。它需要 `inventory` 和 `gridSlots`（否则构造时抛异常），按以下顺序工作：
+
+1. **网格里已经是这个配方** → 再添加**一套**：每个已占用的格子加一，每格从存储中取一个该格自己的物品。若任一格子达到堆叠上限或存储不足，点击会在**改动任何东西之前**被拒绝，因此重复点击意味着“每格准备两次合成”，而不是空操作。
+2. **网格里是别的配方** → 先把每个网格堆叠放回存储，再填入一套新配方。
+3. **新填充在原料不足时是全有或全无。** 在 `placeInto` 执行**之前**会先对照存储检查 `canPlaceRecipe`；原料不足时网格里不会放入任何东西（被顶替的物品留在存储中）。
+4. `onFill(recipe)` **每个成功周期触发一次**，绝不按内部步骤触发。
+
+归还网格是尽力而为：已经移入存储的物品会留在那里；如果某个被顶替的堆叠放不下，这一轮会失败，但不会丢失任何东西。结果槽、输出槽和网格本身永远不会被用作存储。
+
+### 偏差
+
+- **熔炉快捷按钮已移除。** 旧重写版在面板右下角画了一个 24×24 按钮；原站没有这条规则，因此预设不再渲染它。`onOpenFurnace` 仅为 API 兼容而接受——打开熔炉现在是宿主的职责。
+- **悬停精灵取决于资源包。** 预设优先使用真正的 26.4 `*_highlighted` 精灵，旧资源包上回退到 `brightness()`；标签页悬停从来没有高亮精灵，始终使用亮度滤镜。
+- 五个中文标签是原站参照；传入 `tabs` 可改名。
 
 ## 另见
 
-- [预设界面](presets.md) —— `ScreenDefinition`、熔炉模拟、数据模型
-- [GUI 系统](ui.md) —— `ScreenView`、`GuiLayer`、工具提示、长按手势、模态框
-- [物品栏](inventory.md) —— 宿主填充和读取的状态
+- [预设](presets.md) —— `ScreenDefinition`、熔炉模拟、数据模型
+- [GUI 系统](ui.md) —— `ScreenView`、`SlotWidget`、`TooltipManager`、`CursorLayer`、字体
+- [物品栏](inventory.md) —— `Menu`、`Cursor`、点击矩阵

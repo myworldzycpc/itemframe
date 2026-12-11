@@ -49,17 +49,28 @@ and match no exclude glob.
   --include-namespace <ns>   keep only assets/<ns>/ and data/<ns>/
   --include-path <glob>      keep paths matching a glob; `*` stops at `/`, `**` crosses it
   --exclude-path <glob>      drop paths matching a glob
-  --include-id <ns:path>     keep files plausibly tied to an id; a path heuristic,
-                             not a dependency walk (no lang, no aliased textures)
+  --include-id <ns:path>     keep files whose basename is exactly the id's path
+                             (`**/<path>.*`); a path heuristic, not a
+                             dependency walk (no lang, no aliased textures)
 ```
 
 The same filtered view feeds the copy step and the index builders, so
 `index/items.json` never lists an item whose model was filtered away. Root
 metadata (`pack.mcmeta`, `pack.json`) is never filtered, and the filters used are
-recorded in `pack.json` under `filters` for provenance. `--include-id` expands
-`ns:path` to `assets/<ns>/**/<path>*` and `data/<ns>/**/<path>*`: it covers
-models, item definitions, textures, recipes and tags named after the id, but not
-shared `lang/*.json` files or textures whose file name differs from the id.
+recorded in `pack.json` under `filters` for provenance.
+
+`--include-id` names a **file**, not a prefix. `ns:path` expands to
+`assets/<ns>/**/<path>.*`, `data/<ns>/**/<path>.*`, plus a second pattern without
+the extension so an extension-less file named exactly after the id is kept too
+(the `**/` token matches zero directories, so top-level files are included). It
+covers models, item definitions, blockstates, textures, recipes and tags named
+after the id, but not shared `lang/*.json` files or textures whose file name
+differs from the id.
+
+The heuristic is deliberately shallow: it does **not** walk dependencies, so a
+file that references the id under another name (an aliased texture, a shared
+language file, a parent model in a shared path) is not pulled in. Add an
+`--include-path` for those.
 
 ### Minecraft's asset store
 
@@ -202,10 +213,15 @@ npx itemframe-cli pack build \
 npx itemframe-cli pack merge ./packs/base ./packs/extras --out ./packs/site
 ```
 
-`--include-id elements-plus:steel_pipe` matches `steel_pipe*` but not
-`rust_steel_pipe`/`waxed_steel_pipe`; the mod's lang files need their own
-`--include-path` because the id heuristic only looks at paths named after the
-id.
+`--include-id elements-plus:steel_pipe` keeps only the exact `steel_pipe` files:
+`models/item/steel_pipe.json`, `blockstates/steel_pipe.json`,
+`textures/block/steel_pipe.png`, `recipe/crafting/steel_pipe.json`, and so on. It
+does **not** match the `steel_pipe_i` / `rust_steel_pipe` / `waxed_steel_pipe`
+neighbours or `steel_pipe_from_rust`, because the basename must equal the id's
+path (followed by `.` + extension). The mod's lang files need their own
+`--include-path` because the id heuristic only looks at paths named exactly after
+the id. A namespaced subpath works the same way: `minecraft:block/stone` matches
+`**/block/stone.*`.
 
 ## `pack validate`
 

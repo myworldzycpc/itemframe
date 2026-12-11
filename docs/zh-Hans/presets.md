@@ -5,7 +5,7 @@
 两条规则塑造了这个包：
 
 - **数据优先。** 每个界面都是 `ScreenDefinition` 对象，因此宿主可以给界面换皮或扩展它，而无需继承任何东西。
-- **模型不碰 DOM。** 数据模型和 `createScreenModel` 从不接触 DOM；`createScreenPreset` 和具体预设工厂在它们之上叠加 `ScreenView` + `SlotBinding`。
+- **模型不碰 DOM。** 数据模型和 `createScreenModel` 从不接触 DOM；`createScreenPreset` 和具体预设工厂在它们之上叠加 `ScreenView` + `Menu` + `SlotBinding`。
 
 ## 内置界面
 
@@ -38,7 +38,7 @@
 
 ## 组合预设
 
-`createScreenModel(definition, options)` 是不碰 DOM 的那一半：它从定义构建 `InventoryState`（以及适用时的 `FurnaceSimulation`）。`createScreenPreset(definition, options)` 再叠加 `ScreenView` 和 `SlotBinding`：
+`createScreenModel(definition, options)` 是不碰 DOM 的那一半：它从定义构建 `InventoryState`（以及适用时的 `FurnaceSimulation`）。`createScreenPreset(definition, options)` 再叠加交互层：`ScreenView`、物品栏之上的 `Menu`（或 `options.menu`）以及 `SlotBinding`：
 
 ```ts
 import { craftingTableScreen, createScreenPreset } from '@itemframe/presets';
@@ -62,23 +62,40 @@ preset.dispose();                  // disposes binding, view and owned inventory
 | `limits` | 新建物品栏的 `StackLimitResolver` |
 | `recipeIndex` | 合成结果和熔炉熔炼所用的配方数据 |
 | `fuel` / `smelt` / `furnaceStackLimit` / `fuelResidue` | 覆盖熔炉查询、输出上限和燃料容器 |
-| `environment` | `UiEnvironment`（document、图标工厂、URL 解析器、locale、缩放） |
+| `environment` | `UiEnvironment`（document、图标工厂、URL 解析器、locale、缩放、字体） |
 | `getScale` | 浮动层使用的有效 GUI 缩放；由 `GuiLayer` 缩放界面时转发给 `SlotBinding` |
+| `menu` | 用这个 `Menu` 代替默认的普通菜单来绑定 |
+| `onToggleRecipeBook` | 在容器左上角显示原版配方书开关，按下时调用它 |
 | `onInteraction` | 每次用户交互后以 `{ slotId?, kind }` 调用 |
+
+`menu` 选项是“槽位并非全部绑定到容器”的界面的接缝：传入带 `picker`/`destroy`
+槽位的 `Menu`（见 [inventory.md](inventory.md#菜单槽位物品选择槽与销毁槽)），预设会原样绑定它，包括它的快速移动提供者。不传 `menu` 时，预设会在
+`model.inventory` 之上构建一个“每个定义一个槽位”的普通菜单，其快速移动提供者委托给 `inventory.quickMove`。视图仍然从 `model.inventory.get` 读取槽位堆叠，因此自定义菜单的选择槽虽然可交互，但预设不会绘制它们——给视图一个 `widgetFactory`、由宿主刷新它们，或者对目录类界面使用独立面板（`createCreativeInventoryPreset`）。
+
+`onToggleRecipeBook` 刻意是可选项：没有关联配方书的工作台不该显示一个死按钮。按钮是原版 20×18 精灵，位于编写网格的 `(5, 5)`，悬停时切换到
+`recipe_book/button_highlighted`，而 `preset.setRecipeBookOpen(open)` 会翻转 `aria-pressed`，并在书打开时把它下移一个像素。
 
 当 `readCraftingGrid(definition)` 或 `readFurnaceIo(definition)` 找到网格/槽位时，界面就算“有引擎支撑”。有引擎支撑的界面**可以借用已有物品栏**：`createScreenModel` 会检查该状态包含定义声明的每个槽位（否则抛出 `ItemFrameError`，code 为 `core/invalid-argument`，消息里列出缺失的 id），并通过 `setResultProvider` 挂上自己的结果提供者——堆叠留在原地，不发生复制。静态界面同样可以借用物品栏，但只读取其中的堆叠。
 
 借用有两点容易忽略的后果：
 
-- **快速移动路由由宿主负责。** 被借用的状态保留它自己的 `quickMove` 规则；界面的规则不会被自动应用。当这个界面成为活动容器时，调用 `inventory.setQuickMoveRules(preset.quickMoveRules)`。
+- **快速移动路由跟随当前活动的菜单。** 被借用的状态保留自己的 `quickMove` 规则，供默认菜单使用；用自定义 `menu` 创建的界面使用那个菜单的提供者。在多个界面间共享一个物品栏的宿主，要么切换状态规则（`inventory.setQuickMoveRules(...)`），要么——更推荐——给每个界面自己的 `Menu`，让活动菜单就是活动规则。快速移动规则不再是需要重新安装到物品栏上的界面状态。
 - **提供者是“安装”而非“推送”。** 在同一个状态上打开第二个有引擎的界面会覆盖第一个的提供者。关闭时用 `inventory.setResultProvider(preset.resultProvider)` 恢复。
 
-两者都暴露在每个 `ScreenPreset`（以及 `ScreenModel`）上：
+路由和提供者都暴露在每个预设上：
 
 | 成员 | 含义 |
 |---|---|
+| `view` | 渲染出的 `ScreenView` |
+| `binding` | 把指针/键盘输入接到 `menu` 上的 `SlotBinding` |
+| `menu` | 绑定层驱动的 `Menu`（通过 `options.menu` 自定义，否则是默认菜单） |
+| `setRecipeBookOpen(open)` | 在开关按钮上反映关联配方书的打开状态（没有 `onToggleRecipeBook` 时是空操作） |
 | `quickMoveRules` | `definition.quickMove` 的规范化、冻结副本（没有时为 `[]`） |
 | `resultProvider` | 本界面安装的结果提供者；静态界面为 `undefined` |
+
+`createScreenModel`（不依赖 DOM 的那一半）暴露 `definition`、`inventory`、
+`furnace`、`quickMoveRules`、`resultProvider`、`tick` 和 `dispose`；它没有
+`menu`，因为菜单属于交互层。
 
 `tick(ticks)` 推进熔炉，把输入/燃料堆叠同步回物品栏，并在有可见变化时返回 `true`；即使只有输出槽位变化，预设也会刷新视图和进度挂件。
 
@@ -102,7 +119,7 @@ const inventory = createSharedInventory([craftingTableScreen(), furnaceScreen('f
 const crafting = createCraftingTablePreset({ inventory, recipeIndex });
 const furnace = createFurnacePreset('furnace', { inventory, recipeIndex });
 
-// 激活熔炉覆盖层：活动容器决定快速移动路由，以及共享状态上安装哪个界面的结果提供者。
+// 激活熔炉覆盖层：当前活动菜单决定快速移动路由，活动界面的结果提供者被安装到共享状态上。
 inventory.setQuickMoveRules(furnace.quickMoveRules);
 inventory.setResultProvider(furnace.resultProvider);
 
@@ -111,7 +128,9 @@ inventory.setQuickMoveRules(crafting.quickMoveRules);
 inventory.setResultProvider(crafting.resultProvider);
 ```
 
-选项：`items`（初始内容）、`limits`、`hotbar`（槽位 id；默认是各定义 hotbar 槽位的并集）、`offhand`（默认取第一个声明了副手槽的定义）。重复槽位 id 保留第一次出现的 container/role。共享状态构建时不带快速移动规则和结果提供者：宿主按活动界面安装它们，如上所示。`setQuickMoveRules` 和 `setResultProvider` 的细节见 [inventory.md](inventory.md)。
+共享状态拥有**一个光标**，因此无论同时挂载多少个界面，玩家恰好携带一个堆叠。两个预设都绑定到它（`menu.cursor === inventory.cursor`），document 的 `CursorLayer` 只镜像一次；打开覆盖层永远不会产生第二个手持物品。快速移动不同：共享状态保留一套*规则集*，它属于当前活动的 `Menu`。上面的代码切换状态自己的规则，默认菜单会委托给它；如果宿主为每个界面构建 `Menu` 并通过 `options.menu` 传入，那么切换的是活动菜单——无需重新安装规则。
+
+选项：`items`（初始内容）、`limits`、`hotbar`（槽位 id；默认是各定义 hotbar 槽位的并集）、`offhand`（默认取第一个声明了副手槽的定义）。重复槽位 id 保留第一次出现的 container/role。共享状态构建时不带快速移动规则和结果提供者：宿主按活动界面安装它们，如上所示。`setQuickMoveRules`、`setResultProvider` 以及 `Cursor`/`Menu` 模型的细节见 [inventory.md](inventory.md)。
 
 ## 合成结果提供者
 
@@ -258,4 +277,4 @@ app.registerScreen({ ...craftingTableScreen(), texture: 'mymod:gui/container/cra
 
 ## 释放
 
-`ScreenModel.dispose()` 释放它自己创建的物品栏，宿主提供的则不动；安装在被借用物品栏上的结果提供者会保留，因此在丢弃预设前先恢复上一个界面的提供者。`ScreenPreset.dispose()` 按 binding、view、model 的顺序释放。`CreativeInventoryModel`、`RecipeBookModel` 和 `CalculatorModel` 都有 `dispose()` 用于释放各自的事件发射器；每个模型在释放后都会抛异常，而不是静默无操作。DOM 预设（`createCreativeInventoryPreset`、`createRecipeBookPreset`）还会释放它们的图标、定时器和内嵌模型。
+`ScreenModel.dispose()` 释放它自己创建的物品栏，宿主提供的则不动；安装在被借用物品栏上的结果提供者会保留，因此在丢弃预设前先恢复上一个界面的提供者。`ScreenPreset.dispose()` 按 binding、view、model 的顺序释放；预设从不释放 `preset.menu`，因为宿主可能通过 `options.menu` 传入并继续使用它。`CreativeInventoryModel`、`RecipeBookModel` 和 `CalculatorModel` 都有 `dispose()` 用于释放各自的事件发射器；每个模型在释放后都会抛异常，而不是静默无操作。DOM 预设（`createCreativeInventoryPreset`、`createRecipeBookPreset`）还会释放它们的图标、工具提示、定时器、内嵌模型，以及创造菜单的 `Menu`。

@@ -15,6 +15,7 @@
 
 import type { ItemStack, Locale, TextComponent } from '@itemframe/core';
 import type { SlotRole } from '@itemframe/inventory';
+import type { FontStack } from './font.ts';
 
 /** A live icon element. */
 export interface IconHandle {
@@ -61,6 +62,12 @@ export interface UiEnvironment {
   readonly document?: Document;
   /** Base GUI scale; multiplies every authored pixel. Defaults to 1. */
   readonly scale?: number;
+  /**
+   * Font stack used to render text. Defaults to `VANILLA_FONT_STACK`, which
+   * draws ASCII with a 1px shadow and Unicode glyphs (Unifont) with a 0.5px
+   * shadow, so a name like "TNT矿车" gets both offsets in one string.
+   */
+  readonly fonts?: FontStack;
   /** Called for non-fatal UI problems (missing background, failed icon). */
   readonly onDiagnostic?: (diagnostic: { code: string; message: string }) => void;
 }
@@ -97,9 +104,26 @@ export function placeholderIcon(stack: ItemStack | null, options: IconOptions = 
   };
 }
 
+/**
+ * What a widget contributes to a tooltip.
+ *
+ * A stack gives the usual item tooltip; `description` is an extra line for widgets
+ * that explain themselves (the destroy slot). Keeping the description separate lets
+ * the tooltip manager keep showing it while the player carries an item — the stack
+ * tooltip would otherwise take over.
+ */
+export interface SlotTooltip {
+  /** Item to describe, or `null` for a description-only tooltip. */
+  readonly stack: ItemStack | null;
+  /** Localisation key or plain text shown under the item name. */
+  readonly description?: string;
+}
+
 /** Options accepted by the tooltip renderer. */
 export interface TooltipOptions {
   readonly locale?: Locale;
+  /** Font stack for tooltip text; defaults to the vanilla pair. */
+  readonly fonts?: FontStack;
   readonly iconFactory?: IconFactory;
   /** Extra lines appended to every tooltip, e.g. `["§7minecraft:diamond"]`. */
   readonly extraLines?: (stack: ItemStack) => TextComponent[];

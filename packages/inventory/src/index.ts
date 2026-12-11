@@ -31,6 +31,17 @@ export type {
 } from './types.ts';
 
 export { InventoryState } from './state.ts';
+export { Cursor, type CursorEventMap, type CursorOptions } from './cursor.ts';
+export {
+  Menu,
+  type MenuAction,
+  type MenuClickModifiers,
+  type MenuEventMap,
+  type MenuOptions,
+  type MenuSlot,
+  type MenuSlotKind,
+  type QuickMoveProvider,
+} from './menu.ts';
 
 export {
   armorSlots,

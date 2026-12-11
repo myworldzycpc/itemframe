@@ -51,6 +51,20 @@ export {
 } from './layout.ts';
 
 export {
+  SlotWidget,
+  ItemPickerSlotWidget,
+  DestroyItemSlotWidget,
+  type SlotWidgetOptions,
+} from './slot-widget.ts';
+
+export {
+  TooltipManager,
+  TOOLTIP_CLASS,
+} from './tooltip-manager.ts';
+
+export { CursorLayer } from './cursor-layer.ts';
+
+export {
   ScreenView,
   mergePlacements,
   type ScreenViewOptions,
@@ -109,3 +123,12 @@ export {
   type UiEnvironment,
   type WidgetDefinition,
 } from './types.ts';
+
+export {
+  VANILLA_FONT_STACK,
+  resolveFont,
+  segmentByFont,
+  type FontSegment,
+  type FontSpec,
+  type FontStack,
+} from './font.ts';

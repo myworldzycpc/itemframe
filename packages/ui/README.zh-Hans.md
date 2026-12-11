@@ -13,21 +13,42 @@ npm install @itemframe/ui @itemframe/inventory
 ## 示例
 
 ```ts
-import { ScreenView, SlotBinding, TooltipController } from '@itemframe/ui';
+import { ScreenView, SlotBinding } from '@itemframe/ui';
+import { Menu } from '@itemframe/inventory';
 
 const view = new ScreenView({
   definition,                       // 一个 ScreenDefinition（见下）
   environment: { createIcon },      // 来自 @itemframe/render
-  getStack: (slotId) => inventory.get(slotId),
+  getStack: (slotId) => menu.get(slotId),
 });
 
-const binding = new SlotBinding({ view, inventory });
+// 菜单拥有槽位语义（绑定 / 选择 / 销毁、快速移动）。
+const menu = new Menu({ slots: definition.slots.map(({ id }) => ({ id })), inventory });
+const binding = new SlotBinding({ view, menu });
 document.body.append(view.el);
 
 // 后续
 binding.dispose();
 view.dispose();
 ```
+
+## 槽位控件
+
+槽位首先是一个控件，其次才是物品栏。`SlotWidget` 拥有图标、数量标签、悬停高亮和工具提示；不依赖 DOM 的 `Menu` 决定点击的含义。两个子类覆盖原版的非容器情况：`ItemPickerSlotWidget`（假的、无限的目录物品）和 `DestroyItemSlotWidget`（空槽，自我描述）。
+
+```ts
+import { SlotWidget, ItemPickerSlotWidget, DestroyItemSlotWidget } from '@itemframe/ui';
+
+const slot = new SlotWidget({
+  id: 'main.0', x: 8, y: 8, environment,
+  tooltip: () => ({ stack: inventory.get('main.0') }),   // 每次悬停都读取
+});
+slot.setStack(inventory.get('main.0'));
+slot.setHighlight(true);
+slot.tooltip();
+```
+
+`ScreenView` 会替你构建它们，也接受 `widgetFactory`；`widgetFor(slotId)` 读回一个，`tooltipFor` 提供工具提示提供者。完整接口见 `docs/zh-Hans/ui.md` 的槽位控件一节。
 
 ## 界面即数据
 
@@ -70,20 +91,28 @@ layer.fitTo(container);
 
 ## 输入绑定
 
-`SlotBinding` 是唯一同时了解 DOM 事件和物品栏意图的地方：
+`SlotBinding` 是唯一同时了解 DOM 事件和菜单意图的地方。传给它一个 `Menu`（首选）；`inventory` 选项是便捷用法，会在该状态上构建一个“每个定义一个槽位”的普通菜单。
 
 | 输入 | 意图 |
 |---|---|
-| 左键 | `click(slot, { button: 'left' })` |
-| 右键 | `click(slot, { button: 'right' })` |
-| Shift + 左键 | `quickMove(slot)` |
-| 双击 | `click(slot, { doubleClick: true })` |
+| 左键 | `menu.click(slot, { button: 'left' })` |
+| 右键 | `menu.click(slot, { button: 'right' })` |
+| 中键 | `menu.click(slot, { middle: true })`（选择槽：一整堆） |
+| Shift + 左键 | `menu.quickMove(slot)` |
+| 双击 | `menu.click(slot, { doubleClick: true })` |
 | 按下 + 拖动 | `beginDrag` → `dragOver` → `endDrag` |
-| 在槽位上按 `1`–`9` | `swapWithHotbar(slot, n - 1)` |
-| 在槽位上按 `F` | `swapOffhand(slot)` |
-| `Q` / `Ctrl+Q` | `drop` / `dropHeld` |
+| 在槽位上按 `1`–`9` | `menu.swapWithHotbar(slot, n - 1)` |
+| 在槽位上按 `F` | `menu.swapOffhand(slot)` |
+| `Q` / `Ctrl+Q` | `menu.dropSlot` / `menu.dropCursor` |
 
-键盘处理只在界面元素获得焦点时作用于它，因此同一页面的两个物品栏不会让 `Q` 变得有歧义。
+键盘处理只在界面元素获得焦点时作用于它，因此同一页面的两个物品栏不会让 `Q` 变得有歧义。绑定层不拥有任何浮动层：它把每个槽位注册到 document 的 `TooltipManager`，并附到 `CursorLayer` 上，因此多个界面共享一个工具提示和一个手持物品。
+
+## 浮动层
+
+无论挂载多少个绑定，每个 document 只有一个手持物品层和一个工具提示元素：
+
+- `CursorLayer.for(document)` 镜像一个 `Cursor`，并做引用计数：`attach(cursor, iconFactory)` 返回一个 disposable。这消除了“每个绑定各建一个 `.if-held-layer`”导致的手持物品重复 bug。`move(x, y)` 跟随指针，`setScale(scale)` 匹配当前 GUI。
+- `TooltipManager.for(document, locale?, fonts)` 返回共享工具提示；`register(el, provider)` 返回 disposable，因此会随标签页创建/销毁的控件不会留下过期注册。提供者在每次悬停时重新读取，控件的描述行在携带物品时仍然可见（销毁槽）。
 
 ## 控件
 
@@ -101,13 +130,37 @@ layer.fitTo(container);
 
 `TooltipController` 是每个 document 一个元素，移动并重新填充它，而不是每个槽位一个：否则快速移动指针会造成 DOM 抖动，界面卸载时还会留下孤儿节点。内容顺序与原版一致：自定义名称或物品名称，然后是 id/数量、耐久、lore，最后是宿主提供的额外行。
 
-`setScale(scale)` 让工具提示匹配 GUI 的缩放（原版在 GUI 空间里绘制工具提示），`setHold(segments | null)` 在内容下方绘制分段的按住思索进度条。工具提示和手持物品都挂在 `document.body` 上、位于任何界面根之外，因此调色板同时声明在 `:root` 和 `.if-root` 上，保证它们的背景仍能绘制。
+`setScale(scale)` 让工具提示匹配 GUI 的缩放（原版在 GUI 空间里绘制工具提示），`setHold(segments | null)` 在内容下方绘制分段的按住思索进度条。`TooltipOptions.fonts` 让工具提示文字使用与界面其余部分相同的字体栈。工具提示和手持物品都挂在 `document.body` 上、位于任何界面根之外，因此调色板同时声明在 `:root` 和 `.if-root` 上，保证它们的背景仍能绘制。
 
-`SlotBinding` 用 `if-held-count` 显示手持堆叠的数量，并按有效 GUI 缩放它，悬停时调用工具提示的 `setScale`；当外层 `GuiLayer` 拥有缩放时传入 `getScale`。
+控件通过 `TooltipManager` 走工具提示（每个 document 一个共享工具提示，每个元素一个注册）；`SlotBinding` 用 `() => menu.describe(slotId)` 注册每个槽位，手持物品由 `CursorLayer` 而不是绑定层镜像，因此多个界面共享一层。外层 `GuiLayer` 拥有缩放时传入 `getScale`。
 
 ## 样式
 
 每个类都有前缀（默认 `if-`），每条规则都在 `@layer itemframe` 中，因此宿主页面无需 `!important` 就能覆盖任何东西。`setClassPrefix()` 在创建第一个元素之前修改前缀。
+
+## 字体
+
+`UiEnvironment.fonts` 为文本提供字体栈，栈中的每个字体各自携带阴影偏移——这正是混合名称看起来像原版的原因。位图 ASCII 字体每个字形像素对应一个 GUI 像素，阴影为 1px；Unifont 字形只有一半分辨率，阴影为 0.5px。`textElement()` 会按字体切分字符串并为每个片段生成一个 span，因此 "TNT矿车" 的 "TNT" 是清晰的 1px 阴影，"矿车" 则是更细的 0.5px 阴影。
+
+```ts
+import { ScreenView, type FontStack } from '@itemframe/ui';
+
+const fonts: FontStack = {
+  fonts: [
+    {
+      id: 'minecraft',
+      family: '"Minecraft", ui-monospace, monospace',
+      matches: (codePoint) => codePoint < 0x80,
+      shadow: 1,
+    },
+    { id: 'unifont', family: '"Unifont", monospace', shadow: 0.5 },
+  ],
+};
+
+new ScreenView({ definition, environment: { fonts } });
+```
+
+`fonts` 在所有地方都是可选的：省略时使用 `VANILLA_FONT_STACK`。同一个字体栈也可以传给 `textElement(component, { fonts })` / `textToFragment(component, { fonts })`；`resolveFont` / `segmentByFont` 也导出了，方便宿主自行处理切分。默认的 ASCII 字体指向 `--if-font`，阴影颜色仍是 `--if-shadow`，因此已有的主题继续生效。
 
 ## 许可
 

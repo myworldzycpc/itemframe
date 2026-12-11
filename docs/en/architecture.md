@@ -65,9 +65,12 @@ is a compile error rather than a review comment):
 - `presets` may depend on everything, but nothing may depend on `presets`;
 - `itemframe-cli` never imports a browser-only module.
 
-The one relationship that is *deliberately* not an import is
-`ui → inventory`: the UI takes an `InventoryState` instance, but uses only its
-public methods, so the packages can be tested independently.
+The one relationship worth calling out is `ui → inventory`: `@itemframe/ui`
+imports the `Menu` and `Cursor` values (and the `InventoryState` type) from
+`@itemframe/inventory`, so the input binding can route clicks without
+re-implementing the click matrix. The dependency is one-way — `inventory`
+never imports `ui` — and the renderer itself is still injected, so both packages
+can be tested without a browser or a canvas.
 
 ## 3. The four contracts
 
@@ -154,16 +157,25 @@ A third backend lives inside the same abstraction: a pure-TypeScript
 `SoftwareSurface`. It makes icon rendering possible in Node (the CLI's static
 export) and makes the renderer unit-testable without a browser.
 
-### 4.2 The inventory is a state machine, not a widget
+### 4.2 The inventory is a state machine, the menu is the interaction layer
 
-`InventoryState` owns slots and the held stack; it knows the vanilla click
-semantics, quick-move routing, dragging and hotbar swaps. It does not know what a
-div is. `@itemframe/ui` translates pointer/keyboard input into intent calls and
-paints the result.
+`InventoryState` owns slots and click semantics; `Cursor` owns the stack the
+pointer carries; `Menu` owns the slots a screen exposes, click routing
+(bound/picker/destroy) and the active quick-move provider. None of the three
+knows what a div is. `@itemframe/ui` translates pointer/keyboard input into menu
+calls and paints the result, mirroring the cursor through one document-wide layer.
 
-This split is why the click matrix can be tested exhaustively — 40+ assertions
-running in milliseconds with no browser — and why a host can drive the same
-inventory from a keyboard, a gamepad, a script, or a network message.
+Splitting the carried stack out of the container is what makes "one held item per
+scene" true even when several menus are mounted: in vanilla the carried stack is
+`Menu.getCarried()`, and per-container cursors are how a furnace overlay ends up
+with a second held item. Putting quick-move on the menu gives the same benefit for
+routing: the creative screen's policy changes with the active tab, so a mutable
+provider on the menu is the natural home — no re-installation on the shared
+inventory when screens switch.
+
+This split is why the click matrix can be tested exhaustively — hundreds of
+assertions running in milliseconds with no browser — and why a host can drive the
+same inventory from a keyboard, a gamepad, a script, or a network message.
 
 Result slots are virtual: the inventory asks an injected `InventoryResultProvider`
 for the stack, and calls `consume()` after a take. That seam is what keeps

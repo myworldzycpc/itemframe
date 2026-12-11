@@ -36,6 +36,15 @@ If a limitation blocks you, the workaround column is the intended path.
 | No experience, durability repair, anvil naming or enchanting mechanics | Those screens are layout + inventory only | Implement the mechanic in the host and write results through `set()` |
 | Touch long-press and gamepad input are not implemented | Desktop pointer + keyboard only | Feed `click()`/`quickMove()` from your own input layer |
 
+## UI presets
+
+| Limitation | Impact | Workaround / plan |
+|---|---|---|
+| The creative inventory's "saved hotbar" tab has no saved-hotbar data source | It shows the panel sheet, title and the always-visible hotbar row, but no grid of saved bars | Use `inventory` to share the live hotbar; persisted hotbar sets are host-side data |
+| The creative inventory applies picks to `menu.cursor` but does not paint a held item | No held item appears unless the host mirrors the cursor | `CursorLayer.for(document).attach(preset.menu.cursor, createIcon)`, or draw your own from `onPick` |
+| The recipe book's `onOpenFurnace` is accepted but renders no button | There is no built-in "open the furnace" affordance in the book | Provide the button/gesture in the host; the callback is retained for compatibility |
+| The recipe book's placement policy requires `inventory` + `gridSlots` when `placement: 'preset'` | Construction throws without them | Pass the crafting screen's state and its row-major grid slot ids |
+
 ## Recipes and planner
 
 | Limitation | Impact | Workaround / plan |
@@ -53,6 +62,7 @@ If a limitation blocks you, the workaround column is the intended path.
 | Only `@itemframe/assets`, `inventory`, `recipes`, `model`, `ui`, `render`, `cli`, `itemframe` are published with `source`+`dist` exports | Consuming the workspace requires Node 22.6+ or a bundler that honours the `source` condition | Build first (`npm run build`); the `import` condition then points at `dist/` |
 | The CLI writes `items`, `models`, `tags` and `creative-tabs` indexes that the bundled runtime does not read yet | Slightly larger packs than strictly necessary | They are used by planned features and are cheap to keep |
 | `itemframe-cli atlas` is not implemented | Texture atlases are not packed, so a page with many icons issues many requests | Icons can be pre-rendered with `itemframe-cli icons` instead (see [cli.md](cli.md)) |
+| `--include-id` matches file names, not dependencies | A model that references an aliased texture or a shared `lang/*.json` does not pull it in | Add an `--include-path` for the shared files (see [cli.md](cli.md)) |
 | No WebGL backend | Very large icon grids are CPU-rasterised | The CSS 3D backend offloads compositing to the browser |
 
 ## Deliberately out of scope

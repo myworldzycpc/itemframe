@@ -65,7 +65,9 @@ factories: `playerInventoryScreen()`, `craftingTableScreen()`,
 
 `createScreenModel(definition, options)` is the DOM-free half: it builds the
 `InventoryState` (and `FurnaceSimulation` where applicable) from a definition.
-`createScreenPreset(definition, options)` adds `ScreenView` and `SlotBinding`:
+`createScreenPreset(definition, options)` adds the interaction layer: a
+`ScreenView`, a `Menu` over the inventory (or `options.menu`), and a
+`SlotBinding`:
 
 ```ts
 import { craftingTableScreen, createScreenPreset } from '@itemframe/presets';
@@ -89,9 +91,28 @@ preset.dispose();                  // disposes binding, view and owned inventory
 | `limits` | `StackLimitResolver` for a freshly built inventory |
 | `recipeIndex` | recipe data for crafting results and furnace smelting |
 | `fuel` / `smelt` / `furnaceStackLimit` / `fuelResidue` | override furnace lookups, output limit and fuel containers |
-| `environment` | `UiEnvironment` (document, icon factory, URL resolver, locale, scale) |
+| `environment` | `UiEnvironment` (document, icon factory, URL resolver, locale, scale, fonts) |
 | `getScale` | effective GUI scale for the floating layers; forwarded to the `SlotBinding` when a `GuiLayer` scales the screen |
+| `menu` | use this `Menu` for the binding instead of the default plain one |
+| `onToggleRecipeBook` | show the vanilla recipe-book toggle at the container's top-left and call this when pressed |
 | `onInteraction` | called after every user interaction with `{ slotId?, kind }` |
+
+The `menu` option is the seam for screens whose slots are not all bound to the
+container: pass a `Menu` with `picker`/`destroy` slots (see
+[inventory.md](inventory.md#menus-slots-pickers-and-the-destroy-slot)) and the
+preset binds it verbatim, including its quick-move provider. Without `menu`, the
+preset builds a plain one-slot-per-definition menu over `model.inventory`, whose
+quick-move provider delegates to `inventory.quickMove`. The view still reads
+`model.inventory.get` for slot stacks, so a custom menu's picker slots are
+interactive but not painted by the preset — give the view a `widgetFactory` /
+refresh them from the host, or use the standalone panels
+(`createCreativeInventoryPreset`) for catalogue screens.
+
+`onToggleRecipeBook` is deliberately opt-in: a crafting table without a linked
+recipe book should not show a dead button. The button is the vanilla 20×18 sprite
+at `(5, 5)` in the authored grid, swaps to `recipe_book/button_highlighted` on
+hover, and `preset.setRecipeBookOpen(open)` flips `aria-pressed` and nudges it one
+pixel down while the book is open.
 
 A screen is "engine-backed" when `readCraftingGrid(definition)` or
 `readFurnaceIo(definition)` finds a grid/slots. An engine-backed screen **may
@@ -103,20 +124,31 @@ screen also accepts a borrowed inventory, but only uses its stacks.
 
 Two consequences of borrowing are easy to miss:
 
-- **Shift-click routing is the host's job.** The borrowed state keeps its own
-  `quickMove` rules; the screen's rules are not applied automatically. Call
-  `inventory.setQuickMoveRules(preset.quickMoveRules)` when this screen becomes
-  the active container.
+- **Shift-click routing follows the active menu.** The borrowed state keeps its
+  own `quickMove` rules, used by the default menu; a screen created with a custom
+  `menu` uses that menu's provider. A host that shares one inventory between
+  screens either swaps the state's rules (`inventory.setQuickMoveRules(...)`) or —
+  preferably — gives each screen its own `Menu` and makes the active menu the
+  active rule. Quick-move rules are no longer screen state that has to be
+  re-installed on the inventory.
 - **The provider is installed, not pushed.** Opening a second engine screen over
   the same state replaces the first one's provider. Restore it on close with
   `inventory.setResultProvider(preset.resultProvider)`.
 
-Both are exposed on every `ScreenPreset` (and `ScreenModel`):
+Both routing and the provider are exposed on every preset:
 
 | Member | Meaning |
 |---|---|
+| `view` | the rendered `ScreenView` |
+| `binding` | the `SlotBinding` wiring pointer/keyboard input to `menu` |
+| `menu` | the `Menu` the binding drives (custom via `options.menu`, else a default one) |
+| `setRecipeBookOpen(open)` | reflect the linked book's open state on the toggle button (no-op without `onToggleRecipeBook`) |
 | `quickMoveRules` | normalised, frozen copy of `definition.quickMove` (`[]` when none) |
 | `resultProvider` | the provider this screen installed, or `undefined` for a static screen |
+
+`createScreenModel` (the DOM-free half) exposes `definition`, `inventory`,
+`furnace`, `quickMoveRules`, `resultProvider`, `tick` and `dispose`; it has no
+`menu`, because menus are the interaction layer.
 
 `tick(ticks)` advances furnaces, syncs input/fuel stacks back into the inventory
 and returns `true` when something visible changed; the preset then refreshes the
@@ -145,8 +177,8 @@ const inventory = createSharedInventory([craftingTableScreen(), furnaceScreen('f
 const crafting = createCraftingTablePreset({ inventory, recipeIndex });
 const furnace = createFurnacePreset('furnace', { inventory, recipeIndex });
 
-// Activate the furnace overlay: the active container decides shift-click routing
-// and which screen's result provider is installed on the shared state.
+// Activate the furnace overlay: the active menu decides shift-click routing, and
+// the active screen's result provider is installed on the shared state.
 inventory.setQuickMoveRules(furnace.quickMoveRules);
 inventory.setResultProvider(furnace.resultProvider);
 
@@ -155,12 +187,22 @@ inventory.setQuickMoveRules(crafting.quickMoveRules);
 inventory.setResultProvider(crafting.resultProvider);
 ```
 
+The shared state owns **one cursor**, so the player carries exactly one stack
+while any number of screens are mounted. Both presets bind to it
+(`menu.cursor === inventory.cursor`) and the document's `CursorLayer` mirrors it
+once; opening an overlay never produces a second held item. Quick-move is
+different: the shared state keeps one *rule set*, and it belongs to whichever
+`Menu` is active. The snippet above switches the state's own rules, which the
+default menu delegates to; a host that builds a `Menu` per screen and passes it
+via `options.menu` swaps the active menu instead — no rule re-installation.
+
 Options: `items` (initial contents), `limits`, `hotbar` (slot ids; default is
 the union of the definitions' hotbar slots), `offhand` (default: the first
 definition that declares one). Duplicate slot ids keep their first occurrence's
 container/role. The shared state is built with no quick-move rules and no result
 provider: the host installs them per active screen, as above. See
-[inventory.md](inventory.md) for `setQuickMoveRules` and `setResultProvider`.
+[inventory.md](inventory.md) for `setQuickMoveRules`, `setResultProvider` and the
+`Cursor`/`Menu` model.
 
 ## Crafting result provider
 
@@ -385,8 +427,10 @@ ids or construction throws.
 `ScreenModel.dispose()` disposes an inventory it created and leaves a
 host-supplied one alone; a result provider installed on a borrowed inventory
 stays installed, so restore the previous screen's provider before dropping the
-preset. `ScreenPreset.dispose()` disposes binding, view and model in that order.
-`CreativeInventoryModel`, `RecipeBookModel` and `CalculatorModel` have
-`dispose()` for their emitters; every model throws after disposal instead of
-silently no-oping. The DOM presets (`createCreativeInventoryPreset`,
-`createRecipeBookPreset`) also dispose their icons, timers and nested models.
+preset. `ScreenPreset.dispose()` disposes the binding, the view and the model, in
+that order; the preset never disposes `preset.menu`, because a host may pass one
+in with `options.menu` and keep using it. `CreativeInventoryModel`,
+`RecipeBookModel` and `CalculatorModel` have `dispose()` for their emitters; every
+model throws after disposal instead of silently no-oping. The DOM presets
+(`createCreativeInventoryPreset`, `createRecipeBookPreset`) also dispose their
+icons, tooltips, timers, nested models and — for the creative menu — its `Menu`.

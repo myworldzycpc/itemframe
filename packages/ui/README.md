@@ -16,21 +16,48 @@ npm install @itemframe/ui @itemframe/inventory
 ## Example
 
 ```ts
-import { ScreenView, SlotBinding, TooltipController } from '@itemframe/ui';
+import { ScreenView, SlotBinding } from '@itemframe/ui';
+import { Menu } from '@itemframe/inventory';
 
 const view = new ScreenView({
   definition,                       // a ScreenDefinition (see below)
   environment: { createIcon },      // from @itemframe/render
-  getStack: (slotId) => inventory.get(slotId),
+  getStack: (slotId) => menu.get(slotId),
 });
 
-const binding = new SlotBinding({ view, inventory });
+// The menu owns the slot semantics (bound / picker / destroy, quick-move).
+const menu = new Menu({ slots: definition.slots.map(({ id }) => ({ id })), inventory });
+const binding = new SlotBinding({ view, menu });
 document.body.append(view.el);
 
 // later
 binding.dispose();
 view.dispose();
 ```
+
+## Slot widgets
+
+A slot is a widget before it is an inventory. `SlotWidget` owns the icon, the count
+label, the hover highlight and the tooltip; the DOM-free `Menu` decides what a
+click means. Two subclasses cover the vanilla non-container cases:
+`ItemPickerSlotWidget` (a fake, infinite catalogue item) and
+`DestroyItemSlotWidget` (empty, self-describing).
+
+```ts
+import { SlotWidget, ItemPickerSlotWidget, DestroyItemSlotWidget } from '@itemframe/ui';
+
+const slot = new SlotWidget({
+  id: 'main.0', x: 8, y: 8, environment,
+  tooltip: () => ({ stack: inventory.get('main.0') }),   // read on every hover
+});
+slot.setStack(inventory.get('main.0'));
+slot.setHighlight(true);
+slot.tooltip();
+```
+
+`ScreenView` builds these for you, or takes a `widgetFactory`; its
+`widgetFor(slotId)` reads one back, and `tooltipFor` provides the tooltip
+provider. See the slots section of `docs/en/ui.md` for the full surface.
 
 ## A screen is data
 
@@ -85,22 +112,41 @@ cropped, which is how vanilla draws these.
 
 ## Input binding
 
-`SlotBinding` is the only place that knows both about DOM events and inventory
-intents:
+`SlotBinding` is the only place that knows both about DOM events and menu intents.
+Pass it a `Menu` (preferred); the `inventory` option is a convenience that builds a
+plain one-slot-per-definition menu over the state.
 
 | Input | Intent |
 |---|---|
-| left click | `click(slot, { button: 'left' })` |
-| right click | `click(slot, { button: 'right' })` |
-| shift + left | `quickMove(slot)` |
-| double click | `click(slot, { doubleClick: true })` |
+| left click | `menu.click(slot, { button: 'left' })` |
+| right click | `menu.click(slot, { button: 'right' })` |
+| middle click | `menu.click(slot, { middle: true })` (picker: a full stack) |
+| shift + left | `menu.quickMove(slot)` |
+| double click | `menu.click(slot, { doubleClick: true })` |
 | press + drag | `beginDrag` → `dragOver` → `endDrag` |
-| `1`–`9` over a slot | `swapWithHotbar(slot, n - 1)` |
-| `F` over a slot | `swapOffhand(slot)` |
-| `Q` / `Ctrl+Q` | `drop` / `dropHeld` |
+| `1`–`9` over a slot | `menu.swapWithHotbar(slot, n - 1)` |
+| `F` over a slot | `menu.swapOffhand(slot)` |
+| `Q` / `Ctrl+Q` | `menu.dropSlot` / `menu.dropCursor` |
 
 Keyboard handling is scoped to the screen element while it is focused, so two
-inventories on one page do not make `Q` ambiguous.
+inventories on one page do not make `Q` ambiguous. The binding owns no floating
+layers: it registers each slot with the document's `TooltipManager` and attaches
+to the `CursorLayer`, so several screens share one tooltip and one held item.
+
+## Floating layers
+
+There is exactly one held-item layer and one tooltip element per document, no
+matter how many bindings are mounted:
+
+- `CursorLayer.for(document)` mirrors a `Cursor` and is ref-counted:
+  `attach(cursor, iconFactory)` returns a disposable. This removes the
+  duplicate-held-item bug where each binding created its own `.if-held-layer`.
+  `move(x, y)` follows the pointer and `setScale(scale)` matches the active GUI.
+- `TooltipManager.for(document, locale?, fonts)` returns the shared tooltip;
+  `register(el, provider)` returns a disposable so widgets that come and go (tabs)
+  do not leave stale registrations. Providers are re-read on every hover, and a
+  widget's description line stays visible while an item is carried (the destroy
+  slot).
 
 ## Widgets
 
@@ -123,19 +169,56 @@ then id/count, durability, lore, then host-provided extra lines.
 
 `setScale(scale)` matches the tooltip to the GUI's scale (vanilla draws tooltips
 in GUI space), and `setHold(segments | null)` paints the segmented hold-to-ponder
-bar under the content. Both the tooltip and the held item are appended to
+bar under the content. `TooltipOptions.fonts` gives tooltip text the same font
+stack as the rest of the UI. Both the tooltip and the held item are appended to
 `document.body`, outside any screen root, so the palette is declared on `:root`
 as well as `.if-root` to keep their backgrounds painted.
 
-`SlotBinding` shows the held stack with its count in `if-held-count` and scales
-it with the effective GUI scale, and calls the tooltip's `setScale` on hover; pass
-`getScale` when an outer `GuiLayer` owns the scale.
+Widgets go through `TooltipManager` (one shared tooltip per document, one
+registration per element); `SlotBinding` registers every slot with
+`() => menu.describe(slotId)`, and the held item is mirrored by `CursorLayer`
+rather than by the binding, so several screens share one layer. Pass `getScale`
+when an outer `GuiLayer` owns the scale.
 
 ## Styling
 
 Every class is prefixed (`if-` by default) and every rule lives in
 `@layer itemframe`, so a host page can override anything without `!important`.
 `setClassPrefix()` changes the prefix before the first element is created.
+
+## Fonts
+
+`UiEnvironment.fonts` gives text a font stack, and each entry in the stack
+carries its own shadow offset — the reason a mixed name looks vanilla. The
+bitmap ASCII face draws at one GUI pixel per glyph pixel and gets a 1px shadow;
+Unifont glyphs are half that resolution, so they get 0.5px. `textElement()`
+splits a string at font boundaries and emits one span per segment, so "TNT矿车"
+shows a crisp shadow on "TNT" and a thinner one on "矿车".
+
+```ts
+import { ScreenView, type FontStack } from '@itemframe/ui';
+
+const fonts: FontStack = {
+  fonts: [
+    {
+      id: 'minecraft',
+      family: '"Minecraft", ui-monospace, monospace',
+      matches: (codePoint) => codePoint < 0x80,
+      shadow: 1,
+    },
+    { id: 'unifont', family: '"Unifont", monospace', shadow: 0.5 },
+  ],
+};
+
+new ScreenView({ definition, environment: { fonts } });
+```
+
+`fonts` is optional everywhere: omitting it uses `VANILLA_FONT_STACK`. The same
+stack can be passed to `textElement(component, { fonts })` and
+`textToFragment(component, { fonts })`, and `resolveFont` / `segmentByFont` are
+exported for hosts that need the segmentation themselves. The default ASCII spec
+points at `--if-font` and the shadow colour stays `--if-shadow`, so existing
+themes keep working.
 
 ## Licence
 

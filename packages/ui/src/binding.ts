@@ -1,51 +1,54 @@
 /**
  * Input binding.
  *
- * This is the only place in the library that knows both about DOM events and
- * about inventory intents — which is exactly why it is its own module. The
- * conversion rules:
+ * The only module that knows both about DOM events and about menu intents — which is
+ * why it is its own module. It owns no semantics: every click is handed to a
+ * {@link Menu}, which decides what it means for a bound slot, a picker slot or the
+ * destroy slot.
+ *
+ * The conversion rules:
  *
  * | input                          | intent                                  |
  * |--------------------------------|-----------------------------------------|
- * | left click                     | `click(slot, { button: 'left' })`       |
- * | right click                    | `click(slot, { button: 'right' })`      |
- * | shift + left click             | `quickMove(slot)`                       |
- * | double click                   | `click(slot, { doubleClick: true })`    |
- * | press + drag across slots      | `beginDrag` / `dragOver` / `endDrag`    |
- * | 1–9 over a slot                | `swapWithHotbar(slot, n - 1)`           |
- * | F over a slot                  | `swapOffhand(slot)`                     |
- * | Q over a slot / Q with item    | `drop(slot, false)` / `dropHeld(false)` |
- * | ctrl + Q                       | drop the whole stack                    |
+ * | left click                     | `menu.click(slot, { button: 'left' })`  |
+ * | right click                    | `menu.click(slot, { button: 'right' })` |
+ * | middle click                   | `menu.click(slot, { middle: true })`    |
+ * | shift + left click             | `menu.quickMove(slot)`                  |
+ * | double click                   | `menu.click(slot, { doubleClick: true })` |
+ * | press + drag across slots      | `menu.beginDrag` / `dragOver` / `endDrag` |
+ * | 1–9 over a slot                | `menu.swapWithHotbar(slot, n - 1)`      |
+ * | F over a slot                  | `menu.swapOffhand(slot)`                |
+ * | Q over a slot / Q with item    | `menu.dropSlot` / `menu.dropCursor`     |
  *
- * Keyboard handling is scoped to the screen element while it has focus, so
- * embedding two inventories on one page does not make `Q` ambiguous.
+ * Floating layers (tooltip, held item) are document-wide singletons; creating them
+ * per binding is what used to leave two held items on screen after opening and
+ * closing an overlay.
  */
 
 import type { ItemStack } from '@itemframe/core';
 import { toDisposable, type Disposable } from '@itemframe/core';
-import type { InventoryState, PointerButton } from '@itemframe/inventory';
-import { cls, h } from './dom.ts';
+import type { InventoryState } from '@itemframe/inventory';
+import { Menu, type MenuOptions } from '@itemframe/inventory';
+import { cls } from './dom.ts';
+import { CursorLayer } from './cursor-layer.ts';
 import type { ScreenView } from './screen.ts';
-import { TooltipController } from './tooltip.ts';
+import { TooltipManager } from './tooltip-manager.ts';
 import type { IconHandle } from './types.ts';
 
 /** Options for {@link SlotBinding}. */
 export interface SlotBindingOptions {
   readonly view: ScreenView;
-  readonly inventory: InventoryState;
-  /** Shows item tooltips on hover. Created internally when omitted. */
-  readonly tooltip?: TooltipController;
+  /** The menu this screen drives. Preferred over `inventory`. */
+  readonly menu?: Menu;
+  /** Convenience: build a plain menu over this inventory. */
+  readonly inventory?: InventoryState;
   /** Enable keyboard shortcuts. Defaults to `true`. */
   readonly keyboard?: boolean;
-  /** Called after any user-initiated change, e.g. to play a click sound. */
+  /** Called after any user action, e.g. to play a click sound. */
   readonly onInteraction?: (detail: { slotId?: string; kind: string }) => void;
   /**
    * Effective GUI scale, if the screen is scaled by an outer layer rather than by
    * the view itself.
-   *
-   * The held item and the tooltip are viewport-fixed, so they have to be told the
-   * scale explicitly; when a `GuiLayer` scales several screens as one unit the
-   * view's own `currentScale` stays at 1 and would leave both far too small.
    */
   readonly getScale?: () => number;
 }
@@ -54,24 +57,23 @@ export interface SlotBindingOptions {
 const DOUBLE_CLICK_MS = 320;
 
 /**
- * Wires pointer and keyboard input on a {@link ScreenView} to an
- * {@link InventoryState}, and keeps the rendered stack in sync.
+ * Wires pointer and keyboard input on a {@link ScreenView} to a {@link Menu}, and
+ * keeps the rendered slots, the held item and the tooltip in sync.
  */
 export class SlotBinding implements Disposable {
+  /** The menu this binding drives. */
+  readonly menu: Menu;
   private readonly view: ScreenView;
-  private readonly inventory: InventoryState;
-  private readonly tooltip: TooltipController;
-  private readonly ownedTooltip: boolean;
+  private readonly getScaleOption: () => number;
+  private readonly tooltips: TooltipManager;
+  private readonly tooltipRegistrations: Disposable[] = [];
+  private readonly cursorLayer: CursorLayer;
+  private readonly cursorAttachment: Disposable;
   private readonly disposables: Disposable[] = [];
   private readonly listeners: (() => void)[] = [];
 
-  private heldIcon: IconHandle | null = null;
-  private heldEl: HTMLElement | null = null;
-  private heldCountEl: HTMLElement | null = null;
-  private lastPointer: { x: number; y: number } | null = null;
-  private readonly getScaleOption: () => number;
   private dragging = false;
-  private dragButton: PointerButton = 'left';
+  private dragButton: 'left' | 'right' = 'left';
   private lastClickSlot: string | null = null;
   private lastClickTime = 0;
   private hoverSlot: string | null = null;
@@ -79,50 +81,68 @@ export class SlotBinding implements Disposable {
 
   constructor(options: SlotBindingOptions) {
     this.view = options.view;
-    this.inventory = options.inventory;
     this.getScaleOption = options.getScale ?? (() => this.view.currentScale);
-    this.ownedTooltip = !options.tooltip;
-    this.tooltip = options.tooltip ?? new TooltipController({ locale: this.view.environmentRef.locale });
+    this.menu = options.menu ?? menuOverInventory(options.inventory, options.view);
+
+    const doc = this.view.environmentRef.document ?? document;
+    this.tooltips = TooltipManager.for(
+      doc,
+      this.view.environmentRef.locale,
+      this.view.environmentRef.fonts,
+    );
+    this.cursorLayer = CursorLayer.for(doc);
+    this.cursorAttachment = this.cursorLayer.attach(
+      this.menu.cursor,
+      this.view.environmentRef.createIcon,
+    );
+
+    for (const [slotId, el] of this.view.slotElements) {
+      this.tooltipRegistrations.push(this.tooltips.register(el, () => this.menu.describe(slotId)));
+    }
 
     this.bindPointer(options);
     if (options.keyboard !== false) this.bindKeyboard(options);
-    this.bindInventory(options);
+    this.bindState(options);
 
     this.view.refresh();
-    this.updateHeld();
   }
 
-  /** Remove every listener and the floating held-item layer. */
+  /** Remove every listener and detach from the shared floating layers. */
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     for (const off of this.listeners) off();
     this.listeners.length = 0;
+    for (const registration of this.tooltipRegistrations) registration.dispose();
+    this.tooltipRegistrations.length = 0;
+    this.tooltips.hide();
     for (const disposable of this.disposables) disposable.dispose();
     this.disposables.length = 0;
-    this.heldIcon?.dispose();
-    this.heldEl?.remove();
-    this.heldEl = null;
-    if (this.ownedTooltip) this.tooltip.dispose();
+    this.cursorAttachment.dispose();
   }
 
   // ------------------------------------------------------------- pointer
+
+  private scale(): number {
+    const scale = this.getScaleOption();
+    return Number.isFinite(scale) && scale > 0 ? scale : 1;
+  }
 
   private bindPointer(options: SlotBindingOptions): void {
     const el = this.view.el;
 
     const onPointerDown = (event: PointerEvent) => {
-      if (event.button !== 0 && event.button !== 2) return;
+      if (event.button !== 0 && event.button !== 1 && event.button !== 2) return;
       const slotId = this.view.slotFromEvent(event);
       if (!slotId) return;
       event.preventDefault();
       el.focus({ preventScroll: true });
 
-      const button: PointerButton = event.button === 2 ? 'right' : 'left';
+      const button: 'left' | 'right' = event.button === 2 ? 'right' : 'left';
+      const middle = event.button === 1;
 
       if (event.shiftKey && button === 'left') {
-        this.inventory.quickMove(slotId);
-        options.onInteraction?.({ slotId, kind: 'quick-move' });
+        this.menu.quickMove(slotId);
         this.afterChange();
         return;
       }
@@ -132,20 +152,16 @@ export class SlotBinding implements Disposable {
       this.lastClickSlot = isDouble ? null : slotId;
       this.lastClickTime = now;
 
-      if (isDouble) {
-        this.inventory.click(slotId, { button, doubleClick: true });
-        options.onInteraction?.({ slotId, kind: 'collect' });
-      } else {
-        // Register the start of a possible drag; a click resolves it if the
-        // pointer never leaves the slot.
-        this.inventory.beginDrag(button);
-        this.dragging = true;
-        this.dragButton = button;
-        this.inventory.click(slotId, { button });
-        options.onInteraction?.({ slotId, kind: 'click' });
-      }
+      this.menu.beginDrag(button);
+      this.dragging = true;
+      this.dragButton = button;
+      this.menu.click(slotId, {
+        button,
+        ...(middle ? { middle: true } : {}),
+        ...(isDouble && !middle ? { doubleClick: true } : {}),
+      });
       this.afterChange();
-      this.updateHeldPointer(event);
+      this.cursorLayer.move(event.clientX, event.clientY);
     };
 
     const onPointerOver = (event: PointerEvent) => {
@@ -154,7 +170,7 @@ export class SlotBinding implements Disposable {
       this.hoverSlot = slotId;
       this.view.setHighlight(slotId);
       if (slotId && this.dragging) {
-        this.inventory.dragOver(slotId);
+        this.menu.dragOver(slotId);
         this.afterChange();
       }
     };
@@ -162,27 +178,19 @@ export class SlotBinding implements Disposable {
     const onPointerLeave = () => {
       this.hoverSlot = null;
       this.view.setHighlight(null);
+      this.tooltips.hide();
     };
 
     const onPointerUp = () => {
-      if (this.dragging) {
-        this.dragging = false;
-        this.inventory.endDrag();
-        this.afterChange();
-      }
+      if (!this.dragging) return;
+      this.dragging = false;
+      this.menu.endDrag();
+      this.afterChange();
     };
 
     const onPointerMove = (event: PointerEvent) => {
-      this.updateHeldPointer(event);
-      if (this.hoverSlot) {
-        const stack = this.inventory.get(this.hoverSlot);
-        if (stack) {
-          this.tooltip.setScale(this.scale());
-          this.tooltip.show(stack, { x: event.clientX, y: event.clientY });
-        } else if (this.tooltip.isVisible) this.tooltip.hide();
-      } else if (this.tooltip.isVisible) {
-        this.tooltip.hide();
-      }
+      this.cursorLayer.setScale(this.scale());
+      this.cursorLayer.move(event.clientX, event.clientY);
     };
 
     const onContextMenu = (event: Event) => event.preventDefault();
@@ -218,8 +226,7 @@ export class SlotBinding implements Disposable {
       if (/^[1-9]$/.test(key)) {
         if (!slotId) return;
         event.preventDefault();
-        this.inventory.swapWithHotbar(slotId, Number(key) - 1);
-        options.onInteraction?.({ slotId, kind: 'swap-hotbar' });
+        this.menu.swapWithHotbar(slotId, Number(key) - 1);
         this.afterChange();
         return;
       }
@@ -228,25 +235,17 @@ export class SlotBinding implements Disposable {
         case 'f':
           if (!slotId) return;
           event.preventDefault();
-          this.inventory.swapOffhand(slotId);
-          options.onInteraction?.({ slotId, kind: 'swap-offhand' });
+          this.menu.swapOffhand(slotId);
           this.afterChange();
           return;
         case 'q':
           event.preventDefault();
-          if (ctrl) {
-            if (slotId) this.inventory.drop(slotId, true);
-            else this.inventory.dropHeld(true);
-          } else if (slotId) {
-            this.inventory.drop(slotId, false);
-          } else {
-            this.inventory.dropHeld(false);
-          }
-          options.onInteraction?.({ slotId: slotId ?? undefined, kind: 'drop' });
+          if (slotId) this.menu.dropSlot(slotId, ctrl);
+          else this.menu.dropCursor(ctrl);
           this.afterChange();
           return;
         case 'escape':
-          this.tooltip.hide();
+          this.tooltips.hide();
           return;
         default:
       }
@@ -256,104 +255,50 @@ export class SlotBinding implements Disposable {
     this.listeners.push(() => el.removeEventListener('keydown', onKeyDown));
   }
 
-  // ----------------------------------------------------------- inventory
+  // --------------------------------------------------------------- state
 
-  private bindInventory(options: SlotBindingOptions): void {
-    const events = this.inventory.events;
+  private bindState(options: SlotBindingOptions): void {
+    // Action events are the single place hosts hang sounds on: slot changes do not
+    // play anything by default, user actions do.
     this.disposables.push(
-      events.on('slot:change', ({ slotId, stack }) => this.view.setStack(slotId, stack)),
-      events.on('held:change', () => this.updateHeld()),
-      events.on('changed', () => {
-        // The result slot is virtual; a craft can change inputs without a
-        // per-slot event reaching this view, so re-read everything cheaply.
-        this.view.refresh();
-        this.updateHeld();
-        options.onInteraction?.({ kind: 'changed' });
+      this.menu.events.on('action', (action) => {
+        options.onInteraction?.({
+          ...(action.slotId !== undefined ? { slotId: action.slotId } : {}),
+          kind: action.kind,
+        });
       }),
     );
-  }
 
-  // -------------------------------------------------------------- held
-
-  /** Effective GUI scale, taking an outer layout layer into account. */
-  private scale(): number {
-    const scale = this.getScaleOption();
-    return Number.isFinite(scale) && scale > 0 ? scale : 1;
-  }
-
-  private updateHeldPointer(event: PointerEvent): void {
-    this.lastPointer = { x: event.clientX, y: event.clientY };
-    this.positionHeld();
-  }
-
-  private positionHeld(): void {
-    const el = this.heldEl;
-    const pointer = this.lastPointer;
-    if (!el || !pointer) return;
-    const scale = this.scale();
-    // Scale first, then translate in viewport pixels: the icon keeps its authored
-    // 16px box and the whole layer grows, so it matches the slot it came from.
-    el.style.transform =
-      `translate(${pointer.x - 8 * scale}px, ${pointer.y - 8 * scale}px)` +
-      (scale === 1 ? '' : ` scale(${scale})`);
-  }
-
-  private updateHeld(): void {
-    const held: ItemStack | null = this.inventory.held;
-    if (!held) {
-      this.heldIcon?.dispose();
-      this.heldIcon = null;
-      this.heldEl?.remove();
-      this.heldEl = null;
-      this.heldCountEl = null;
-      return;
-    }
-    if (!this.heldEl) {
-      // `if-root` so the layer inherits the palette outside any screen root.
-      this.heldEl = h('div', { className: `${cls('root')} ${cls('held-layer')}` });
-      document.body.append(this.heldEl);
-      const factory =
-        this.view.environmentRef.createIcon ?? ((stack, opts) => placeholderStack(stack, opts));
-      this.heldIcon = factory(held, { size: 16, className: cls('slot-icon') });
-      this.heldEl.append(this.heldIcon.el);
-      this.heldCountEl = h('div', { className: cls('held-count') });
-      this.heldEl.append(this.heldCountEl);
-    } else {
-      this.heldIcon?.setStack(held);
-    }
-    if (this.heldCountEl) {
-      // Vanilla hides "1"; showing it on a drag cursor looks wrong.
-      const label = held.count > 1 ? String(held.count) : '';
-      this.heldCountEl.textContent = label;
-      this.heldCountEl.style.display = label ? '' : 'none';
-    }
-    this.positionHeld();
+    const inventory = this.menu.inventory;
+    if (!inventory) return;
+    this.disposables.push(
+      inventory.events.on('slot:change', ({ slotId, stack }) => this.view.setStack(slotId, stack)),
+      inventory.events.on('changed', () => this.view.refresh()),
+    );
   }
 
   private afterChange(): void {
     this.view.refresh();
-    this.updateHeld();
+    this.cursorLayer.setScale(this.scale());
   }
 }
 
-function placeholderStack(
-  stack: ItemStack | null,
-  options?: { size?: number },
-): IconHandle {
-  const size = options?.size ?? 16;
-  const el = h('div', {
-    className: cls('slot-icon'),
-    style: { width: `${size}px`, height: `${size}px`, background: '#444', opacity: '0.8' },
-  });
-  return {
-    el,
-    setStack: (value) => {
-      el.title = value?.id ?? '';
-    },
-    setSize: () => {},
-    animated: false,
-    dispose: () => el.remove(),
+/** Build a plain one-slot-per-definition menu when the host did not supply one. */
+function menuOverInventory(inventory: InventoryState | undefined, view: ScreenView): Menu {
+  if (!inventory) {
+    throw new Error(
+      'SlotBinding needs a `menu` or an `inventory`: a screen without slots has nothing to bind.',
+    );
+  }
+  const options: MenuOptions = {
+    slots: view.definition.slots.map((slot) => ({
+      id: slot.id,
+      ...(slot.role !== undefined ? { role: slot.role } : {}),
+      ...(slot.readOnly ? { readOnly: true } : {}),
+    })),
+    inventory,
   };
+  return new Menu(options);
 }
 
 /** Create a binding and return it together with a disposable handle. */
@@ -364,3 +309,11 @@ export function bindSlots(options: SlotBindingOptions): {
   const binding = new SlotBinding(options);
   return { binding, dispose: toDisposable(() => binding.dispose()) };
 }
+
+/** Placeholder icon used when the environment has no renderer. */
+export function placeholderStackIcon(): IconHandle | null {
+  return null;
+}
+
+/** Kept for source compatibility with hosts that typed against the old export. */
+export type { ItemStack };

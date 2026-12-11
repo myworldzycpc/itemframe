@@ -32,9 +32,45 @@
  * 79a6341 did to the original, which appended `if (tab.key == 'op_blocks')
  * continue;` to the tab layout pass.
  *
- * Unlike the original, the preset never touches the player's inventory, the held
- * item or a global `window` object: taking an item is reported to `onPick`, and
- * the catalogue is infinite (the model's item list is never consumed).
+ * ## Interaction model
+ *
+ * The catalogue slots are *widgets not bound to a container*: a picker slot shows
+ * a fake stack that can be taken forever. The hotbar row and the survival-inventory
+ * tab are the opposite — they are bound to the player inventory and move real
+ * stacks. Both kinds route through a `Menu` from `@itemframe/inventory`, which is
+ * the only place the mouse rules live (screens never contain click logic), and
+ * every slot element registers its tooltip with the document-wide
+ * `TooltipManager`. The widget layer (`@itemframe/ui`) only paints.
+ *
+ * Catalogue picker click matrix, exactly as vanilla implements it:
+ *
+ * | cursor           | button / modifier        | result                          |
+ * |------------------|--------------------------|---------------------------------|
+ * | empty            | left / right click       | take one item                   |
+ * | empty            | middle click / shift     | take a full stack (no quick move)|
+ * | same item        | left click               | add one item to the cursor      |
+ * | same item        | right click              | destroy one from the cursor     |
+ * | different item   | left click               | destroy the whole cursor stack  |
+ * | different item   | right click              | destroy one from the cursor     |
+ * | any cursor       | number key 1–9           | overwrite that hotbar slot with |
+ * |                  |                          | a full stack of the picker item |
+ *
+ * Destroy slot: throws away whatever the cursor carries.
+ *
+ * Shift-click ("quick move") is tab dependent, which is why `Menu.setQuickMove`
+ * exists and is refreshed whenever the active tab changes:
+ *
+ * | active tab          | quick-moved slot | result                                 |
+ * |---------------------|------------------|----------------------------------------|
+ * | survival inventory  | hotbar item      | moved into the main inventory          |
+ * | survival inventory  | main item        | moved into the hotbar                  |
+ * | every other tab     | hotbar / main    | destroyed (creative has no inventory)  |
+ * | every tab           | catalogue picker | full stack onto the cursor, no routing |
+ *
+ * Unlike the original, the preset never touches a global `window` object: taking
+ * an item lands on the shared `Cursor` (or the host inventory's cursor), the
+ * catalogue is infinite (the model's item list is never consumed), and the same
+ * stack is still reported through `onPick` for hosts that mirror the cursor.
  */
 
 import {
@@ -42,11 +78,24 @@ import {
   getDeclaredMaxStackSize,
   humanizePath,
   idPath,
+  sameItem,
   type ItemStack,
   type TextComponent,
 } from '@itemframe/core';
 import {
+  InventoryState,
+  Menu,
+  type MenuSlot,
+  type QuickMoveProvider,
+  type SlotDefinition,
+} from '@itemframe/inventory';
+import {
+  DestroyItemSlotWidget,
+  ItemPickerSlotWidget,
+  SlotWidget,
+  TooltipManager,
   cls,
+  ensureStyles,
   h,
   placeholderIcon,
   plainTextOf,
@@ -265,6 +314,32 @@ const FALLBACK_DESTROY = '销毁物品';
 const FALLBACK_PREVIOUS_PAGE = '上一页';
 const FALLBACK_NEXT_PAGE = '下一页';
 
+/**
+ * Slot-id namespaces.
+ *
+ * The catalogue pickers use `grid.N`, the bound player slots reuse the vanilla
+ * `main.N` / `hotbar.N` ids produced by `@itemframe/inventory`'s layout helpers,
+ * and the destroy slot has one stable id. Keeping the bound ids standard is what
+ * lets a host pass its own `InventoryState` and have the preset drive it.
+ */
+const GRID_SLOT_PREFIX = 'grid.';
+const MAIN_SLOT_PREFIX = 'main.';
+const HOTBAR_SLOT_PREFIX = 'hotbar.';
+/** Id of the destroy slot (a `Menu` `destroy` kind slot). */
+const DESTROY_SLOT_ID = 'destroy';
+/** Size of the bound player inventory the preset shows. */
+const MAIN_SLOT_COUNT = LAYOUT.inventory.rows * LAYOUT.inventory.columns;
+const HOTBAR_SLOT_COUNT = LAYOUT.hotbar.columns;
+
+/** The standard main-inventory ids (`main.0` … `main.26`). */
+const MAIN_SLOT_IDS: readonly string[] = Object.freeze(
+  Array.from({ length: MAIN_SLOT_COUNT }, (_, index) => `${MAIN_SLOT_PREFIX}${index}`),
+);
+/** The standard hotbar ids (`hotbar.0` … `hotbar.8`). */
+const HOTBAR_SLOT_IDS: readonly string[] = Object.freeze(
+  Array.from({ length: HOTBAR_SLOT_COUNT }, (_, index) => `${HOTBAR_SLOT_PREFIX}${index}`),
+);
+
 /** What a click reported through {@link CreativeInventoryPresetOptions.onPick} means. */
 export type CreativePickAction = 'take' | 'destroy';
 
@@ -292,9 +367,23 @@ export interface CreativeInventoryPresetOptions {
    */
   readonly showPersistentTabs?: readonly string[];
   /**
+   * Player inventory the hotbar row and the survival-inventory tab bind to.
+   *
+   * Omit it and the preset owns an empty one whose ids are the standard
+   * `main.0…26` / `hotbar.0…8`; the returned `inventory` lets a host fill it.
+   * Pass the scene's `InventoryState` to share stacks (and the shared cursor)
+   * with the other screens open at the same time; it must expose those same
+   * standard ids, which is what the player-inventory layout helpers produce.
+   * Ids the inventory does not define simply render as permanently empty slots.
+   */
+  readonly inventory?: InventoryState;
+  /**
    * Called when a catalogue slot or the destroy slot is used.
+   *
+   * The click itself is already applied to the shared cursor, so this callback is
+   * for hosts that mirror the cursor (sound, analytics, a legacy held-item layer).
    * `'take'` is the infinite creative source (the model is never consumed);
-   * `'destroy'` means "throw away whatever the host is holding".
+   * `'destroy'` means "throw away whatever the cursor is holding".
    */
   readonly onPick?: (stack: ItemStack | null, action: CreativePickAction) => void;
   /** Initial GUI scale. Defaults to `environment.scale ?? 1`. */
@@ -309,6 +398,20 @@ export interface CreativeInventoryPreset {
   readonly el: HTMLElement;
   /** Item-tab model: tab/page/query state for the host's catalogue. */
   readonly model: CreativeInventoryModel;
+  /**
+   * The menu that decides what every click means.
+   *
+   * Exposed so a host can listen to `menu.events` or read `menu.cursor`; the
+   * preset itself is the only thing that should rebuild it.
+   */
+  readonly menu: Menu;
+  /**
+   * The player inventory behind the hotbar row and the survival-inventory tab.
+   *
+   * This is the host's instance when `options.inventory` was supplied, otherwise
+   * the preset-owned empty one (disposed with the preset).
+   */
+  readonly inventory: InventoryState;
   /** Change the GUI scale; the widget scales as one unit. */
   setScale(scale: number): void;
   /** Fit into `container` (like `ScreenView.fitTo`); returns the applied scale. */
@@ -345,6 +448,25 @@ function persistentTabX(column: number): number {
   return LAYOUT.width - LAYOUT.tabs.pitch * (LAYOUT.tabs.spriteColumns - column) + LAYOUT.tabs.rightInset;
 }
 
+/**
+ * Build the empty player inventory a standalone preset binds to.
+ *
+ * The ids match `@itemframe/inventory`'s `playerInventory()` / `hotbar()` helpers,
+ * so a host that later switches to a shared inventory can keep the same widgets.
+ * Containers stay separate (`main` / `hotbar`) so the two rows can route between
+ * each other without relying on materialised quick-move rules.
+ */
+function createDefaultPlayerInventory(): InventoryState {
+  const slots: SlotDefinition[] = [];
+  for (let index = 0; index < MAIN_SLOT_COUNT; index += 1) {
+    slots.push({ id: MAIN_SLOT_IDS[index], container: 'main', role: 'player-inventory', group: 'main' });
+  }
+  for (let index = 0; index < HOTBAR_SLOT_COUNT; index += 1) {
+    slots.push({ id: HOTBAR_SLOT_IDS[index], container: 'hotbar', role: 'player-inventory', group: 'hotbar' });
+  }
+  return new InventoryState({ slots, hotbar: HOTBAR_SLOT_IDS });
+}
+
 /** What the grid currently pages through. */
 interface GridState {
   readonly page: number;
@@ -354,17 +476,20 @@ interface GridState {
   readonly items: readonly ItemStack[];
 }
 
-/** A rendered slot: the item box plus its hover and lock overlays. */
+/**
+ * One rendered slot: the widget plus the vanilla chrome around it.
+ *
+ * The widget owns the icon, count label, hover state and accessibility; the chrome
+ * (`hoverBack` / `hoverFront` / `lock`) is the author's texture overlay from the
+ * original page, kept here because the preset paints from a sprite atlas rather
+ * than from the stylesheet.
+ */
 interface SlotView {
-  readonly el: HTMLElement;
-  readonly icon: IconHandle | null;
-  readonly lock: HTMLElement;
+  readonly widget: SlotWidget;
   readonly hoverBack: HTMLElement;
   readonly hoverFront: HTMLElement;
-  /** Stack currently shown in the slot; `null` for an empty slot. */
-  item: ItemStack | null;
-  /** Whether the slot belongs to the catalogue grid (clickable) or the player area. */
-  readonly interactive: boolean;
+  /** Lock overlay for `mode: 'unlocked'` pickers; `null` for bound/destroy slots. */
+  readonly lock: HTMLElement | null;
 }
 
 /** A tab button plus the icon element inside it. */
@@ -384,12 +509,14 @@ interface TabButtonView {
  *   tabs,
  *   environment: { createIcon, resolveImageUrl, locale },
  *   onPick: (stack, action) => {
- *     if (action === 'take') give(stack!);
- *     else clearHeld();
+ *     if (action === 'take') playPickSound();
+ *     else playDestroySound();
  *   },
  * });
  * document.body.append(preset.el);
  * preset.fitTo(document.body);
+ * // The shared cursor carries what the player picked:
+ * preset.menu.cursor.stack;
  * ```
  */
 export function createCreativeInventoryPreset(
@@ -400,6 +527,20 @@ export function createCreativeInventoryPreset(
   const mode = options.mode ?? 'all';
   const isUnlocked = options.isUnlocked ?? (() => true);
   const createIcon: IconFactory = environment.createIcon ?? placeholderIcon;
+
+  // ---------------------------------------------------------------- inventory
+  /**
+   * The player inventory behind the hotbar row and the survival-inventory tab.
+   *
+   * A host inventory is used as-is (its cursor is the one the preset drives);
+   * otherwise the preset owns an empty one so it stays self-contained.
+   */
+  const inventory = options.inventory ?? createDefaultPlayerInventory();
+  const ownsInventory = options.inventory === undefined;
+  const inventorySlotIds = new Set(inventory.slotIds);
+  /** Bound ids that really exist; a menu slot for a missing id would throw on click. */
+  const boundMainIds = MAIN_SLOT_IDS.filter((id) => inventorySlotIds.has(id));
+  const boundHotbarIds = HOTBAR_SLOT_IDS.filter((id) => inventorySlotIds.has(id));
 
   // ---------------------------------------------------------------- textures
   /** One resolve per texture id, shared by every element that uses it. */
@@ -686,17 +827,26 @@ export function createCreativeInventoryPreset(
     },
   });
 
+  /**
+   * Slot layers.
+   *
+   * They are `display: contents`, not absolutely-positioned full-size boxes: a
+   * visible overlay with `inset: 0` would sit on top of the grid and swallow every
+   * pointer event (the original page's bug). With `contents` the layer generates
+   * no box at all, so the only things that can be hit are the slot widgets
+   * themselves — and no ancestor sets `pointer-events: none`.
+   */
   const gridLayer = h('div', {
     className: cls('creative-grid'),
-    style: { position: 'absolute', inset: '0', pointerEvents: 'none', display: 'none', zIndex: '4' },
+    style: { position: 'absolute', inset: '0', display: 'none', zIndex: '4' },
   });
   const mainLayer = h('div', {
     className: cls('creative-main'),
-    style: { position: 'absolute', inset: '0', pointerEvents: 'none', display: 'none', zIndex: '4' },
+    style: { position: 'absolute', inset: '0', display: 'none', zIndex: '4' },
   });
   const hotbarLayer = h('div', {
     className: cls('creative-hotbar'),
-    style: { position: 'absolute', inset: '0', pointerEvents: 'none', display: 'block', zIndex: '4' },
+    style: { position: 'absolute', inset: '0', display: 'contents', zIndex: '4' },
   });
 
   // Scrollbar track at (175, 18), 112 tall; the handle is the only visible part
@@ -714,6 +864,10 @@ export function createCreativeInventoryPreset(
       cursor: 'pointer',
     },
   });
+  // Vanilla never stretches the 12×15 `scroller` sprite: it is a fixed-size sprite
+  // that is *moved* along the 112 px track. Only the travel is proportional to
+  // the page position, which is why the height below is written once and never
+  // recalculated.
   const scrollerHandle = h('div', {
     className: cls('creative-scroller'),
     dataset: { creativeScroller: '' },
@@ -730,28 +884,12 @@ export function createCreativeInventoryPreset(
     },
   });
   scrollerTrack.append(scrollerHandle);
+  // The sprite keeps its native 12×15 box; `renderScroller` only ever changes
+  // `top`. Write the size through the camelCase accessor as well so hosts that
+  // introspect the element see the authored values.
+  scrollerHandle.style.backgroundSize = `${LAYOUT.scroller.width}px ${LAYOUT.scroller.handleHeight}px`;
 
-  const destroyLabel = FALLBACK_DESTROY;
-  const destroyButton = h('button', {
-    className: cls('creative-destroy'),
-    dataset: { creativeDestroy: '' },
-    attrs: { type: 'button', 'aria-label': destroyLabel },
-    style: {
-      position: 'absolute',
-      left: `${LAYOUT.destroy.x}px`,
-      top: `${LAYOUT.destroy.y}px`,
-      width: `${LAYOUT.destroy.width}px`,
-      height: `${LAYOUT.destroy.height}px`,
-      padding: '0',
-      border: '0',
-      background: 'transparent',
-      cursor: 'pointer',
-      display: 'none',
-      zIndex: '6',
-    },
-  });
-
-  panel.append(titleEl, searchInput, gridLayer, mainLayer, hotbarLayer, scrollerTrack, destroyButton);
+  panel.append(titleEl, searchInput, gridLayer, mainLayer, hotbarLayer, scrollerTrack);
 
   // -------------------------------------------------------------- view state
   /** Which content the panel currently shows. */
@@ -766,66 +904,69 @@ export function createCreativeInventoryPreset(
   let nextDisabled = false;
   let previousHovered = false;
   let nextHovered = false;
-  /** Rendered handle height, needed by the drag mapping. */
-  let handleHeight: number = LAYOUT.scroller.handleHeight;
+  /** Slot the pointer is over; the number keys target it. */
+  let hoveredSlot: string | null = null;
 
   const icons: IconHandle[] = [];
-  const gridSlots: SlotView[] = [];
 
-  // --------------------------------------------------------------- slot views
-  function setHover(slot: SlotView, on: boolean): void {
-    slot.hoverBack.style.display = on ? 'block' : 'none';
-    slot.hoverFront.style.display = on ? 'block' : 'none';
-  }
+  // ------------------------------------------------------------------ slots
+  /**
+   * Build the chrome around one widget.
+   *
+   * The widget already owns the icon, count label and hover class, but the
+   * original page painted the 18×18 slot sprite and the two 24×24 highlight
+   * sprites from the creative atlas, so the chrome elements are appended to the
+   * widget's own box. The back highlight is prepended (behind the icon), the front
+   * one appended (above it) — DOM order is the whole z-index story.
+   */
+  function createSlotView<T extends SlotWidget>(
+    widget: T,
+    withLock: boolean,
+  ): SlotView & { readonly widget: T } {
+    widget.el.style.backgroundRepeat = 'no-repeat';
+    widget.el.style.backgroundSize = `${LAYOUT.slot.spriteSize}px ${LAYOUT.slot.spriteSize}px`;
+    widget.el.style.backgroundPosition = `${LAYOUT.slot.spriteOffset}px ${LAYOUT.slot.spriteOffset}px`;
+    widget.el.style.cursor = 'pointer';
+    setTexture(widget.el, `${SLOT_SPRITE_BASE}/slot`, 'backgroundImage');
 
-  function createSlotView(x: number, y: number, index: number, interactive: boolean): SlotView {
-    const elSlot = h('div', {
-      className: cls('creative-slot'),
-      dataset: { slot: String(index) },
-      style: {
-        position: 'absolute',
-        left: `${x}px`,
-        top: `${y}px`,
-        width: `${LAYOUT.slot.size}px`,
-        height: `${LAYOUT.slot.size}px`,
-      },
-    });
-    elSlot.style.backgroundImage = '';
-    elSlot.style.backgroundRepeat = 'no-repeat';
-    elSlot.style.backgroundSize = `${LAYOUT.slot.spriteSize}px ${LAYOUT.slot.spriteSize}px`;
-    elSlot.style.backgroundPosition = `${LAYOUT.slot.spriteOffset}px ${LAYOUT.slot.spriteOffset}px`;
-    setTexture(elSlot, `${SLOT_SPRITE_BASE}/slot`, 'backgroundImage');
+    const hoverBack = createSlotHighlight('back');
+    const hoverFront = createSlotHighlight('front');
+    // Behind the icon: `prepend` keeps DOM order, so the front sprite appended
+    // below is the one that paints over the item.
+    widget.el.prepend(hoverBack);
+    widget.el.append(hoverFront);
 
-    const hoverBack = h('div', {
-      className: cls('creative-slot-highlight-back'),
-      style: {
-        position: 'absolute',
-        left: `${LAYOUT.slot.highlightOffset}px`,
-        top: `${LAYOUT.slot.highlightOffset}px`,
-        width: `${LAYOUT.slot.highlightSize}px`,
-        height: `${LAYOUT.slot.highlightSize}px`,
-        backgroundRepeat: 'no-repeat',
-        backgroundSize: `${LAYOUT.slot.highlightSize}px ${LAYOUT.slot.highlightSize}px`,
-        imageRendering: 'pixelated',
-        pointerEvents: 'none',
-        display: 'none',
-        zIndex: '2',
-      },
-    });
-    setTexture(hoverBack, `${SLOT_SPRITE_BASE}/slot_highlight_back`, 'backgroundImage');
-
-    const iconWrap = h('div', {
-      style: { position: 'absolute', inset: '0', pointerEvents: 'none', zIndex: '3' },
-    });
-    let icon: IconHandle | null = null;
-    if (interactive) {
-      icon = createIcon(null, { size: LAYOUT.slot.size });
-      icons.push(icon);
-      iconWrap.append(icon.el);
+    let lock: HTMLElement | null = null;
+    if (withLock) {
+      lock = h('div', {
+        className: cls('creative-lock'),
+        style: {
+          position: 'absolute',
+          inset: '0',
+          background: 'rgba(0, 0, 0, 0.55)',
+          pointerEvents: 'none',
+          display: 'none',
+          zIndex: '5',
+        },
+      });
+      widget.el.append(lock);
     }
 
-    const hoverFront = h('div', {
-      className: cls('creative-slot-highlight-front'),
+    const view = { widget, hoverBack, hoverFront, lock };
+    widget.el.addEventListener('pointerenter', () => {
+      hoveredSlot = widget.id;
+      setSlotHover(view, true);
+    });
+    widget.el.addEventListener('pointerleave', () => {
+      if (hoveredSlot === widget.id) hoveredSlot = null;
+      setSlotHover(view, false);
+    });
+    return view;
+  }
+
+  function createSlotHighlight(kind: 'back' | 'front'): HTMLElement {
+    const highlight = h('div', {
+      className: cls(`creative-slot-highlight-${kind}`),
       style: {
         position: 'absolute',
         left: `${LAYOUT.slot.highlightOffset}px`,
@@ -837,97 +978,216 @@ export function createCreativeInventoryPreset(
         imageRendering: 'pixelated',
         pointerEvents: 'none',
         display: 'none',
-        zIndex: '4',
       },
     });
-    setTexture(hoverFront, `${SLOT_SPRITE_BASE}/slot_highlight_front`, 'backgroundImage');
-
-    const lock = h('div', {
-      className: cls('creative-lock'),
-      style: {
-        position: 'absolute',
-        inset: '0',
-        background: 'rgba(0, 0, 0, 0.55)',
-        pointerEvents: 'none',
-        display: 'none',
-        zIndex: '5',
-      },
-    });
-
-    elSlot.append(hoverBack, iconWrap, hoverFront, lock);
-    elSlot.addEventListener('pointerenter', () => setHover(slotView, true));
-    elSlot.addEventListener('pointerleave', () => setHover(slotView, false));
-
-    const slotView: SlotView = {
-      el: elSlot,
-      icon,
-      lock,
-      hoverBack,
-      hoverFront,
-      item: null,
-      interactive,
-    };
-    if (interactive) elSlot.addEventListener('pointerdown', (event) => onGridSlotPointer(event as PointerEvent, slotView));
-    return slotView;
+    setTexture(highlight, `${SLOT_SPRITE_BASE}/slot_highlight_${kind}`, 'backgroundImage');
+    return highlight;
   }
 
-  /** Fill a grid slot (or clear it) and update its lock overlay. */
-  function paintSlot(slot: SlotView, stack: ItemStack | null): void {
-    slot.item = stack;
-    const locked = stack !== null && !canTake(stack);
-    slot.el.dataset.item = stack ? stack.id : '';
-    slot.el.dataset.locked = locked ? 'true' : 'false';
-    slot.el.classList.toggle(cls('creative-slot-locked'), locked);
-    slot.lock.style.display = locked ? 'block' : 'none';
-    slot.icon?.setStack(stack);
-    slot.el.setAttribute(
-      'aria-label',
-      stack ? itemLabel(stack) : 'empty slot',
-    );
+  function setSlotHover(view: SlotView, on: boolean): void {
+    view.hoverBack.style.display = on ? 'block' : 'none';
+    view.hoverFront.style.display = on ? 'block' : 'none';
   }
 
-  function itemLabel(stack: ItemStack): string {
-    if (environment.locale) return environment.locale.itemName(stack.id);
-    return humanizePath(idPath(stack.id));
-  }
+  /** Every widget that must be disposed and that gets a tooltip registration. */
+  const slotViews: SlotView[] = [];
+  const gridViews: (SlotView & { readonly widget: ItemPickerSlotWidget })[] = [];
+  const gridIndexById = new Map<string, number>();
+  const boundViews = new Map<string, SlotView>();
 
-  // --------------------------------------------------------------- the grid
+  // Catalogue: 9×5 pickers at the authored coordinates. They are widgets *not*
+  // bound to a container; `Menu` turns a click into an infinite take.
   for (let row = 0; row < LAYOUT.grid.rows; row += 1) {
     for (let column = 0; column < LAYOUT.grid.columns; column += 1) {
       const index = row * LAYOUT.grid.columns + column;
-      gridSlots.push(
-        createSlotView(
-          LAYOUT.grid.x + column * LAYOUT.grid.pitch,
-          LAYOUT.grid.y + row * LAYOUT.grid.pitch,
-          index,
-          true,
-        ),
-      );
+      const slotId = `${GRID_SLOT_PREFIX}${index}`;
+      const widget = new ItemPickerSlotWidget({
+        id: slotId,
+        x: LAYOUT.grid.x + column * LAYOUT.grid.pitch,
+        y: LAYOUT.grid.y + row * LAYOUT.grid.pitch,
+        size: LAYOUT.slot.size,
+        environment,
+      });
+      widget.el.dataset.item = '';
+      widget.el.dataset.locked = 'false';
+      widget.el.dataset.kind = 'picker';
+      const view = createSlotView(widget, true);
+      gridViews.push(view);
+      gridIndexById.set(slotId, index);
+      gridLayer.append(widget.el);
     }
   }
+
+  // Survival inventory + hotbar: real player slots, so they are plain widgets
+  // bound to the inventory through the menu's `slot` kind.
   for (let row = 0; row < LAYOUT.inventory.rows; row += 1) {
     for (let column = 0; column < LAYOUT.inventory.columns; column += 1) {
-      const view = createSlotView(
-        LAYOUT.inventory.x + column * LAYOUT.grid.pitch,
-        LAYOUT.inventory.y + row * LAYOUT.grid.pitch,
-        -1,
-        false,
-      );
-      mainLayer.append(view.el);
+      const slotId = `${MAIN_SLOT_PREFIX}${row * LAYOUT.inventory.columns + column}`;
+      const widget = new SlotWidget({
+        id: slotId,
+        x: LAYOUT.inventory.x + column * LAYOUT.grid.pitch,
+        y: LAYOUT.inventory.y + row * LAYOUT.grid.pitch,
+        size: LAYOUT.slot.size,
+        environment,
+      });
+      widget.el.dataset.item = '';
+      widget.el.dataset.kind = 'slot';
+      const view = createSlotView(widget, false);
+      boundViews.set(slotId, view);
+      mainLayer.append(widget.el);
     }
   }
   for (let column = 0; column < LAYOUT.hotbar.columns; column += 1) {
-    const view = createSlotView(
-      LAYOUT.hotbar.x + column * LAYOUT.grid.pitch,
-      LAYOUT.hotbar.y,
-      -1,
-      false,
-    );
-    hotbarLayer.append(view.el);
+    const slotId = `${HOTBAR_SLOT_PREFIX}${column}`;
+    const widget = new SlotWidget({
+      id: slotId,
+      x: LAYOUT.hotbar.x + column * LAYOUT.grid.pitch,
+      y: LAYOUT.hotbar.y,
+      size: LAYOUT.slot.size,
+      environment,
+    });
+    widget.el.dataset.item = '';
+    widget.el.dataset.kind = 'slot';
+    const view = createSlotView(widget, false);
+    boundViews.set(slotId, view);
+    hotbarLayer.append(widget.el);
   }
-  for (const slot of gridSlots) gridLayer.append(slot.el);
+  for (const view of gridViews) slotViews.push(view);
+  for (const view of boundViews.values()) slotViews.push(view);
 
-  // -------------------------------------------------------------- tab buttons
+  // The destroy slot is a first-class widget: empty, self-describing, and the
+  // menu throws away whatever the cursor carries when it is clicked.
+  const destroyWidget = new DestroyItemSlotWidget({
+    id: DESTROY_SLOT_ID,
+    x: LAYOUT.destroy.x,
+    y: LAYOUT.destroy.y,
+    size: LAYOUT.destroy.width,
+    environment,
+  });
+  destroyWidget.el.dataset.creativeDestroy = '';
+  destroyWidget.el.setAttribute('aria-label', FALLBACK_DESTROY);
+  destroyWidget.el.style.display = 'none';
+  const destroyView = createSlotView(destroyWidget, false);
+  slotViews.push(destroyView);
+  panel.append(destroyWidget.el);
+
+  // ------------------------------------------------------------------- menu
+  /**
+   * The menu drives every click. Its slot list is fixed for the lifetime of the
+   * preset (the catalogue always owns the same 45 slots); what changes per tab is
+   * the *content* (`pickerItem` re-reads the active model page on every read) and
+   * the quick-move rule (`setQuickMove`, refreshed by `syncMenu`).
+   */
+  const menuSlots: MenuSlot[] = [
+    ...[...gridIndexById.keys()].map((id): MenuSlot => ({ id, kind: 'picker' })),
+    ...boundMainIds.map((id): MenuSlot => ({ id })),
+    ...boundHotbarIds.map((id): MenuSlot => ({ id })),
+    { id: DESTROY_SLOT_ID, kind: 'destroy' },
+  ];
+
+  /**
+   * What a picker slot hands out.
+   *
+   * `Menu` clamps `takeFromPicker` to its picker stack size, but the number-key
+   * shortcut copies `item.count`, so the source reports a *full* stack; the
+   * visible model item is still a single unit (the catalogue is a tab, not a
+   * container).
+   */
+  function pickerItem(slotId: string): ItemStack | null {
+    const index = gridIndexById.get(slotId);
+    if (index === undefined) return null;
+    const stack = activeGridState()?.items[index] ?? null;
+    if (!stack || !canTake(stack)) return null;
+    return { ...stack, count: getDeclaredMaxStackSize(stack) ?? DEFAULT_STACK_LIMIT };
+  }
+
+  const menu = new Menu({
+    slots: menuSlots,
+    inventory,
+    pickerItem,
+    quickMove: creativeQuickMove,
+  });
+
+  // ------------------------------------------------------------- tooltips
+  /**
+   * One tooltip for the whole document, shared with every other screen on the
+   * page. Each slot registers `() => menu.describe(id)` so the destroy slot can
+   * explain itself while the cursor is full and picker tooltips always describe
+   * the item currently under the pointer.
+   *
+   * The shared stylesheet is installed here explicitly: the slot widgets rely on
+   * `.if-slot` / `.if-slot-icon` / `.if-count-text` for their positioning, and a
+   * standalone preset may be the first ItemFrame widget on the page.
+   */
+  const tooltipDocument = environment.document ?? document;
+  ensureStyles(tooltipDocument);
+  const tooltips = TooltipManager.for(tooltipDocument, environment.locale);
+  const tooltipRegistrations: { dispose(): void }[] = [];
+  for (const view of slotViews) {
+    tooltipRegistrations.push(
+      tooltips.register(view.widget.el, () => menu.describe(view.widget.id)),
+    );
+  }
+
+  // ------------------------------------------------------------- interactions
+  /**
+   * Route one pointer press to the menu.
+   *
+   * The mapping is the vanilla one: middle button is "take a full stack" (passed
+   * as `middle`, since the generic button type only knows left/right), shift +
+   * left is quick-move, and everything else is a plain click. The destroy slot
+   * ignores quick-move (the provider has nothing to move) and always destroys.
+   */
+  function onSlotPointerDown(event: PointerEvent, slotId: string): void {
+    if (event.button !== 0 && event.button !== 1 && event.button !== 2) return;
+    event.preventDefault();
+    event.stopPropagation();
+    el.focus();
+    const kind = menu.slot(slotId)?.kind ?? 'slot';
+    if (event.button === 1) {
+      menu.click(slotId, { middle: true });
+      return;
+    }
+    if (event.shiftKey && event.button === 0 && kind !== 'destroy') {
+      menu.quickMove(slotId);
+      return;
+    }
+    menu.click(slotId, { button: event.button === 2 ? 'right' : 'left' });
+  }
+
+  for (const view of slotViews) {
+    const slotId = view.widget.id;
+    view.widget.el.addEventListener('pointerdown', (event) =>
+      onSlotPointerDown(event as PointerEvent, slotId),
+    );
+  }
+
+  /**
+   * The cursor is shared, so `Menu` actions are the single source of truth for
+   * what a host might want to mirror (a sound, analytics, a legacy held item).
+   */
+  subscriptions.push(
+    menu.events.on('action', (action) => {
+      if (action.kind === 'pick' && action.slotId !== undefined) {
+        const stack = menu.get(action.slotId);
+        if (stack) {
+          const count = Math.max(1, Math.min(action.count ?? stack.count, stack.count));
+          options.onPick?.({ ...stack, count }, 'take');
+        }
+        return;
+      }
+      if (action.kind === 'destroy') options.onPick?.(null, 'destroy');
+    }),
+  );
+
+  // Bound slots repaint from the inventory itself; the preset never keeps a
+  // second copy of the player's stacks.
+  subscriptions.push(
+    inventory.events.on('slot:change', ({ slotId, stack }) => paintBoundSlot(slotId, stack)),
+  );
+  subscriptions.push(inventory.events.on('changed', () => renderInventorySlots()));
+
+  // --------------------------------------------------------------- tab buttons
   function createTabButton(
     label: TextComponent,
     dataset: Record<string, string>,
@@ -1047,6 +1307,9 @@ export function createCreativeInventoryPreset(
       const tab = view.persistent;
       if (!tab) continue;
       const slot = PERSISTENT_SLOTS[tab.kind];
+      // Persistent buttons are created hidden like every tab; the layout pass
+      // must show them unconditionally — they are not paged.
+      view.button.style.display = 'block';
       view.button.style.left = `${persistentTabX(slot.column)}px`;
       view.button.style.top = `${slot.row === 'top' ? LAYOUT.tabs.top : LAYOUT.tabs.bottom}px`;
       view.iconWrap.style.top = `${slot.row === 'top' ? LAYOUT.tabs.iconTop : LAYOUT.tabs.iconBottomTop}px`;
@@ -1057,8 +1320,9 @@ export function createCreativeInventoryPreset(
     }
   }
 
-  function setDisplay(target: HTMLElement, visible: boolean, base = 'block'): void {
-    target.style.display = visible ? base : 'none';
+  /** Show/hide an element. `visibleDisplay` carries the layer trick: `contents`. */
+  function setDisplay(target: HTMLElement, visible: boolean, visibleDisplay = 'block'): void {
+    target.style.display = visible ? visibleDisplay : 'none';
   }
 
   function renderTitle(component: TextComponent | undefined): void {
@@ -1088,11 +1352,12 @@ export function createCreativeInventoryPreset(
     renderTitle(heading);
 
     setDisplay(searchInput, showSearch);
-    setDisplay(gridLayer, showGrid);
-    setDisplay(mainLayer, showInventory);
+    // `contents` keeps the layer from generating a hit-test box over the panel.
+    setDisplay(gridLayer, showGrid, 'contents');
+    setDisplay(mainLayer, showInventory, 'contents');
     // The hotbar row is part of every creative panel sheet, so it is always shown.
-    setDisplay(hotbarLayer, true);
-    setDisplay(destroyButton, showInventory);
+    setDisplay(hotbarLayer, true, 'contents');
+    setDisplay(destroyWidget.el, showInventory);
     if (!showSearch) searchInput.blur();
   }
 
@@ -1111,18 +1376,47 @@ export function createCreativeInventoryPreset(
 
   function renderGrid(): void {
     const stacks = activeGridState()?.items ?? [];
-    for (let index = 0; index < gridSlots.length; index += 1) {
-      paintSlot(gridSlots[index], stacks[index] ?? null);
+    for (let index = 0; index < gridViews.length; index += 1) {
+      paintPickerSlot(index, stacks[index] ?? null);
     }
   }
 
-  function currentHandleHeight(state: GridState): number {
-    const { trackHeight, handleHeight: minHeight } = LAYOUT.scroller;
-    if (state.maxPage <= 0) return minHeight;
-    const proportional = Math.round((trackHeight * state.pageSize) / Math.max(1, state.itemCount));
-    return clamp(proportional, minHeight, trackHeight);
+  /**
+   * Paint one catalogue slot.
+   *
+   * Unlocked mode still draws locked items; only the picker source filters them
+   * out, so the lock overlay is presentation, not semantics.
+   */
+  function paintPickerSlot(index: number, stack: ItemStack | null): void {
+    const view = gridViews[index];
+    if (!view) return;
+    const widget = view.widget;
+    const locked = stack !== null && !canTake(stack);
+    widget.setItem(stack);
+    widget.el.dataset.item = stack ? stack.id : '';
+    widget.el.dataset.locked = locked ? 'true' : 'false';
+    widget.el.classList.toggle(cls('creative-slot-locked'), locked);
+    if (view.lock) view.lock.style.display = locked ? 'block' : 'none';
+    widget.el.setAttribute('aria-label', stack ? itemLabel(stack) : 'empty slot');
   }
 
+  function itemLabel(stack: ItemStack): string {
+    if (environment.locale) return environment.locale.itemName(stack.id);
+    return humanizePath(idPath(stack.id));
+  }
+
+  function paintBoundSlot(slotId: string, stack: ItemStack | null): void {
+    const view = boundViews.get(slotId);
+    if (!view) return;
+    view.widget.setStack(stack);
+    view.widget.el.dataset.item = stack ? stack.id : '';
+  }
+
+  function renderInventorySlots(): void {
+    for (const slotId of boundViews.keys()) paintBoundSlot(slotId, inventory.get(slotId));
+  }
+
+  // Scrollbar: the sprite is 12×15 and stays 12×15; only `top` is proportional.
   function renderScroller(): void {
     const state = activeGridState();
     if (!state) {
@@ -1131,16 +1425,9 @@ export function createCreativeInventoryPreset(
     }
     setDisplay(scrollerTrack, true);
     const enabled = state.maxPage > 0;
-    // The requirement is a proportional handle; the original pinned the 12×15
-    // sprite and only moved it. Keep 15 px as the minimum so short catalogues stay
-    // on model, and stretch the sprite when a page really is a large fraction of
-    // the list (the alternative, a fixed 15 px handle, hides that ratio).
-    handleHeight = currentHandleHeight(state);
+    const travel = Math.max(0, LAYOUT.scroller.trackHeight - LAYOUT.scroller.handleHeight);
     const ratio = enabled ? state.page / state.maxPage : 0;
-    const top = Math.round((LAYOUT.scroller.trackHeight - handleHeight) * ratio);
-    scrollerHandle.style.top = `${top}px`;
-    scrollerHandle.style.height = `${handleHeight}px`;
-    scrollerHandle.style.backgroundSize = `${LAYOUT.scroller.width}px ${handleHeight}px`;
+    scrollerHandle.style.top = `${Math.round(travel * ratio)}px`;
     scrollerTrack.dataset.enabled = enabled ? 'true' : 'false';
     scrollerTrack.style.cursor = enabled ? 'pointer' : 'default';
     setTexture(
@@ -1175,9 +1462,11 @@ export function createCreativeInventoryPreset(
 
   function refresh(): void {
     if (disposed) return;
+    syncMenu();
     renderTabs();
     renderPanel();
     renderGrid();
+    renderInventorySlots();
     renderScroller();
     renderPager();
   }
@@ -1188,30 +1477,66 @@ export function createCreativeInventoryPreset(
     return isUnlocked(stack.id);
   }
 
-  /** Full stack for a catalogue entry: declared maximum, else the vanilla 64. */
-  function fullStackCount(stack: ItemStack): number {
-    return getDeclaredMaxStackSize(stack) ?? DEFAULT_STACK_LIMIT;
+  /**
+   * Move `sourceId`'s stack into `targetIds`, merging where the item matches.
+   * Returns the number of items left behind (0 when the move completed).
+   *
+   * The preset does not install quick-move rules on the host's inventory: the
+   * stack ids belong to the host, but the *policy* ("the survival tab moves
+   * between the two rows, every other tab deletes") is the creative screen's, so
+   * it stays here behind `Menu.setQuickMove`.
+   */
+  function moveInto(sourceId: string, targetIds: readonly string[]): number {
+    let stack = inventory.get(sourceId);
+    if (!stack) return 0;
+    for (const targetId of targetIds) {
+      if (targetId === sourceId) continue;
+      const target = inventory.get(targetId);
+      if (target && !sameItem(target, stack)) continue;
+      const limit = inventory.getSlot(targetId)?.maxStack ?? inventory.limits.forStack(stack);
+      const space = Math.max(0, limit - (target?.count ?? 0));
+      if (space <= 0) continue;
+      const moved = Math.min(space, stack.count);
+      inventory.set(targetId, { ...stack, count: (target?.count ?? 0) + moved });
+      stack = stack.count > moved ? { ...stack, count: stack.count - moved } : null;
+      inventory.set(sourceId, stack);
+      if (!stack) return 0;
+    }
+    return stack?.count ?? 0;
   }
 
   /**
-   * Click semantics (the original's creative-grid `onCreativeSlot`):
-   * left takes the full stack, right takes a single unit, shift throws away.
-   * The catalogue itself is never consumed.
+   * Survival-inventory tab: the hotbar and main rows behave like a real player
+   * inventory, so a quick-moved stack travels between them.
    */
-  function onGridSlotPointer(event: PointerEvent, slot: SlotView): void {
-    if (event.button !== 0 && event.button !== 1 && event.button !== 2) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const stack = slot.item;
-    if (!stack) return;
-    // Locked items are drawn (with the lock overlay) but not takeable.
-    if (!canTake(stack)) return;
-    if (event.shiftKey) {
-      options.onPick?.(null, 'destroy');
-      return;
-    }
-    const count = event.button === 2 ? 1 : fullStackCount(stack);
-    options.onPick?.({ ...stack, count }, 'take');
+  function survivalQuickMove(slotId: string): number {
+    if (boundHotbarIds.includes(slotId)) return moveInto(slotId, boundMainIds);
+    if (boundMainIds.includes(slotId)) return moveInto(slotId, boundHotbarIds);
+    return 0;
+  }
+
+  /**
+   * Every other tab is creative: the hotbar row is on screen but there is no
+   * survival inventory behind it, so quick-moving out of it throws the stack away
+   * (vanilla's "delete" behaviour for creative hotbar items).
+   */
+  function creativeQuickMove(slotId: string): number {
+    if (!inventory.get(slotId)) return 0;
+    inventory.set(slotId, null);
+    return 0;
+  }
+
+  /**
+   * Keep the menu's quick-move rule in step with the visible tab.
+   *
+   * This is the seam the new interaction layer provides: the menu owns the slots
+   * for its whole life, while the host swaps the rule as the container changes —
+   * exactly what vanilla does when the creative screen switches tabs.
+   */
+  function syncMenu(): void {
+    const provider: QuickMoveProvider =
+      viewMode === 'inventory' ? survivalQuickMove : creativeQuickMove;
+    menu.setQuickMove(provider);
   }
 
   function changeTabPage(delta: number): void {
@@ -1305,9 +1630,10 @@ export function createCreativeInventoryPreset(
     // so dragging works at any GUI scale.
     const scaleY = rect.height > 0 ? rect.height / LAYOUT.scroller.trackHeight : 1;
     const localY = (event.clientY - rect.top) / scaleY;
-    const height = currentHandleHeight(state);
-    const maxOffset = Math.max(1, LAYOUT.scroller.trackHeight - height);
-    const ratio = clamp((localY - height / 2) / maxOffset, 0, 1);
+    // The handle keeps its 15 px height, so the pointer's centre can only travel
+    // across the 97 px of track the handle does not occupy.
+    const travel = Math.max(1, LAYOUT.scroller.trackHeight - LAYOUT.scroller.handleHeight);
+    const ratio = clamp((localY - LAYOUT.scroller.handleHeight / 2) / travel, 0, 1);
     const page = Math.round(ratio * state.maxPage);
     if (viewMode === 'search') ensureSearchModel().setPage(page);
     else model.setPage(page);
@@ -1354,19 +1680,6 @@ export function createCreativeInventoryPreset(
     releasePointer(scrollerTrack, (event as PointerEvent).pointerId);
   });
 
-  // Destroy slot: only the survival-inventory tab has one (`.creative-destroy`).
-  destroyButton.addEventListener('pointerdown', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    options.onPick?.(null, 'destroy');
-  });
-  destroyButton.addEventListener('pointerenter', () => {
-    destroyButton.style.background = 'rgba(255, 255, 255, 0.18)';
-  });
-  destroyButton.addEventListener('pointerleave', () => {
-    destroyButton.style.background = 'transparent';
-  });
-
   searchInput.addEventListener('input', () => {
     ensureSearchModel().setQuery(searchInput.value);
   });
@@ -1378,6 +1691,26 @@ export function createCreativeInventoryPreset(
     ensureSearchModel().setQuery('');
   });
 
+  // Number keys copy the hovered picker item into that hotbar slot, which is the
+  // vanilla way to stock a hotbar from the creative catalogue. The focusable root
+  // also gives the keyboard somewhere to land after a slot click.
+  el.tabIndex = -1;
+  el.addEventListener('keydown', (event) => {
+    const keyboard = event as KeyboardEvent;
+    if (keyboard.key === 'Escape') {
+      tooltips.hide();
+      return;
+    }
+    if (!/^[1-9]$/.test(keyboard.key) || hoveredSlot === null) return;
+    // The destroy slot exists only in the menu, not in the inventory; asking the
+    // inventory to swap it would be an unknown-slot error.
+    const kind = menu.slot(hoveredSlot)?.kind ?? 'slot';
+    if (kind === 'destroy') return;
+    keyboard.preventDefault();
+    menu.swapWithHotbar(hoveredSlot, Number(keyboard.key) - 1);
+    renderInventorySlots();
+  });
+
   // Right-click must not open the browser menu over a creative slot.
   el.addEventListener('contextmenu', (event) => event.preventDefault());
 
@@ -1387,6 +1720,9 @@ export function createCreativeInventoryPreset(
     layer.style.transform = `scale(${next})`;
     el.style.width = `${LAYOUT.width * next}px`;
     el.style.height = `${LAYOUT.height * next}px`;
+    // The tooltip is a document-wide layer; matching the GUI scale keeps it the
+    // same visual size as the slot it describes.
+    tooltips.setScale(next);
   }
 
   applyScale(scale);
@@ -1413,11 +1749,19 @@ export function createCreativeInventoryPreset(
     disposed = true;
     for (const subscription of subscriptions) subscription.dispose();
     subscriptions.length = 0;
+    for (const registration of tooltipRegistrations) registration.dispose();
+    tooltipRegistrations.length = 0;
+    tooltips.hide();
     for (const icon of icons) icon.dispose();
     icons.length = 0;
+    for (const view of slotViews) view.widget.dispose();
+    slotViews.length = 0;
+    menu.dispose();
     model.dispose();
     searchModel?.dispose();
     searchModel = null;
+    // A host inventory belongs to the host; dispose only the one we created.
+    if (ownsInventory) inventory.dispose();
     textureTokens.clear();
     textureUrls.clear();
     removeElement(el);
@@ -1433,5 +1777,5 @@ export function createCreativeInventoryPreset(
 
   refresh();
 
-  return { el, model, setScale, fitTo, refresh, dispose };
+  return { el, model, menu, inventory, setScale, fitTo, refresh, dispose };
 }

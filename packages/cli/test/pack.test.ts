@@ -169,8 +169,11 @@ async function makeMinecraftAssets(): Promise<string> {
 
 /**
  * A mod-jar-shaped tree for `elements-plus`, mirroring the real jar's layout:
- * `steel_pipe` plus `rust_steel_pipe` / `waxed_steel_pipe` neighbours, recipes
- * under `recipe/crafting/`, and per-namespace lang files.
+ * `steel_pipe` plus `steel_pipe_i` / `rust_steel_pipe` / `waxed_steel_pipe`
+ * neighbours, recipes under `recipe/crafting/`, and per-namespace lang files.
+ *
+ * The `steel_pipe_i` / `steel_pipe_from_rust` names are the prefix-glob trap:
+ * `--include-id elements-plus:steel_pipe` must not pull them in.
  */
 async function makeElementsMod(): Promise<string> {
   const root = await makeScratch('elements-mod');
@@ -178,7 +181,17 @@ async function makeElementsMod(): Promise<string> {
     'assets/elements-plus/blockstates/steel_pipe.json': JSON.stringify({
       variants: { '': { model: 'elements-plus:item/steel_pipe' } },
     }),
+    'assets/elements-plus/blockstates/steel_pipe_i.json': JSON.stringify({
+      variants: { '': { model: 'elements-plus:item/steel_pipe_i' } },
+    }),
     'assets/elements-plus/models/item/steel_pipe.json': JSON.stringify({
+      parent: 'minecraft:item/handheld',
+    }),
+    'assets/elements-plus/models/block/steel_pipe.json': JSON.stringify({
+      parent: 'minecraft:block/cube_all',
+      textures: { all: 'elements-plus:block/steel_pipe' },
+    }),
+    'assets/elements-plus/models/item/steel_pipe_i.json': JSON.stringify({
       parent: 'minecraft:item/handheld',
     }),
     'assets/elements-plus/models/item/rust_steel_pipe.json': JSON.stringify({
@@ -188,6 +201,8 @@ async function makeElementsMod(): Promise<string> {
       parent: 'minecraft:item/handheld',
     }),
     'assets/elements-plus/textures/item/steel_pipe.png': 'png-steel',
+    'assets/elements-plus/textures/block/steel_pipe.png': 'png-steel-block',
+    'assets/elements-plus/textures/item/steel_pipe_i.png': 'png-steel-i',
     'assets/elements-plus/textures/item/rust_steel_pipe.png': 'png-rust',
     'assets/elements-plus/textures/item/waxed_steel_pipe.png': 'png-waxed',
     'assets/elements-plus/lang/en_us.json': JSON.stringify({
@@ -201,6 +216,12 @@ async function makeElementsMod(): Promise<string> {
       pattern: ['X'],
       key: { X: { item: 'minecraft:iron_ingot' } },
       result: { id: 'elements-plus:steel_pipe', count: 1 },
+    }),
+    'data/elements-plus/recipe/crafting/steel_pipe_i.json': JSON.stringify({
+      type: 'minecraft:crafting_shaped',
+      pattern: ['X'],
+      key: { X: { item: 'minecraft:iron_ingot' } },
+      result: { id: 'elements-plus:steel_pipe_i', count: 1 },
     }),
     'data/elements-plus/recipe/crafting/steel_pipe_from_rust.json': JSON.stringify({
       type: 'minecraft:crafting_shapeless',
@@ -572,9 +593,12 @@ describe('pack merge', () => {
     assert.deepEqual(extrasReport.indexes.items, ['elements-plus:steel_pipe']);
     assert.equal(existsSync(join(extras, 'assets/elements-plus/models/item/steel_pipe.json')), true);
     assert.equal(existsSync(join(extras, 'assets/elements-plus/lang/en_us.json')), true);
-    // `rust_`/`waxed_` neighbours do not start with the id, so they are dropped.
+    // Only the basename `steel_pipe.*` matches; `steel_pipe_i`, `rust_` and
+    // `waxed_` siblings are dropped, as is `steel_pipe_from_rust`.
+    assert.equal(existsSync(join(extras, 'assets/elements-plus/models/item/steel_pipe_i.json')), false);
     assert.equal(existsSync(join(extras, 'assets/elements-plus/models/item/rust_steel_pipe.json')), false);
     assert.equal(existsSync(join(extras, 'assets/elements-plus/models/item/waxed_steel_pipe.json')), false);
+    assert.equal(existsSync(join(extras, 'data/elements-plus/recipe/crafting/steel_pipe_from_rust.json')), false);
 
     // 3. Merge: the supported way to combine a filtered extras pack with a full base.
     const site = await makeScratch('site');
@@ -589,7 +613,8 @@ describe('pack merge', () => {
     assert.equal(existsSync(join(site, 'assets/elements-plus/textures/item/steel_pipe.png')), true);
     assert.equal(existsSync(join(site, 'assets/elements-plus/lang/en_us.json')), true);
     assert.equal(existsSync(join(site, 'data/elements-plus/recipe/crafting/steel_pipe.json')), true);
-    // ...and its rust_/waxed_ neighbours are not.
+    // ...and its steel_pipe_i / rust_ / waxed_ neighbours are not.
+    assert.equal(existsSync(join(site, 'assets/elements-plus/models/item/steel_pipe_i.json')), false);
     assert.equal(existsSync(join(site, 'assets/elements-plus/models/item/rust_steel_pipe.json')), false);
     assert.equal(existsSync(join(site, 'assets/elements-plus/models/item/waxed_steel_pipe.json')), false);
     assert.equal(existsSync(join(site, 'data/elements-plus/recipe/crafting/rust_steel_pipe.json')), false);
@@ -605,6 +630,8 @@ describe('pack merge', () => {
     const models = JSON.parse(await readFile(join(site, 'index/models.json'), 'utf8')) as string[];
     assert.ok(models.includes('minecraft:item/test_sword'));
     assert.ok(models.includes('elements-plus:item/steel_pipe'));
+    assert.ok(models.includes('elements-plus:block/steel_pipe'));
+    assert.equal(models.includes('elements-plus:item/steel_pipe_i'), false);
     assert.equal(models.some((id) => /(rust_|waxed_)steel_pipe/.test(id)), false);
 
     const recipes = JSON.parse(await readFile(join(site, 'index/recipes.json'), 'utf8')) as {
@@ -612,6 +639,8 @@ describe('pack merge', () => {
     };
     assert.ok('minecraft:test_sword' in recipes.recipes);
     assert.ok('elements-plus:crafting/steel_pipe' in recipes.recipes);
+    assert.equal('elements-plus:crafting/steel_pipe_i' in recipes.recipes, false);
+    assert.equal('elements-plus:crafting/steel_pipe_from_rust' in recipes.recipes, false);
 
     // Name and stack-limit indexes were rebuilt from the merged tree as well.
     const names = JSON.parse(await readFile(join(site, 'index/names.en_us.json'), 'utf8')) as Record<
@@ -648,6 +677,9 @@ describe('glob filters', () => {
       globMatch('assets/minecraft/textures/item/?.png', 'assets/minecraft/textures/item/ab.png'),
       false,
     );
+    // The dot after `<path>` is what makes an include-id pattern exact.
+    assert.equal(globMatch('assets/x/**/steel_pipe.*', 'assets/x/models/item/steel_pipe.json'), true);
+    assert.equal(globMatch('assets/x/**/steel_pipe.*', 'assets/x/models/item/steel_pipe_i.json'), false);
   });
 
   it('compiles a filter set into one keep predicate', () => {
@@ -679,15 +711,46 @@ describe('glob filters', () => {
     assert.equal(none.keep('data/minecraft/recipe/x.json'), true);
   });
 
-  it('derives include-id patterns that cover assets and data, not lang', () => {
+  it('derives include-id patterns that match the exact file name, not a prefix', () => {
     const prepared = prepareFilters({ includeIds: ['elements-plus:steel_pipe'] });
     assert.deepEqual(prepared.filters, { includeIds: ['elements-plus:steel_pipe'] });
+    // Every kind of file named exactly after the id, at any depth.
     assert.equal(prepared.keep('assets/elements-plus/models/item/steel_pipe.json'), true);
+    assert.equal(prepared.keep('assets/elements-plus/models/block/steel_pipe.json'), true);
+    assert.equal(prepared.keep('assets/elements-plus/blockstates/steel_pipe.json'), true);
     assert.equal(prepared.keep('assets/elements-plus/textures/item/steel_pipe.png'), true);
-    assert.equal(prepared.keep('data/elements-plus/recipe/steel_pipe.json'), true);
-    assert.equal(prepared.keep('data/elements-plus/tags/item/steel_pipes.json'), true);
+    assert.equal(prepared.keep('assets/elements-plus/textures/block/steel_pipe.png'), true);
+    assert.equal(prepared.keep('data/elements-plus/recipe/crafting/steel_pipe.json'), true);
+    // A file named exactly after the id (no extension) is kept too.
+    assert.equal(prepared.keep('assets/elements-plus/textures/item/steel_pipe'), true);
+    // The `steel_pipe_*` / `*_steel_pipe` family is NOT: the dot after the path
+    // is what makes the match exact, so `steel_pipe_i` never matches.
+    assert.equal(prepared.keep('assets/elements-plus/models/item/steel_pipe_i.json'), false);
+    assert.equal(prepared.keep('assets/elements-plus/models/item/steel_pipe_l.json'), false);
+    assert.equal(prepared.keep('assets/elements-plus/models/item/steel_pipe_foo.json'), false);
+    assert.equal(prepared.keep('assets/elements-plus/models/item/rust_steel_pipe.json'), false);
+    assert.equal(prepared.keep('assets/elements-plus/models/item/waxed_steel_pipe.json'), false);
+    assert.equal(prepared.keep('data/elements-plus/recipe/crafting/steel_pipe_from_rust.json'), false);
+    assert.equal(prepared.keep('data/elements-plus/tags/item/steel_pipes.json'), false);
     assert.equal(prepared.keep('assets/elements-plus/models/item/steel_gear.json'), false);
+    // Wrong namespace.
     assert.equal(prepared.keep('assets/minecraft/models/item/steel_pipe.json'), false);
+  });
+
+  it('derives an include-id pattern for a nested path', () => {
+    const prepared = prepareFilters({ includeIds: ['minecraft:block/stone'] });
+    assert.equal(prepared.keep('assets/minecraft/models/block/stone.json'), true);
+    assert.equal(prepared.keep('assets/minecraft/textures/block/stone.png'), true);
+    assert.equal(prepared.keep('data/minecraft/recipe/block/stone.json'), true);
+    // The id's path includes the `block/` segment, so a file with the same
+    // basename under another folder does not match.
+    assert.equal(prepared.keep('assets/minecraft/blockstates/stone.json'), false);
+    // Only the nested `block/stone` path matches, not a bare `stone` file...
+    assert.equal(prepared.keep('assets/minecraft/models/item/stone.json'), false);
+    // ...and not longer basenames in the same folder.
+    assert.equal(prepared.keep('assets/minecraft/models/block/stone_bricks.json'), false);
+    assert.equal(prepared.keep('assets/minecraft/models/block/smooth_stone.json'), false);
+    assert.equal(prepared.keep('assets/other/models/block/stone.json'), false);
   });
 
   it('normalizes a bare id to the minecraft namespace', () => {
@@ -780,7 +843,7 @@ describe('pack build filters', () => {
     assert.equal(existsSync(join(out, 'assets/minecraft/textures/item/test_sword.png')), false);
   });
 
-  it('--include-id keeps files plausibly tied to the id', async () => {
+  it('--include-id keeps the exact-name files and drops unrelated ones', async () => {
     const client = await makeClientPack();
     const out = await makeScratch('out');
     const report = await buildPack({
@@ -807,6 +870,56 @@ describe('pack build filters', () => {
 
     const manifest = JSON.parse(await readFile(join(out, 'pack.json'), 'utf8')) as { filters?: unknown };
     assert.deepEqual(manifest.filters, { includeIds: ['minecraft:test_sword'] });
+  });
+
+  it('--include-id keeps only the exact file, not the prefix family', async () => {
+    const mod = await makeElementsMod();
+    const out = await makeScratch('out');
+    const report = await buildPack({
+      resourcePacks: [mod],
+      out,
+      filters: { includeIds: ['elements-plus:steel_pipe'] },
+    });
+
+    // The item's own files, across assets and data.
+    for (const path of [
+      'assets/elements-plus/blockstates/steel_pipe.json',
+      'assets/elements-plus/models/item/steel_pipe.json',
+      'assets/elements-plus/models/block/steel_pipe.json',
+      'assets/elements-plus/textures/item/steel_pipe.png',
+      'assets/elements-plus/textures/block/steel_pipe.png',
+      'data/elements-plus/recipe/crafting/steel_pipe.json',
+    ]) {
+      assert.equal(existsSync(join(out, path)), true, `${path} should be kept`);
+    }
+    // The `steel_pipe_*` / `*_steel_pipe` family is not: a prefix glob would
+    // have pulled all of these in.
+    for (const path of [
+      'assets/elements-plus/blockstates/steel_pipe_i.json',
+      'assets/elements-plus/models/item/steel_pipe_i.json',
+      'assets/elements-plus/textures/item/steel_pipe_i.png',
+      'assets/elements-plus/models/item/rust_steel_pipe.json',
+      'assets/elements-plus/models/item/waxed_steel_pipe.json',
+      'assets/elements-plus/textures/item/rust_steel_pipe.png',
+      'assets/elements-plus/textures/item/waxed_steel_pipe.png',
+      'data/elements-plus/recipe/crafting/steel_pipe_i.json',
+      'data/elements-plus/recipe/crafting/steel_pipe_from_rust.json',
+      'data/elements-plus/recipe/crafting/rust_steel_pipe.json',
+      'assets/elements-plus/lang/en_us.json',
+    ]) {
+      assert.equal(existsSync(join(out, path)), false, `${path} should be dropped`);
+    }
+
+    // Indexes are built from the same filtered view, so they only advertise the
+    // exact item.
+    assert.deepEqual(report.indexes.items, ['elements-plus:steel_pipe']);
+    assert.deepEqual(report.indexes.models, [
+      'elements-plus:block/steel_pipe',
+      'elements-plus:item/steel_pipe',
+    ]);
+    assert.deepEqual(report.indexes.names, {});
+    assert.equal(report.indexes.recipes?.recipes.length, 1);
+    assert.deepEqual(Object.keys(report.indexes.rawRecipes), ['elements-plus:crafting/steel_pipe']);
   });
 
   it('applies filters to a hashed asset source as well', async () => {

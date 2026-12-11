@@ -1,0 +1,170 @@
+/**
+ * Slot widgets.
+ *
+ * A slot is a widget before it is an inventory: the creative menu's catalogue and
+ * its destroy slot are *not* backed by container state at all, yet they must look
+ * and behave like slots (hover highlight, tooltip, click). So the widget owns the
+ * presentation and the tooltip, and the DOM-free `Menu` decides what a click means
+ * — see `@itemframe/inventory`'s `Menu`. Splitting it this way keeps the vanilla
+ * click overloads (infinite picker, destroy, cursor merging) unit-testable.
+ *
+ * Two ready-made widgets cover the vanilla cases:
+ *
+ * - {@link ItemPickerSlotWidget}: shows a fake stack that is taken, never consumed;
+ * - {@link DestroyItemSlotWidget}: shows nothing and explains itself in a tooltip.
+ */
+
+import type { ItemStack } from '@itemframe/core';
+import { cls, h, removeElement } from './dom.ts';
+import { placeholderIcon, type IconHandle, type SlotTooltip, type UiEnvironment } from './types.ts';
+
+/** Options shared by every slot widget. */
+export interface SlotWidgetOptions {
+  /** Slot id; becomes `data-slot` for the input binding. */
+  readonly id: string;
+  /** Authored GUI coordinates. */
+  readonly x: number;
+  readonly y: number;
+  /** Icon box in GUI pixels. Defaults to 16. */
+  readonly size?: number;
+  /** Icon factory and other host services. */
+  readonly environment: UiEnvironment;
+  /**
+   * Tooltip content for this slot.
+   *
+   * Read on every hover, so a widget can describe state that changes without
+   * re-registering (the destroy slot explains itself only while empty).
+   */
+  readonly tooltip?: () => SlotTooltip | null;
+}
+
+/**
+ * One slot's DOM: an icon, a count label and a hover highlight.
+ *
+ * Deliberately has no click handler: the screen delegates pointer events to its
+ * menu, which is where the semantics live.
+ */
+export class SlotWidget {
+  /** Stable slot id. */
+  readonly id: string;
+  /** The positioned slot element. */
+  readonly el: HTMLElement;
+  private icon: IconHandle;
+  private readonly countEl: HTMLElement;
+  private readonly environment: UiEnvironment;
+  private readonly size: number;
+  private stackValue: ItemStack | null = null;
+  private highlight = false;
+  private tooltipProvider: (() => SlotTooltip | null) | undefined;
+  private disposed = false;
+
+  constructor(options: SlotWidgetOptions) {
+    this.id = options.id;
+    this.environment = options.environment;
+    this.tooltipProvider = options.tooltip;
+    this.size = options.size ?? 16;
+    this.el = h('div', {
+      className: cls('slot'),
+      dataset: { slot: options.id },
+      attrs: { role: 'button', tabindex: '0' },
+      style: {
+        left: `${options.x}px`,
+        top: `${options.y}px`,
+        width: `${this.size}px`,
+        height: `${this.size}px`,
+      },
+    });
+    this.icon = this.createIcon();
+    this.el.append(this.icon.el);
+    this.countEl = h('div', { className: cls('count-text'), style: { display: 'none' } });
+    this.el.append(this.countEl);
+  }
+
+  /** Show `stack` (or clear the slot). */
+  setStack(stack: ItemStack | null): void {
+    if (this.disposed) return;
+    this.stackValue = stack ? { ...stack } : null;
+    this.icon.setStack(stack);
+    const label = !stack || stack.count <= 1 ? '' : String(stack.count);
+    this.countEl.textContent = label;
+    this.countEl.style.display = label ? '' : 'none';
+    this.el.setAttribute('aria-label', stack ? `${stack.id} × ${stack.count}` : 'empty slot');
+  }
+
+  /** Hover highlight, matching the vanilla slot overlay. */
+  setHighlight(on: boolean): void {
+    if (this.highlight === on || this.disposed) return;
+    this.highlight = on;
+    this.el.classList.toggle(cls('slot-hover'), on);
+  }
+
+  /** Replace the tooltip provider (e.g. when the described item changes). */
+  setTooltip(provider: (() => SlotTooltip | null) | undefined): void {
+    this.tooltipProvider = provider;
+  }
+
+  /** Tooltip for the current state, if any. */
+  tooltip(): SlotTooltip | null {
+    return this.tooltipProvider?.() ?? (this.stackValue ? { stack: this.stackValue } : null);
+  }
+
+  /** Swap the renderer (Canvas ↔ CSS 3D) without rebuilding the slot. */
+  setIconFactory(factory: UiEnvironment['createIcon']): void {
+    if (this.disposed || !factory) return;
+    this.icon.dispose();
+    const next = factory(this.stackValue, { size: this.size, className: cls('slot-icon') });
+    this.el.prepend(next.el);
+    this.icon = next;
+  }
+
+  /** Stop painting; the owner removes the element from its tree. */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.icon.dispose();
+    removeElement(this.el);
+  }
+
+  /** Build the icon; subclasses may override to draw something else. */
+  protected createIcon(): IconHandle {
+    const factory = this.environment.createIcon;
+    return factory ? factory(null, { size: this.size, className: cls('slot-icon') }) : placeholderIcon(null);
+  }
+}
+
+/**
+ * A slot that shows a fake item the player can take without ever consuming it.
+ *
+ * The trick is entirely in the menu: this widget only displays. That is why the
+ * catalogue can be re-filtered by swapping the picker source instead of rebuilding
+ * every widget.
+ */
+export class ItemPickerSlotWidget extends SlotWidget {
+  private itemId: string | null = null;
+
+  /** Set the catalogue entry shown in this slot. */
+  setItem(stack: ItemStack | null): void {
+    this.itemId = stack?.id ?? null;
+    this.setStack(stack);
+    if (!stack) this.el.setAttribute('aria-label', 'empty slot');
+  }
+
+  /** The catalogue item currently shown, or `null`. */
+  getItemId(): string | null {
+    return this.itemId;
+  }
+}
+
+/**
+ * The destroy slot.
+ *
+ * Visually empty; the tooltip explains it. The description stays visible while the
+ * player carries something, unlike an item tooltip — that is the vanilla behaviour
+ * and the reason the widget takes its tooltip from the menu rather than the stack.
+ */
+export class DestroyItemSlotWidget extends SlotWidget {
+  constructor(options: Omit<SlotWidgetOptions, 'tooltip'> & { label?: string }) {
+    super({ ...options, tooltip: () => ({ stack: null, description: options.label ?? 'destroy' }) });
+    this.el.dataset.kind = 'destroy';
+  }
+}

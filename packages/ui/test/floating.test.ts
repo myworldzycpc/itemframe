@@ -10,8 +10,7 @@
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { Emitter, type ItemStack } from '@itemframe/core';
-import type { InventoryEventMap, InventoryState } from '@itemframe/inventory';
+import { Cursor, InventoryState } from '@itemframe/inventory';
 
 import { installDom, type FakeDocument, type FakeElement } from './dom-shim.ts';
 import { HoldPonder, Modal, ScreenView, SlotBinding, TooltipController, cls } from '../src/index.ts';
@@ -38,27 +37,16 @@ function findByClass(root: FakeElement, name: string): FakeElement | null {
   return null;
 }
 
+/** How many elements with `name` exist under `root`. */
+function countByClass(root: FakeElement, name: string): number {
+  let count = root.className?.split(/\s+/).includes(name) ? 1 : 0;
+  for (const child of root.children ?? []) count += countByClass(child as FakeElement, name);
+  return count;
+}
+
 /** The shim is structurally DOM-like but not nominally `Document`. */
 function asDocument(value: unknown): Document {
   return value as Document;
-}
-
-/** Minimal inventory double: the binding only needs `held`, `get` and events. */
-function fakeInventory(held: ItemStack | null): InventoryState {
-  return {
-    held,
-    events: new Emitter<InventoryEventMap>(),
-    get: () => null,
-    quickMove: () => 0,
-    click: () => ({ changed: false, slots: [] }),
-    beginDrag: () => {},
-    endDrag: () => {},
-    dragOver: () => {},
-    swapWithHotbar: () => ({ changed: false, slots: [] }),
-    swapOffhand: () => ({ changed: false, slots: [] }),
-    drop: () => ({ changed: false, slots: [] }),
-    dropHeld: () => ({ changed: false, slots: [] }),
-  } as unknown as InventoryState;
 }
 
 function simpleScreen(extra: Partial<ScreenDefinition> = {}): ScreenDefinition {
@@ -105,15 +93,17 @@ describe('floating layers', () => {
   });
 
   test('the held item carries its count and the screen scale', () => {
-    const view = new ScreenView({ definition: simpleScreen() });
-    const inventory = fakeInventory({ id: 'minecraft:stone', count: 7 });
-    const binding = new SlotBinding({
-      view,
-      inventory,
-      keyboard: false,
-      getScale: () => 2,
-      tooltip: new TooltipController({ doc: asDocument(dom) }),
+    // One cursor, mirrored by one layer: a second inventory must not add a second
+    // held item, which is the bug this test exists for.
+    const cursor = new Cursor();
+    const inventory = new InventoryState({
+      slots: [{ id: 'main.0' }],
+      cursor,
     });
+    const view = new ScreenView({ definition: simpleScreen() });
+    const binding = new SlotBinding({ view, inventory, keyboard: false, getScale: () => 2 });
+
+    inventory.held = { id: 'minecraft:stone', count: 7 };
 
     const layer = findByClass(dom.body, cls('held-layer'));
     assert.ok(layer, 'held layer exists');
@@ -121,8 +111,15 @@ describe('floating layers', () => {
     const count = findByClass(layer!, cls('held-count'));
     assert.equal(count!.textContent, '7');
 
+    // Sharing the same cursor with a second binding must reuse the one layer.
+    const second = new SlotBinding({ view, inventory, keyboard: false });
+    assert.equal(countByClass(dom.body, cls('held-layer')), 1, 'exactly one held layer');
+    second.dispose();
+
     binding.dispose();
     view.dispose();
+    inventory.dispose();
+    cursor.dispose();
   });
 });
 

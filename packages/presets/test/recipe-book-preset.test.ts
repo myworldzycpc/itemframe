@@ -2,10 +2,12 @@
  * Recipe-book preset tests.
  *
  * The preset is DOM-bound, so these tests run against the tiny shim in
- * `packages/ui/test/dom-shim.ts` (no jsdom). They cover the parts the
- * stylesheet cannot express: the authored geometry from the legacy page, the
- * model wiring behind tabs/search/paging/filter, both pointer gestures, the
- * alternatives popup and disposal.
+ * `packages/ui/test/dom-shim.ts` (no jsdom). They cover the parts a stylesheet
+ * cannot express: the authored geometry from the legacy page, the model wiring
+ * behind tabs/search/paging/filter, the 26.4 hover sprites, hover text through
+ * the shared `TooltipManager`, both pointer gestures, the placement policy
+ * (`placement: 'preset'`) around a real `InventoryState`, the alternatives popup
+ * grid previews and disposal.
  *
  * Geometry assertions are deliberately literal (`'25px'`, not a re-exported
  * constant): a test that imports the numbers it verifies cannot catch an
@@ -16,8 +18,9 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 
 import type { ItemStack } from '@itemframe/core';
+import { InventoryState, playerInventoryWithHotbar } from '@itemframe/inventory';
 import type { Recipe } from '@itemframe/recipes';
-import type { UiEnvironment } from '@itemframe/ui';
+import { TOOLTIP_CLASS, type UiEnvironment } from '@itemframe/ui';
 
 import { installDom, type FakeDocument, type FakeElement } from '../../ui/test/dom-shim.ts';
 import {
@@ -111,6 +114,36 @@ function create(overrides: Partial<Parameters<typeof createRecipeBookPreset>[0]>
     station: 'minecraft:crafting_table',
     ...overrides,
   });
+}
+
+/**
+ * A 3×3 crafting grid over a real player inventory, mirroring how a host wires
+ * the preset's `placement: 'preset'` mode. `items` seeds both halves.
+ */
+function createGridInventory(
+  craftSize: 2 | 3,
+  items: Record<string, [string, number]> = {},
+): { inventory: InventoryState; gridSlots: string[] } {
+  const gridSlots = Array.from({ length: craftSize * craftSize }, (_, index) => `craft.${index}`);
+  const inventory = new InventoryState({
+    slots: [
+      ...gridSlots.map((id) => ({ id, container: 'craft' })),
+      { id: 'craft.result', container: 'craft', role: 'result' as const, readOnly: true },
+      ...playerInventoryWithHotbar(),
+    ],
+    items,
+  });
+  return { inventory, gridSlots };
+}
+
+/** The single shared tooltip element, if the manager has created one. */
+function tooltipElement(): FakeElement | null {
+  return doc.body.querySelector(`.${TOOLTIP_CLASS}`) as unknown as FakeElement | null;
+}
+
+/** True when a `background-image` value points at the named recipe-book sprite. */
+function usesSprite(styleValue: string, name: string): boolean {
+  return styleValue.includes(`/recipe_book/${name}")`);
 }
 
 test('the default tabs are the legacy page tabs in order', () => {
@@ -333,6 +366,78 @@ test('setCraftableOnly re-pages the model through setFilter', async () => {
   preset.dispose();
 });
 
+test('pager and filter swap to their hovered sprites and back', async () => {
+  const preset = create({ index: createTestIndex(fillerRecipes()) });
+  await flush();
+  const previous = find(preset.el, '[data-action="previous"]');
+  const next = find(preset.el, '[data-action="next"]');
+  const filter = find(preset.el, '[data-action="filter"]');
+
+  // The 26.4 pack ships `*_highlighted` sprites, so the hover is a real texture
+  // swap (the original `:hover` rules), not a `title`-only affordance.
+  assert.ok(usesSprite(next.style.backgroundImage, 'page_forward'));
+  next.dispatchEvent({ type: 'mouseenter' });
+  assert.ok(usesSprite(next.style.backgroundImage, 'page_forward_highlighted'));
+  next.dispatchEvent({ type: 'mouseleave' });
+  assert.ok(usesSprite(next.style.backgroundImage, 'page_forward'));
+
+  assert.ok(usesSprite(previous.style.backgroundImage, 'page_backward'));
+  previous.dispatchEvent({ type: 'mouseenter' });
+  assert.ok(usesSprite(previous.style.backgroundImage, 'page_backward_highlighted'));
+  previous.dispatchEvent({ type: 'mouseleave' });
+  assert.ok(usesSprite(previous.style.backgroundImage, 'page_backward'));
+
+  assert.ok(usesSprite(filter.style.backgroundImage, 'filter_enabled'));
+  filter.dispatchEvent({ type: 'mouseenter' });
+  assert.ok(usesSprite(filter.style.backgroundImage, 'filter_enabled_highlighted'));
+  filter.dispatchEvent({ type: 'mouseleave' });
+  assert.ok(usesSprite(filter.style.backgroundImage, 'filter_enabled'));
+
+  // The disabled state has its own pair of sprites.
+  filter.dispatchEvent({ type: 'click' });
+  assert.equal(preset.craftableOnly, false);
+  assert.ok(usesSprite(filter.style.backgroundImage, 'filter_disabled'));
+  filter.dispatchEvent({ type: 'mouseenter' });
+  assert.ok(usesSprite(filter.style.backgroundImage, 'filter_disabled_highlighted'));
+  filter.dispatchEvent({ type: 'mouseleave' });
+  assert.ok(usesSprite(filter.style.backgroundImage, 'filter_disabled'));
+  preset.dispose();
+});
+
+test('tabs, pager and filter show their hover text through the shared TooltipManager', async () => {
+  const preset = create({ index: createTestIndex(fillerRecipes()) });
+  await flush();
+  assert.equal(tooltipElement(), null, 'no tooltip exists before the first hover');
+
+  const next = find(preset.el, '[data-action="next"]');
+  next.dispatchEvent({ type: 'pointerover', clientX: 10, clientY: 10 });
+  const shown = tooltipElement();
+  assert.ok(shown, 'a shared tooltip element appeared');
+  assert.match(shown.textContent, /下一页/);
+  // The book registers many widgets but the document owns exactly one tooltip.
+  assert.equal(doc.body.querySelectorAll(`.${TOOLTIP_CLASS}`).length, 1, 'one shared tooltip');
+  next.dispatchEvent({ type: 'pointerout' });
+  assert.equal(tooltipElement()?.style.display, 'none', 'leaving hides it');
+
+  const tab = find(preset.el, '[data-tab="equipment"]');
+  tab.dispatchEvent({ type: 'pointerover', clientX: 10, clientY: 10 });
+  assert.match(tooltipElement()!.textContent, /装备/);
+  tab.dispatchEvent({ type: 'pointerout' });
+
+  const filter = find(preset.el, '[data-action="filter"]');
+  filter.dispatchEvent({ type: 'pointerover', clientX: 10, clientY: 10 });
+  assert.match(tooltipElement()!.textContent, /只显示可合成/);
+  filter.dispatchEvent({ type: 'pointerout' });
+
+  // The provider is re-read on hover, so flipping the toggle re-words the same
+  // shared tooltip without re-registering anything.
+  filter.dispatchEvent({ type: 'click' });
+  filter.dispatchEvent({ type: 'pointerover', clientX: 10, clientY: 10 });
+  assert.match(tooltipElement()!.textContent, /显示全部配方/);
+  filter.dispatchEvent({ type: 'pointerout' });
+  preset.dispose();
+});
+
 test('clicking a recipe selects it and calls onFill (no inventory involved)', async () => {
   const filled: string[] = [];
   const preset = create({ onFill: (recipe) => filled.push(recipe.id) });
@@ -390,7 +495,7 @@ test('releasing before the deadline fills instead of pondering', async (t) => {
   preset.dispose();
 });
 
-test('right-click opens the alternatives popup with 24×24 crafting/furnace buttons', async () => {
+test('right-click shows each alternative as a 3×3 crafting-grid preview', async () => {
   const filled: string[] = [];
   const preset = create({
     index: createTestIndex([stickVariant()]),
@@ -422,33 +527,155 @@ test('right-click opens the alternatives popup with 24×24 crafting/furnace butt
   assert.match(options[0].style.backgroundImage, /crafting_overlay/);
   assert.equal(options[0].style.backgroundSize, '24px 24px');
 
+  // Each option is a grid preview, not a single output item: the shaped stick
+  // recipe (`P` on two rows) is centred in column 1 of the 3×3 preview, one mini
+  // icon per occupied cell (7px pitch, 16px icon scaled to 6px around its centre).
+  const shapedPreview = options[0].children.filter((child) =>
+    child.className.includes('if-recipe-book-mini-icon'),
+  );
+  assert.equal(shapedPreview.length, 2, 'the two ingredient cells are drawn');
+  assert.deepEqual(
+    shapedPreview.map((icon) => icon.textContent),
+    ['minecraft:oak_planks', 'minecraft:oak_planks'],
+    'tag ingredients resolve to a model icon',
+  );
+  assert.equal(shapedPreview[0].style.left, '4px', '7 * 1 - 3');
+  assert.equal(shapedPreview[0].style.top, '-3px', '7 * 0 - 3');
+  assert.equal(shapedPreview[1].style.top, '4px', '7 * 1 - 3');
+  assert.equal(shapedPreview[0].style.transform, 'scale(0.375)');
+  assert.equal(shapedPreview[0].style.transformOrigin, '50% 50%');
+  assert.equal(options[0].querySelector('.if-recipe-icon'), null, 'no single output icon');
+
+  // The shapeless variant has one ingredient, laid out from the top-left cell.
+  const shapelessPreview = options[1].children.filter((child) =>
+    child.className.includes('if-recipe-book-mini-icon'),
+  );
+  assert.equal(shapelessPreview.length, 1);
+  assert.equal(shapelessPreview[0].style.left, '-3px');
+  assert.equal(shapelessPreview[0].style.top, '-3px');
+
   options[1].dispatchEvent({ type: 'click' });
   assert.equal(filled.length, 1);
   assert.equal(overlay.hidden, true, 'picking a variant closes the popup');
   preset.dispose();
 });
 
-test('the rewrite-only furnace shortcut only exists with a callback and sits bottom-right', async () => {
+test('onOpenFurnace is accepted for compatibility but renders no shortcut button', async () => {
   const withoutCallback = create();
   await flush();
   assert.equal(withoutCallback.el.querySelector('[data-action="open-furnace"]'), null);
   withoutCallback.dispose();
 
+  // The option stays in the API so existing hosts keep compiling, but the
+  // rewrite-only bottom-right button is gone: opening the furnace is the host's
+  // affordance now, not part of the book's authored 147×166 layout.
   let opened = 0;
   const withCallback = create({ onOpenFurnace: () => (opened += 1) });
   await flush();
-  const button = find(withCallback.el, '[data-action="open-furnace"]');
-  assert.equal(button.style.left, '119px');
-  assert.equal(button.style.top, '137px');
-  assert.equal(button.style.width, '24px');
-  assert.equal(button.style.height, '24px');
-  // The shortcut must use the same `furnace_overlay` sprite the original
-  // alternatives popup uses — *not* one of the 26×16 filter sprites.
-  assert.match(button.style.backgroundImage, /furnace_overlay/);
-  assert.equal(button.style.backgroundSize, '24px 24px');
-  button.dispatchEvent({ type: 'click' });
-  assert.equal(opened, 1);
+  assert.equal(withCallback.el.querySelector('[data-action="open-furnace"]'), null);
+  assert.equal(opened, 0, 'there is no button, so the preset never calls it');
   withCallback.dispose();
+});
+
+test('preset placement returns a different recipe to storage before filling', async () => {
+  const filled: string[] = [];
+  const { inventory, gridSlots } = createGridInventory(3, {
+    'craft.0': ['minecraft:stone', 2],
+    'main.0': ['minecraft:oak_planks', 4],
+  });
+  const preset = create({
+    placement: 'preset',
+    inventory,
+    gridSlots,
+    onFill: (recipe) => filled.push(recipe.id),
+  });
+  await flush();
+
+  find(preset.el, '[data-recipe="minecraft:crafting_table"]').dispatchEvent({ type: 'click' });
+
+  // The grid held a different item, so the policy returned it to storage *before*
+  // placing the new recipe (the original `clearGridToStorage` order).
+  assert.deepEqual(filled, ['minecraft:crafting_table']);
+  assert.equal(inventory.countItem('minecraft:stone'), 2, 'the displaced items were not lost');
+  assert.equal(inventory.get('main.1')?.id, 'minecraft:stone', 'they went back to storage');
+  for (const slotId of ['craft.0', 'craft.1', 'craft.3', 'craft.4']) {
+    assert.deepEqual(inventory.get(slotId), { id: 'minecraft:oak_planks', count: 1 }, slotId);
+  }
+  assert.equal(inventory.get('craft.2'), null, 'the grid was not over-filled');
+  preset.dispose();
+});
+
+test('clicking the same recipe again adds another set while storage has ingredients', async () => {
+  const filled: string[] = [];
+  const { inventory, gridSlots } = createGridInventory(3, {
+    'main.0': ['minecraft:oak_planks', 8],
+  });
+  const preset = create({
+    placement: 'preset',
+    inventory,
+    gridSlots,
+    onFill: (recipe) => filled.push(recipe.id),
+  });
+  await flush();
+  const cell = find(preset.el, '[data-recipe="minecraft:crafting_table"]');
+
+  cell.dispatchEvent({ type: 'click' });
+  assert.equal(inventory.get('craft.0')?.count, 1, 'a first click prepares one craft');
+  cell.dispatchEvent({ type: 'click' });
+  assert.equal(inventory.get('craft.0')?.count, 2, 'a second click places one more set');
+  assert.equal(inventory.countItem('minecraft:oak_planks'), 8, 'each set consumed four planks');
+  assert.deepEqual(filled, ['minecraft:crafting_table', 'minecraft:crafting_table']);
+
+  // Storage is empty now: the policy must leave the grid alone and fire nothing.
+  cell.dispatchEvent({ type: 'click' });
+  assert.equal(inventory.get('craft.0')?.count, 2);
+  assert.equal(filled.length, 2);
+  preset.dispose();
+});
+
+test('a short placement fails cleanly instead of half-filling the grid', async () => {
+  const filled: string[] = [];
+  const { inventory, gridSlots } = createGridInventory(3, {
+    'main.0': ['minecraft:oak_planks', 2],
+  });
+  const preset = create({
+    placement: 'preset',
+    inventory,
+    gridSlots,
+    onFill: (recipe) => filled.push(recipe.id),
+  });
+  await flush();
+
+  // The crafting table needs four planks and only two exist. The original
+  // computed a full assignment up front and refused, so no partial grid and no
+  // success callback.
+  find(preset.el, '[data-recipe="minecraft:crafting_table"]').dispatchEvent({ type: 'click' });
+  assert.deepEqual(filled, []);
+  assert.equal(inventory.get('craft.0'), null);
+  assert.equal(inventory.countItem('minecraft:oak_planks'), 2, 'storage was not consumed');
+  preset.dispose();
+});
+
+test('host placement mode leaves the inventory to the host', async () => {
+  const filled: string[] = [];
+  const { inventory, gridSlots } = createGridInventory(3, {
+    'main.0': ['minecraft:oak_planks', 4],
+  });
+  // No `placement` option: the default keeps the backwards-compatible contract.
+  const preset = create({ inventory, gridSlots, onFill: (recipe) => filled.push(recipe.id) });
+  await flush();
+
+  find(preset.el, '[data-recipe="minecraft:crafting_table"]').dispatchEvent({ type: 'click' });
+  assert.deepEqual(filled, ['minecraft:crafting_table'], 'the host is told once');
+  assert.equal(inventory.get('craft.0'), null, 'the preset did not touch the grid');
+  assert.equal(inventory.get('main.0')?.count, 4);
+  preset.dispose();
+});
+
+test('placement "preset" requires an inventory and grid slot ids', () => {
+  assert.throws(() => create({ placement: 'preset' }), /inventory/);
+  const { inventory } = createGridInventory(3);
+  assert.throws(() => create({ placement: 'preset', inventory }), /grid slot/);
 });
 
 test('refresh re-runs the craftable predicate after the host inventory changes', async () => {

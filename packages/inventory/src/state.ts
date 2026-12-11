@@ -37,6 +37,8 @@ import {
   type StackLimitResolver,
 } from '@itemframe/core';
 
+import { Cursor } from './cursor.ts';
+
 import type {
   ChangeReason,
   ClickModifiers,
@@ -169,7 +171,15 @@ export class InventoryState {
   private readonly store = new Map<SlotId, SlotRecord>();
   /** Container id → slot ids, in layout order. */
   private readonly containersById = new Map<string, SlotId[]>();
-  private heldStack: ItemStack | null = null;
+  /**
+   * The carried stack.
+   *
+   * Injectable so several menus can drive one cursor: a player inventory shared by
+   * a crafting table and a furnace overlay must not grow a second carried stack,
+   * which would put two held-item layers on screen.
+   */
+  readonly cursor: Cursor;
+  private ownsCursor = false;
   private journal: Journal | null = null;
   private drag: DragSession | null = null;
   private disposed = false;
@@ -183,6 +193,8 @@ export class InventoryState {
     }
 
     this.limits = options.limits ?? createStackLimitResolver();
+    this.ownsCursor = options.cursor === undefined;
+    this.cursor = options.cursor ?? new Cursor({ limits: this.limits });
     this.resultProvider = options.resultProvider;
     this.slots = Object.freeze([...options.slots]);
 
@@ -311,6 +323,11 @@ export class InventoryState {
   getContainer(containerId: string): readonly SlotId[] | undefined {
     const ids = this.containersById.get(containerId);
     return ids ? [...ids] : undefined;
+  }
+
+  /** Internal read-through to the shared cursor. */
+  private get heldStack(): ItemStack | null {
+    return this.cursor.stack;
   }
 
   /** The stack on the cursor, or `null`. Always a copy. */
@@ -678,6 +695,8 @@ export class InventoryState {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    // A shared cursor belongs to the scene; only dispose the one we created.
+    if (this.ownsCursor) this.cursor.dispose();
     this.drag = null;
     this.events.dispose();
   }
@@ -1112,7 +1131,7 @@ export class InventoryState {
       journal.heldTouched = true;
       journal.heldPrevious = copyStack(this.heldStack);
     }
-    this.heldStack = copyStack(next);
+    this.cursor.set(copyStack(next));
   }
 
   private requireJournal(): Journal {

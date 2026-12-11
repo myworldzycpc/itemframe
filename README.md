@@ -65,9 +65,9 @@ ItemFrame rebuilds that as a typed library with the problems fixed at the root:
 | `@itemframe/assets` | pack sources (directory, zip, memory, HTTP), override stack, JSON cache, manifest | no |
 | `@itemframe/model` | `parent` chains, item definitions (1.21.4+), blockstates, `overrides`, tint sources → `ModelIR` | no |
 | `@itemframe/render` | Canvas and CSS 3D backends, a pure-TS software rasteriser, texture animation, bitmap font, icons | yes |
-| `@itemframe/inventory` | DOM-free state machine: slots, containers, held stack, the full click matrix | no |
+| `@itemframe/inventory` | DOM-free state machine + `Menu`/`Cursor`: slots, containers, carried stack, full click matrix, picker/destroy slots | no |
 | `@itemframe/recipes` | parse, match (incl. mirroring), place, dependency graph, patches, deterministic planner | no |
-| `@itemframe/ui` | declarative screens, slots, tooltips, search, paging, tabs, modals, ponder | yes |
+| `@itemframe/ui` | declarative screens, slot widgets, shared tooltip/held layers, fonts, search, paging, tabs, modals, ponder | yes |
 | `@itemframe/presets` | vanilla screens: inventory, crafting table, furnace, creative, recipe book, calculator | yes |
 | `@itemframe/entity-models` | **optional**, opt-in geometry for entity-rendered items (chests, beds, banners, skulls) | no |
 | `itemframe` | umbrella package: `createItemFrame()`, custom elements, stylesheet | yes |
@@ -142,7 +142,7 @@ console.log(plan.missing);   // what you still need to gather
 - [Getting started](docs/en/getting-started.md) — install, build a pack, render your first icon
 - [Data packs](docs/en/packs.md) — manifest schema, index formats, merging and validation
 - [Rendering](docs/en/rendering.md) — `ModelIR`, cameras, the two backends, texture animation
-- [Inventory](docs/en/inventory.md) — the click matrix, containers, quick-move routing
+- [Inventory](docs/en/inventory.md) — the click matrix, containers, `Menu`/`Cursor`, quick-move routing
 - [Recipes and the planner](docs/en/recipes.md) — matching, graphs, patches, the solver
 - [Presets](docs/en/presets.md) — every vanilla screen and how to extend it
 - [Entity models](docs/en/entity-models.md) — the opt-in overlay for chests, beds, banners and other entity-rendered items
@@ -188,7 +188,7 @@ docs/         guides and design notes
 
 ### Tests
 
-684 tests across 111 suites, executed by Node's built-in runner against the
+727 tests across 118 suites, executed by Node's built-in runner against the
 TypeScript sources. There is no bundler in the test path, which keeps the feedback
 loop under a second and removes a whole class of "works in Vite, fails in CI"
 failures. `npm run typecheck` also typechecks the test files themselves.

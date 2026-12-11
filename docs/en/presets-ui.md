@@ -4,12 +4,19 @@ Two presets in `@itemframe/presets` are complete, standalone DOM panels rather
 than screen factories: the **creative inventory** (`createCreativeInventoryPreset`)
 and the **recipe book** (`createRecipeBookPreset`). Both are built on the DOM-free
 models (`CreativeInventoryModel`, `RecipeBookModel`), both are authored at fixed
-GUI pixels and scaled as one unit, and neither imports `@itemframe/inventory` —
-they report what the user picked through callbacks and let the host decide what
-that means.
+GUI pixels and scaled as one unit, and both are *interactive*: clicks are routed
+through a `Menu` (from `@itemframe/inventory`), the carried stack lives on a
+`Cursor`, and every tooltip goes through the document-wide `TooltipManager`.
+
+That means they no longer merely report intent through callbacks. The creative
+catalogue picks land on the cursor; the survival inventory and hotbar rows are
+real bound slots; the recipe book can place recipes into a real inventory. The
+callbacks (`onPick`, `onFill`) still exist, but as the seam for sounds, analytics
+and host mirroring rather than as the only way to act.
 
 The data models are covered in [presets.md](presets.md); the primitives under
-them (icons, tooltips, hold gesture, modal) in [ui.md](ui.md).
+them (slot widgets, tooltips, menu, cursor, fonts) in [ui.md](ui.md) and
+[inventory.md](inventory.md).
 
 ## Creative inventory preset
 
@@ -17,7 +24,7 @@ them (icons, tooltips, hold gesture, modal) in [ui.md](ui.md).
 creative menu as one self-contained widget: a tab strip of five top + five bottom
 item tabs, NeoForge-style page buttons for the **tab strip**, a right-hand
 draggable scrollbar for the **item grid**, the survival/hotbar slot rows, a
-search field and the destroy slot.
+search field, persistent tabs and the destroy slot.
 
 ```ts
 import { createCreativeInventoryPreset } from '@itemframe/presets';
@@ -28,15 +35,16 @@ const creative = createCreativeInventoryPreset({
     { id: 'tools', title: { text: 'Tools' }, items: ['minecraft:diamond_pickaxe'] },
   ],
   environment: { createIcon, resolveImageUrl, locale },
-  mode: 'all',
+  inventory: playerInventory,                 // optional; shares stacks and the cursor
   onPick: (stack, action) => {
-    if (action === 'take') give(stack!);       // the catalogue itself is never consumed
-    else clearHeld();                          // shift-click / destroy slot
+    if (action === 'take') playPickSound();   // the click is already applied to the cursor
+    else playDestroySound();
   },
 });
 
 document.body.append(creative.el);
 creative.fitTo(container);
+creative.menu.cursor.stack;                   // what the player is carrying
 ```
 
 ### Options
@@ -48,9 +56,15 @@ creative.fitTo(container);
 | `mode` | `'all'` (default, vanilla creative) or `'unlocked'` (draw every item, allow only `isUnlocked` picks) |
 | `isUnlocked` | predicate for `mode: 'unlocked'`; default "everything is unlocked" |
 | `showPersistentTabs` | ids of the persistent tabs to show; default every tab except `admin` |
-| `onPick` | `(stack \| null, 'take' \| 'destroy') => void` for a catalogue slot or the destroy slot |
+| `inventory` | player `InventoryState` the hotbar row and survival-inventory tab bind to; omit it and the preset owns an empty one with the standard `main.0…26` / `hotbar.0…8` ids |
+| `onPick` | `(stack \| null, 'take' \| 'destroy') => void`, fired after a catalogue or destroy-slot action has been applied to the cursor |
 | `scale` | initial scale; default `environment.scale ?? 1` |
 | `persistentTabs` | replace the four built-in persistent tabs wholesale |
+
+`inventory` must expose the standard `main.N` / `hotbar.N` ids (the player
+inventory layout helpers produce them); ids the inventory does not define simply
+render as permanently empty slots. Passing the scene's state is what makes the
+rows share stacks *and* the cursor with the other screens.
 
 ### Result
 
@@ -58,10 +72,12 @@ creative.fitTo(container);
 |---|---|
 | `el` | root element, already sized for the current scale |
 | `model` | the `CreativeInventoryModel`; `tab`, `page`, `setTab`, `setPage`, `setQuery` are available |
+| `menu` | the `Menu` that decides what every click means; read `menu.cursor` for the carried stack |
+| `inventory` | the player inventory behind the hotbar/survival rows (the host's instance when supplied) |
 | `setScale(scale)` | scale the whole widget; invalid values are ignored |
 | `fitTo(container, maxScale = 4)` | fit `195×216`, clamped to `0.5 … maxScale`; returns the scale used |
 | `refresh()` | repaint from current model state (e.g. after `isUnlocked` changed) |
-| `dispose()` | remove the DOM, dispose icons and both models (idempotent) |
+| `dispose()` | remove the DOM, dispose icons, tooltips, models and the owned inventory (idempotent) |
 
 ### Layout
 
@@ -77,42 +93,109 @@ from; every number below is authored pixels at scale 1.
 | item grid | 9×5 at `(9, 18)`, 18 px pitch, 16×16 cells |
 | survival inventory | 9×3 at `(9, 54)` |
 | hotbar | 9×1 at `(9, 112)` |
-| scrollbar | track `(175, 18)`, `12 × 112`; handle 12×15, proportional |
+| scrollbar | track `(175, 18)`, `12 × 112`; the thumb is the native **12×15** sprite and never stretches — only its `top` travels the 97 px it does not occupy |
 | destroy slot | `(173, 112)`, `16 × 16` |
 | tabs | `26 × 32`, 27 px pitch; top row `y = 0`, bottom row `y = 160` |
 | tab icons | `(5, 9)` on the top row, `(5, 7)` on the bottom |
 | slot chrome | 18×18 sprite at −1, 24×24 highlight at −4 |
 | panel sheets | 256×256, artwork in the top-left corner |
 
-### Behaviour
+### Tabs
 
-- **Tabs page as a strip.** Ten item tabs are visible at a time; the page
-  buttons above the stage page the strip (`n / m` label, disabled at the ends).
-  The scrollbar and the mouse wheel page the selected item tab instead.
-- **Persistent tabs.** Four built-in tabs are preset-owned chrome (`DEFAULT_PERSISTENT_TABS`):
-  `hotbar` (top row, column 5), `search` (top, 6), `admin` (bottom, 5) and
-  `inventory` (bottom, 6). Their titles are translatable components
-  (`itemframe.creative.*` with the original Chinese fallbacks). `admin` is
-  hidden by default — the original removed it in commit `79a6341` — and
-  `showPersistentTabs` is how to bring it back.
-- **Search tab.** Shows the search field (Escape clears it) and filters a pool
-  of every item in every supplied tab through `CreativeInventoryModel`, so the
-  ranked prefix-then-substring search is the model's, not a second
-  implementation.
-- **Click semantics.** Left click takes the full stack (`max_stack_size` or 64),
-  right click takes one, shift + click is `'destroy'`; the catalogue is never
-  consumed.
-- **`mode: 'unlocked'`.** Every catalogue item is still drawn, but locked items
-  get a lock overlay and report no pick.
-- **Destroy slot.** Rendered only on the survival-inventory tab; clicking it
-  calls `onPick(null, 'destroy')`.
-- **Deliberate deviations.** The survival inventory and hotbar rows are empty,
-  non-interactive placeholder slots: the preset has no player inventory to read.
-  The admin tab is an empty grid. Slots have `aria-label`s for accessibility but
-  there are **no hover tooltips**, and there is **no held item or drag** — a
-  pick is reported through `onPick`, not painted on a cursor. The catalogue is
-  infinite, and the original's `command_block` admin icon is a `barrier`
-  because `command_block` is not in the 26.4 item catalogue.
+- **Item tabs page as a strip.** Ten item tabs are visible at a time; the page
+  buttons above the stage page the strip (`n / m` label, disabled at the ends) and
+  the tab strip itself is never scrolled by the wheel.
+- **The scrollbar and the wheel page the selected tab's items.** The thumb keeps
+  its native 12×15 size; `renderScroller` only changes `top` proportionally across
+  the remaining 97 px, uses the `scroller_disabled` sprite when there is a single
+  page, and drag/click maps the pointer back into authored space so it works at
+  any scale.
+- **Persistent tabs are preset chrome.** Four built-in tabs live in
+  `DEFAULT_PERSISTENT_TABS`: `hotbar` (top row, column 5), `search` (top, 6),
+  `admin` (bottom, 5) and `inventory` (bottom, 6). Their titles are translatable
+  (`itemframe.creative.*` with the original Chinese fallbacks). They are not
+  paged: whenever they are configured they are laid out (`display: block`) in
+  their fixed slot. `showPersistentTabs` selects which ones exist; the default
+  includes `hotbar`, `search` and `inventory`, and hides `admin` — the original
+  removed the admin tab in commit `79a6341`.
+- **The search tab** shows the search field (focused on entry, Escape clears it)
+  and reuses `CreativeInventoryModel` over a synthetic catalogue that is the union
+  of every supplied tab's items, so the ranked prefix-then-substring search, paging
+  and changes are the model's, not a second implementation.
+- **The survival-inventory tab** shows the `tab_inventory` panel sheet, the 27
+  `main.*` slots, the always-visible hotbar row and the destroy slot; its title is
+  empty because the vanilla sheet carries it.
+- **The "saved hotbar" tab** shows the `tab_items` sheet and the always-visible
+  hotbar row, with the grid and main layers hidden. It has no saved-hotbar data
+  source of its own (see [Remaining gaps](#remaining-gaps)).
+- **The admin tab**, when configured, is a 9×5 grid of empty picker slots with the
+  disabled scrollbar; there is no admin item pool.
+
+### Click semantics
+
+Every catalogue slot is a `picker` slot in the menu and every survival/hotbar slot
+is a bound `slot`; the destroy slot is a `destroy` slot. The menu implements the
+vanilla creative rules:
+
+| Held cursor | Input | Result |
+|---|---|---|
+| empty | left / right click | take one |
+| empty | middle click / shift + left click | take a full stack, no routing |
+| same item | left click | add one to the cursor (capped at 64) |
+| same item | right click | destroy one from the cursor |
+| different item | left click | destroy the whole cursor stack |
+| different item | right click | destroy one from the cursor |
+| any | number key `1`–`9` over a picker slot | set that hotbar slot to a full stack of the picker item |
+| any | click on the destroy slot | throw away the carried stack |
+
+The catalogue is never consumed. `onPick` fires *after* the click is applied, with
+`'take'` for a pick and `'destroy'` for a destroy; hosts use it for sound and
+analytics, and to mirror the cursor themselves.
+
+### Quick move per tab
+
+Shift-click behavior depends on the active tab, which is exactly what
+`Menu.setQuickMove` exists for — the menu keeps its slots for its whole life, and
+the preset swaps the provider when the tab changes (`syncMenu`):
+
+| Active tab | Quick-moved slot | Result |
+|---|---|---|
+| survival inventory | hotbar item | moved into `main.*` |
+| survival inventory | main item | moved into `hotbar.*` |
+| every other tab | hotbar / main item | destroyed (creative has no inventory behind it) |
+| every tab | catalogue picker | full stack onto the cursor, no routing |
+
+The preset never installs quick-move rules on the host's inventory: the stack ids
+belong to the host, but the policy ("the survival tab moves, every other tab
+deletes") is the creative screen's, so it lives in the menu.
+
+### Tooltips
+
+Every slot — pickers, bound slots, the destroy slot — registers
+`() => menu.describe(slotId)` with the document's `TooltipManager`, so the whole
+page has one tooltip and the destroy slot keeps explaining itself while the player
+carries an item. The preset calls `tooltips.setScale(next)` whenever the GUI scale
+changes.
+
+### Remaining gaps
+
+The previous revision of this page listed the whole interaction model as missing;
+that is no longer true. What is still true:
+
+- **No saved-hotbar data source.** The `hotbar` persistent tab has no saved
+  hotbar sets to read or write, so it renders its panel sheet, title and the
+  always-visible hotbar row, but no grid of saved bars. (`hotbar.N` slots are the
+  live player hotbar, shared with the survival tab.)
+- **No admin item pool.** The admin tab, when shown, is an empty 9×5 picker grid.
+- **No cursor mirror in the preset itself.** The preset applies picks to
+  `menu.cursor` and reports them through `onPick`, but it does not paint a
+  held-item layer. A host that wants the vanilla held item mounts the document's
+  `CursorLayer` (or uses a `SlotBinding`) for the same cursor; `onPick` remains the
+  hook for hosts that draw their own.
+- **The survival rows are only as full as the inventory you give it.** Without an
+  `inventory` option the preset owns an empty state, so the rows start empty.
+- The admin icon is a `barrier` because the original's `command_block` is not in
+  the 26.4 item catalogue.
 
 ## Recipe book preset
 
@@ -129,13 +212,25 @@ const book = createRecipeBookPreset({
   environment: { createIcon, resolveImageUrl, locale: app.locale },
   station: 'minecraft:crafting_table',
   canCraft: (recipe) => canCraftFromInventory(recipe),
-  // The preset has already called model.select(recipe) when this runs.
+  // Host placement (the default): the preset has already called model.select(recipe).
   onFill: (recipe) => book.model.placeInto(inventory, gridSlots),
   onPonder: (recipe) => ponder.open(recipe),
 });
-
 document.body.append(book.el);
 book.fitTo(container);
+```
+
+Or let the preset apply the original page's placement policy itself:
+
+```ts
+const book = createRecipeBookPreset({
+  index: app.recipes.index,
+  environment,
+  placement: 'preset',
+  inventory,
+  gridSlots: ['craft.0', 'craft.1', 'craft.2', 'craft.3', 'craft.4',
+    'craft.5', 'craft.6', 'craft.7', 'craft.8'],
+});
 ```
 
 ### Options
@@ -144,14 +239,19 @@ book.fitTo(container);
 |---|---|---|
 | `index` | — | `RecipeIndex` to browse (required) |
 | `environment` | — | `UiEnvironment` (required); icons fall back to text, a missing `resolveImageUrl` means no sprites |
-| `station` | `'minecraft:crafting_table'` | station whose recipes are shown |
+| `station` | `'minecraft:crafting_table'` | station whose recipes are shown; a furnace/smoker station uses the flame filter sprites |
 | `columns` / `rows` | `5` / `4` | visible grid; larger grids keep the authored origin and 25 px pitch and overflow the 147 px frame |
-| `tags` | — | accepted but deliberately unread; `placeInto` already defaults to `index.tags` |
+| `tags` | `index.tags` | tag expansion for ingredient matching and the preset placement policy |
 | `filter` | none | extra predicate applied before pagination |
 | `canCraft` | always `true` | drives the craftable toggle and the slot frames; without it every recipe counts as craftable |
-| `onFill(recipe)` | none | click callback, after `model.select(recipe)` |
+| `onFill(recipe)` | none | placement callback: every click in `'host'` mode, once per successful cycle in `'preset'` mode |
 | `onPonder(recipe)` | none | pointer-rest callback |
-| `onOpenFurnace()` | none | renders the rewrite-only furnace shortcut when supplied |
+| `placement` | `'host'` | who applies the placement policy, see below |
+| `inventory` | — | inventory the `'preset'` policy reads/writes (required for `placement: 'preset'`) |
+| `gridSlots` | — | row-major crafting-grid slot ids for the `'preset'` policy (required for it); length decides the shape (4 → 2×2, 9 → 3×3) |
+| `storageSlots` | player-inventory slots | slots that count as storage for returning displaced grid items and counting ingredients |
+| `stackLimit` | the inventory's resolver | per-item stack limit when adding another set to an occupied grid cell |
+| `onOpenFurnace()` | none | accepted for compatibility; the preset **renders no furnace shortcut** (opening the furnace is the host's affordance) |
 | `scale` | `environment.scale ?? 1` | initial uniform scale |
 | `tabs` | `DEFAULT_RECIPE_BOOK_TABS` | five category tabs; keep it at five, the strip fits no more |
 | `ponderHoldMs` | `900` | rest time that fires `onPonder` |
@@ -167,7 +267,7 @@ book.fitTo(container);
 | `setCraftableOnly(on)` | toggle the craftable filter (green check); defaults to **on** |
 | `craftableOnly` | current toggle state |
 | `refresh()` | re-run `canCraft` (via `model.invalidateFilters()`) and repaint |
-| `dispose()` | drop listeners, icons, timers and the root; the model is sealed |
+| `dispose()` | drop listeners, tooltip registrations, icons, timers and the root; the model is sealed |
 
 ### Layout
 
@@ -184,8 +284,7 @@ against the source page instead of trusted.
 | craftable toggle | `(110, 12)`, `26 × 16` (native sprite size, never stretched) | `.recipe-filter` |
 | grid | `(11, 31)`, 25 px pitch, 25×25 cells, icon `(4, 4)` 16×16 | `.recipe-button`, `.recipe-icon.front`, `recipe-book-view.js:117-118` |
 | pager | previous `x = 38`, next `x = 93`, `y = 137`, 12×17; label `y = 141`, width 147 | `.recipe-page-button(.previous/.next)`, `.recipe-page-number` |
-| alternatives popup | 24×24 buttons, 25 px pitch, 8 px padding, 4 px nine-slice border, 4 columns (5 from 16 entries) | `.recipe-overlay(-button)`, `recipe-book-view.js:498-515` |
-| furnace shortcut | `(119, 137)`, 24×24 | **rewrite-only, not vanilla geometry** |
+| alternatives popup | 24×24 buttons, 25 px pitch, 8 px padding, 4 px nine-slice border, 4 columns (5 above 16 entries); each button is a 3×3 ingredient preview (7 px mini-pitch, icons scaled 0.375) | `.recipe-overlay(-button)`, `recipe-book-view.js:498-515`, `appendMiniIcon` |
 
 The root has `overflow: visible` because the category tabs hang off its left
 edge, and `el` is `role="dialog"` with `data-preset="recipe-book"`.
@@ -197,30 +296,84 @@ edge, and `el` is `role="dialog"` with `data-preset="recipe-book"`.
   (`category: null`) clears the category and focuses the search field. Clicking
   a category the station does not have is rejected and the previous tab stays
   selected. Labels stay Chinese because the legacy site is the reference and the
-  library has no translation for tab names — pass `tabs` to relabel them.
+  library has no translation for tab names — pass `tabs` to relabel them. Hover
+  uses a brightness filter, because the 26.4 pack ships `tab`/`tab_selected` but
+  no `tab_highlighted` sprite.
 - **Search.** Filters through the model (`setQuery`) across recipe id, group,
   category and output/byproduct ids.
 - **Craftable toggle.** Calls `model.setFilter` (which clears the cache, rewinds
-  to page 0 and re-pages), and swaps `filter_enabled` / `filter_disabled` (the
-  `furnace_filter_*` variants on furnace/smoker stations). It shows green check /
-  grey X slot frames per recipe from `canCraft`.
-- **Pager.** Label is `page+1 / maxPage+1`; arrows are hidden at the ends and
-  the label hides for a single page.
+  to page 0 and re-pages) and swaps `filter_enabled` / `filter_disabled` (the
+  `furnace_filter_*` variants on furnace/smoker stations). On hover it uses the
+  26.4 `filter_enabled_highlighted` / `filter_disabled_highlighted` sprites, and
+  falls back to a `brightness(1.12)` filter when the pack lacks them. It shows
+  green check / grey X slot frames per recipe from `canCraft`.
+- **Pager.** Label is `page+1 / maxPage+1`; arrows are hidden at the ends and the
+  label hides for a single page. Hover swaps in
+  `page_forward_highlighted` / `page_backward_highlighted` with the same
+  brightness fallback.
+- **Every tooltip goes through the document's `TooltipManager`.** Tab labels, the
+  previous/next buttons, the craftable toggle, recipe cells (item name + count)
+  and the alternatives options all register providers on the shared manager, so
+  they draw the same box as an item slot instead of a second private tooltip.
 - **Fill and ponder.** Left click selects the recipe (the preset calls
-  `model.select`) and then calls `onFill(recipe)`; the preset never places items
-  itself. Resting the pointer for `ponderHoldMs` (900 ms) calls `onPonder(recipe)`
-  and suppresses the click that would otherwise follow.
-- **Alternatives popup.** Right-click a recipe to list other recipes for the same
-  result; picking one selects it and calls `onFill`. The popup owns and disposes
-  its own icons, and closes when the set changes.
-- **Furnace shortcut.** `onOpenFurnace` renders a 24×24 overlay button in the
-  panel's bottom-right; it is an affordance added by the rewrite, not vanilla
-  geometry.
+  `model.select`) and then either calls `onFill(recipe)` (host placement) or runs
+  the placement policy (preset placement). Resting the pointer for `ponderHoldMs`
+  (900 ms) calls `onPonder(recipe)` and suppresses the click that would otherwise
+  follow.
+- **Alternatives popup.** Right-clicking a recipe lists every recipe with the same
+  output, craftable variants first, as 24×24 buttons. Each button is a **3×3
+  ingredient-grid preview**: shaped recipes are cropped to their non-empty
+  bounding box and centred only when smaller than half the grid (so a 2×2 sits
+  top-left, as in vanilla), shapeless/cooking recipes lay ingredients out in
+  order, and each ingredient contributes one mini icon. The button background is
+  the `crafting_overlay` sprite, or `furnace_overlay` for cooking variants (a flat
+  grey box when the pack lacks them). The popup is clamped inside the panel, uses
+  the `overlay_recipe` nine-slice frame when available, and owns its icons and
+  tooltip registrations until it closes (picking a variant, clicking away, Escape
+  or the next render).
 - **Refresh after inventory changes.** The model caches its filtered list; after
   moving items, call `refresh()` so a craftable-only view is re-evaluated.
+
+### Placement policy
+
+`placement: 'host'` (the default) keeps the original contract: the book selects
+the recipe and calls `onFill(recipe)`; the host fills its own grid, usually with
+`model.placeInto`.
+
+`placement: 'preset'` moves the original page's crafting-grid policy into the
+preset. It requires `inventory` and `gridSlots` (construction throws otherwise)
+and works in this order:
+
+1. **The grid already holds this recipe** → add **one more set**: every occupied
+   cell is incremented by one, taking one item of each cell's own id from storage.
+   The click is refused *before* mutating anything if any cell is at its stack
+   limit or storage is short, so a repeated click means "prepare two crafts per
+   cell", not a no-op.
+2. **The grid holds something else** → return every grid stack to storage, then
+   fill one fresh set of the clicked recipe.
+3. **Fresh fill is all-or-nothing on shortage.** `canPlaceRecipe` is checked
+   against storage *before* `placeInto` runs; if ingredients are missing, nothing
+   is placed in the grid (the displaced items stay in storage).
+4. `onFill(recipe)` fires **once per successful cycle**, never per internal step.
+
+Returning the grid is best-effort: items that already moved into storage stay
+there, and the cycle fails without dropping anything if a displaced stack does not
+fit. The result grid, result/output slots and the grid itself are never used as
+storage.
+
+### Deviations
+
+- **The furnace shortcut button is gone.** The legacy rewrite drew a 24×24 button
+  in the panel's bottom-right; the original page has no such rule, so the preset
+  no longer renders it. `onOpenFurnace` is accepted for API compatibility only —
+  opening the furnace is the host's affordance now.
+- **Hover sprites depend on the pack.** The preset prefers the real 26.4
+  `*_highlighted` sprites and falls back to `brightness()` on older packs; tab
+  hover never had a highlighted sprite and always uses the brightness filter.
+- The five Chinese tab labels are the legacy reference; pass `tabs` to relabel.
 
 ## See also
 
 - [Presets](presets.md) — `ScreenDefinition`, furnace simulation, the data models
-- [The GUI system](ui.md) — `ScreenView`, `GuiLayer`, tooltips, hold gesture, modal
-- [Inventory](inventory.md) — the state the host fills and reads
+- [The GUI system](ui.md) — `ScreenView`, `SlotWidget`, `TooltipManager`, `CursorLayer`, fonts
+- [Inventory](inventory.md) — `Menu`, `Cursor`, the click matrix

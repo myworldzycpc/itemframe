@@ -70,7 +70,7 @@ npx itemframe-cli pack build \
 | `--include-namespace <ns>` | files under `assets/<ns>/` and `data/<ns>/` |
 | `--include-path <glob>` | paths matching at least one glob |
 | `--exclude-path <glob>` | drops paths matching any glob |
-| `--include-id <ns:path>` | files whose path is plausibly tied to that id |
+| `--include-id <ns:path>` | files whose basename is exactly that id's path |
 
 A file is kept when it passes the namespace filter (if any), matches at least one
 include path or id (when any are given), and matches no exclude glob. Filters
@@ -85,12 +85,20 @@ matches zero directories (a pattern built from `assets/x/` + `**` + `/foo*`
 matches `assets/x/foo.json` as well as `assets/x/models/foo.json`). Patterns are
 case-sensitive and pack-relative.
 
-`--include-id` is a documented **path heuristic, not a dependency walk**:
-`ns:path` expands to `assets/<ns>/**/<path>*` and `data/<ns>/**/<path>*`, which
-covers models, item definitions, textures, recipes and tags named after the id.
-It does not keep name translations (those live in shared `lang/*.json`), textures
-whose file name differs from the id, or anything a kept file references
-indirectly.
+`--include-id` matches a **file whose basename is exactly the id's path**
+(optionally followed by `.` and an extension), not a prefix. `ns:path` expands to
+`assets/<ns>/**/<path>.*` and `data/<ns>/**/<path>.*`, plus `**/<path>` itself so
+an extension-less file named exactly after the id is kept too. So
+`elements-plus:steel_pipe` keeps `models/item/steel_pipe.json`,
+`models/block/steel_pipe.json`, `blockstates/steel_pipe.json`,
+`textures/block/steel_pipe.png` and `recipe/crafting/steel_pipe.json`, but **not**
+`steel_pipe_i.json`, `steel_pipe_from_rust.json`, `rust_steel_pipe.json` or
+`waxed_steel_pipe.json`. Namespaced subpaths work the same way:
+`minecraft:block/stone` matches `**/block/stone.*`.
+
+This is a documented **path heuristic, not a dependency walk**: it does not keep
+name translations (those live in shared `lang/*.json`), textures whose file name
+differs from the id, or anything a kept file references indirectly.
 
 ## Minecraft asset store (`.minecraft/assets`)
 
@@ -149,13 +157,13 @@ npx itemframe-cli pack build \
 npx itemframe-cli pack merge ./packs/base ./packs/extras --out ./packs/site
 ```
 
-`--include-id elements-plus:steel_pipe` matches `steel_pipe*` but not the
-`rust_steel_pipe` / `waxed_steel_pipe` neighbours; per-namespace lang files need
-their own `--include-path` because the id heuristic only looks at paths named
-after the id. Merge rebuilds every index (items, models, names, tags, stack
-limits, creative tabs, recipes) from the merged `assets/` + `data/` tree instead
-of copying one input's index, so merging filtered extras into a full base cannot
-drop the base's items.
+`--include-id elements-plus:steel_pipe` keeps only the exact `steel_pipe` files,
+not the `steel_pipe_i` / `rust_steel_pipe` / `waxed_steel_pipe` neighbours or
+`steel_pipe_from_rust`; per-namespace lang files need their own `--include-path`
+because the id heuristic only looks at paths named exactly after the id. Merge
+rebuilds every index (items, models, names, tags, stack limits, creative tabs,
+recipes) from the merged `assets/` + `data/` tree instead of copying one input's
+index, so merging filtered extras into a full base cannot drop the base's items.
 
 ## Output
 

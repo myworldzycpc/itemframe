@@ -1,16 +1,21 @@
 # The GUI system
 
 `@itemframe/ui` renders a `ScreenDefinition` as DOM, binds pointer and keyboard
-input to an `InventoryState`, and owns everything that floats above a screen: the
-held item, tooltips, hold-to-ponder gestures, dialogs and ponder scenes. It does
-not render item icons or read packs itself — those arrive through a small
-`UiEnvironment` — so the same screen works with Canvas, CSS 3D, a static image
-or a test double.
+input to a `Menu` (or, for simple screens, straight to an `InventoryState`), and
+owns everything that floats above a screen: the cursor mirror, tooltips,
+hold-to-ponder gestures, dialogs and ponder scenes. It does not render item icons
+or read packs itself — those arrive through a small `UiEnvironment` — so the same
+screen works with Canvas, CSS 3D, a static image or a test double.
+
+The layer split is the vanilla one: `@itemframe/inventory`'s `Menu` decides what a
+click *means* (including picker and destroy slots), and this package decides what
+it *looks like*. Slots are widgets, not inventory accessors; the floating layers
+are document-wide singletons, not per-binding ones.
 
 Screens are data; see [presets.md](presets.md) for the `ScreenDefinition`
 vocabulary and the vanilla screens. This page covers composition and interaction:
-one scaled unit for several screens, progress widgets, the shared floating
-layers, and the ponder/modal widgets.
+one scaled unit for several screens, slot widgets, progress widgets, the shared
+floating layers, fonts, and the ponder/modal widgets.
 
 ## UiEnvironment
 
@@ -24,6 +29,7 @@ nothing but a `document`.
 | `locale` | translations for `translatable` components (titles, labels, tooltips) |
 | `document` | document to create nodes in; defaults to the global one |
 | `scale` | base GUI scale; multiplies every authored pixel, default `1` |
+| `fonts` | `FontStack` used to segment text so each face gets its own shadow offset; defaults to `VANILLA_FONT_STACK` (see [Fonts](#fonts)) |
 | `onDiagnostic` | `{ code, message } => void` for non-fatal problems (`ui/missing-background`, `ui/background-error`) |
 
 ## ScreenView
@@ -48,6 +54,28 @@ view.setScale(3);
 view.fitTo(container);                       // returns the scale used
 ```
 
+A host that brings its own slot widgets (pickers, the destroy slot) supplies a
+factory; the view calls it once per slot placement and keeps using the returned
+widget on refresh:
+
+```ts
+import { DestroyItemSlotWidget, SlotWidget } from '@itemframe/ui';
+import { Menu } from '@itemframe/inventory';
+
+const menu = new Menu({ slots: definition.slots.map((slot) => ({ id: slot.id })), inventory });
+
+const view = new ScreenView({
+  definition,
+  environment,
+  getStack: (slotId) => menu.get(slotId),
+  widgetFactory: (slot) =>
+    slot.id === 'destroy'
+      ? new DestroyItemSlotWidget({ id: slot.id, x: slot.x, y: slot.y, environment })
+      : new SlotWidget({ id: slot.id, x: slot.x, y: slot.y, environment }),
+  tooltipFor: (slot) => () => menu.describe(slot.id),
+});
+```
+
 | Member | Meaning |
 |---|---|
 | `el` / `gui` | outer box (`width × scale`) and authored layer (`width × height`) |
@@ -58,11 +86,18 @@ view.fitTo(container);                       // returns the scale used
 | `fitTo(container, maxScale = 4)` | fit both axes, clamped to `0.5 … maxScale`; returns the current scale for a zero-width container |
 | `refresh()` | re-read every slot from `getStack` |
 | `setStack(id, stack)` / `setHighlight(id \| null)` | paint one slot / hover |
+| `widgetFor(slotId)` | the `SlotWidget` for a slot id (`undefined` for unknown ids) |
 | `slotFromEvent(event)` | slot id under an event target |
 | `placement(id)` / `widget(id)` | authored placement metadata / widget element |
 | `setProgress(id, value)` / `progress(id)` | see below |
 | `setIconFactory(factory)` | swap the icon backend without rebuilding the DOM |
 | `dispose()` | remove `el` and dispose every icon |
+
+`ScreenViewOptions` is `{ definition, environment?, getStack?, scale?,
+widgetFactory?, tooltipFor? }`. `widgetFactory` must return a `SlotWidget` (or a
+subclass); `tooltipFor` is the tooltip provider handed to the default widget, so a
+host without a `SlotBinding` can still register
+`view.widgetFor(id)?.tooltip()` with its own manager.
 
 ### Progress widgets
 
@@ -106,6 +141,47 @@ unknown id. `createFurnacePreset` drives `furnace.lit` from
 `burnTime / burnTotal` and `furnace.cook` from `cookProgress / cookTotal` on
 every `tick`.
 
+## Slot widgets
+
+A slot is a widget before it is an inventory. The creative catalogue and the
+destroy slot are *not* backed by container state at all, yet they must look and
+behave like slots (hover highlight, tooltip, click). So `SlotWidget` owns the
+presentation and the tooltip, and the DOM-free `Menu` decides what a click means.
+
+```ts
+import { SlotWidget, ItemPickerSlotWidget, DestroyItemSlotWidget } from '@itemframe/ui';
+
+const slot = new SlotWidget({
+  id: 'main.0',
+  x: 8,
+  y: 8,
+  environment,
+  tooltip: () => ({ stack: inventory.get('main.0') }),   // re-read on every hover
+});
+slot.setStack(inventory.get('main.0'));
+slot.setHighlight(true);
+slot.el.dataset.slot;            // 'main.0'
+slot.tooltip();                  // SlotTooltip | null
+```
+
+| Member | Meaning |
+|---|---|
+| `options.id`, `x`, `y` | slot id (becomes `data-slot`) and authored GUI coordinates |
+| `options.size` | icon box in GUI pixels, default `16` |
+| `options.environment` | `UiEnvironment` (icon factory is required for real icons) |
+| `options.tooltip` | `() => SlotTooltip \| null`, read on every hover |
+| `el` | the positioned element: icon, count label, hover highlight, `role="button"` |
+| `setStack(stack)` / `setHighlight(on)` | repaint the icon and count / hover |
+| `setTooltip(provider)` | replace the tooltip provider |
+| `tooltip()` | current tooltip (falls back to the shown stack) |
+| `setIconFactory(factory)` | swap the icon backend without rebuilding the slot |
+| `dispose()` | stop painting and remove the element |
+
+The subclass `ItemPickerSlotWidget` adds `setItem(stack)` / `getItemId()` for the
+catalogue (the "fake item") case, and `DestroyItemSlotWidget` renders an empty slot
+whose tooltip is the destroy description. Neither has a click handler: the screen
+delegates pointer events to its menu, which is where the semantics live.
+
 ## Composing screens: GuiLayer
 
 A vanilla page is rarely one screen: the crafting page puts the recipe book next
@@ -124,7 +200,7 @@ import {
   furnaceScreen,
 } from '@itemframe/presets';
 
-// One inventory for both screens; the host switches shift-click rules per screen.
+// One inventory for both screens: one cursor, and the active menu owns shift-click routing.
 const inventory = createSharedInventory([craftingTableScreen(), furnaceScreen('furnace')]);
 const layer = createGuiLayer({ width: 352, height: 166, scale: 2 });
 const environment = { createIcon, resolveImageUrl, locale };   // no `scale`!
@@ -176,8 +252,11 @@ Three rules make the composition behave like one GUI:
    `ScreenPresetOptions.getScale`) feeds them `layer.scale`. Without it they
    stay at the view's own (1×) scale and look tiny.
 
-Because a shared inventory can hold only one set of shift-click rules and one
-result provider, the host switches them when the active container changes:
+A shared inventory keeps one cursor and one rule set, and the rule set belongs to
+the active `Menu` (the presets' default menu delegates to the state's rules, so the
+snippet below still applies; a host that builds a menu per screen swaps menus
+instead). The result provider is still per state, so the host switches them when
+the active container changes:
 
 ```ts
 inventory.setQuickMoveRules(furnace.quickMoveRules);
@@ -200,7 +279,7 @@ import { SlotBinding } from '@itemframe/ui';
 
 const binding = new SlotBinding({
   view,
-  inventory,
+  menu,                          // preferred: slots, pickers, destroy, quick-move
   getScale: () => layer.scale,   // optional; defaults to view.currentScale
   onInteraction: ({ slotId, kind }) => playClickSound(kind),
 });
@@ -208,38 +287,120 @@ const binding = new SlotBinding({
 
 | Option | Meaning |
 |---|---|
-| `view` / `inventory` | the screen to bind and the state to drive |
-| `tooltip` | shared `TooltipController`; created (and owned) when omitted |
+| `view` | the screen to bind |
+| `menu` | the `Menu` that defines the slots and owns the click semantics; preferred over `inventory` |
+| `inventory` | convenience: the binding builds a plain one-slot-per-definition menu over this state |
 | `keyboard` | enable 1–9, F, Q shortcuts; default `true` |
-| `onInteraction` | called after every user interaction with `{ slotId?, kind }` |
+| `onInteraction` | called after every user action with `{ slotId?, kind }` (forwarded from `menu.events.action`) |
 | `getScale` | effective GUI scale for the floating layers; default `() => view.currentScale` |
+
+The binding owns no floating layers: it registers each slot element with the
+document's `TooltipManager` (provider `() => menu.describe(slotId)`), attaches to
+the document's ref-counted `CursorLayer` with `menu.cursor`, and forwards
+`menu.events.on('action')` to `onInteraction`. Disposing the binding unregisters
+those — the shared layers survive other screens.
 
 | Input | Intent |
 |---|---|
-| left click | `click(slot, { button: 'left' })` |
-| right click | `click(slot, { button: 'right' })` |
-| shift + left click | `quickMove(slot)` |
-| double click (within 320 ms) | `click(slot, { doubleClick: true })` |
-| press + drag | `beginDrag` → `dragOver` → `endDrag` |
-| `1`–`9` over a slot | `swapWithHotbar(slot, n - 1)` |
-| `F` over a slot | `swapOffhand(slot)` |
-| `Q` / `Ctrl+Q` | drop one / the whole stack, or `dropHeld` when nothing is hovered |
+| left click | `menu.click(slot, { button: 'left' })` |
+| right click | `menu.click(slot, { button: 'right' })` |
+| middle click | `menu.click(slot, { middle: true })` |
+| shift + left click | `menu.quickMove(slot)` |
+| double click (within 320 ms) | `menu.click(slot, { doubleClick: true })` |
+| press + drag | `menu.beginDrag` → `dragOver` → `endDrag` |
+| `1`–`9` over a slot | `menu.swapWithHotbar(slot, n - 1)` |
+| `F` over a slot | `menu.swapOffhand(slot)` |
+| `Q` / `Ctrl+Q` | `menu.dropSlot(slot, all)` when hovered, else `menu.dropCursor(all)` |
 
 Keyboard handling is scoped to `view.el` while it has focus, so two inventories
 on one page do not make `Q` ambiguous. `bindSlots(options)` creates a binding and
 returns `{ binding, dispose }`.
 
-### The held item
+## Floating layers
 
-The held stack is a fixed-position layer appended to `document.body`, not to the
-screen, so it can follow the pointer past the GUI. With `getScale` (or the
-view's own scale) it:
+The held item and the tooltip live above the GUI, which means they must be
+document-wide singletons: one binding per screen would otherwise create one held
+layer per screen. `CursorLayer` and `TooltipManager` own those singletons and
+ref-count their clients.
 
-- is positioned at the pointer and scaled by the same factor as the GUI;
-- shows its count in `if-held-count` when `count > 1` (vanilla hides `1`);
-- carries the `if-root` class so it inherits the palette variables outside any
-  screen root;
-- is disposed and removed when the held stack becomes empty.
+### The held-item layer (`CursorLayer`)
+
+`CursorLayer` owns the single `.if-held-layer` element for a document and mirrors
+whichever `Cursor` is active. `CursorLayer.for(document)` returns the shared
+instance; `attach(cursor, iconFactory)` claims it (ref-counted) and returns a
+disposable:
+
+```ts
+import { CursorLayer } from '@itemframe/ui';
+
+const layer = CursorLayer.for(document);
+const attachment = layer.attach(menu.cursor, environment.createIcon);
+
+layer.move(event.clientX, event.clientY);
+layer.setScale(2);
+layer.currentScale;         // 2
+layer.visible;              // true while something is carried
+
+attachment.dispose();       // release this binding's claim
+```
+
+| Member | Meaning |
+|---|---|
+| `for(doc)` | the shared layer for a document (created on first use) |
+| `attach(cursor, factory)` | mirror `cursor`; ref-counted, so several bindings can share one cursor; returns `{ dispose() }` |
+| `move(x, y)` | follow the pointer, in viewport pixels |
+| `setScale(scale)` | match the GUI scale the cursor belongs to |
+| `currentScale` | the current scale |
+| `visible` | `true` while something is carried |
+| `dispose()` | remove the element; the next `for()` builds a fresh one |
+
+The layer is fixed-position on `document.body`, not inside the screen, so it can
+follow the pointer past the GUI; it carries the `if-root` class so it inherits the
+palette variables outside any screen root; it shows its count in `if-held-count`
+when `count > 1` (vanilla hides `1`); and the count element is a permanent child,
+so a host without an icon renderer still reports the carried amount.
+
+The bug this removes is concrete: the old per-inventory implementation created one
+layer per binding, so opening a furnace overlay and then picking something up
+produced two `.if-held-layer` elements — the same stack painted twice. There is
+now exactly one layer per document, and a second binding attaches to the same
+cursor rather than adding a second mirror.
+
+### Tooltips (`TooltipManager`)
+
+`TooltipManager` is the widget-facing layer over `TooltipController`: one tooltip
+per document, a registration per element, and a provider re-read on every hover so
+a slot can change its description without re-registering.
+
+```ts
+import { TooltipManager } from '@itemframe/ui';
+
+const tooltips = TooltipManager.for(document, locale, fonts);
+const registration = tooltips.register(slotEl, () => menu.describe('destroy'));
+
+tooltips.setScale(2);       // match the GUI scale
+tooltips.hide();            // e.g. on Escape
+registration.dispose();     // unregister
+```
+
+| Member | Meaning |
+|---|---|
+| `for(document, locale?, fonts?)` | the shared instance for a document; the first call's `locale`/`fonts` win, later calls return it |
+| `register(el, provider)` | hover/focus registration; returns `{ dispose() }`, because widgets come and go as tabs change |
+| `unregister(el)` | drop a registration (idempotent) |
+| `setScale(scale)` | scale the tooltip with the active GUI |
+| `hide()` | hide immediately |
+| `dispose()` | forget every registration, dispose the controller and the element |
+
+A registration's provider returns `SlotTooltip` (`{ stack, description? }`). The
+manager draws the item tooltip and then appends the widget's description line, so
+the destroy slot keeps explaining itself **while the player carries an item** —
+with a plain per-stack tooltip the carried item would otherwise hide it.
+Descriptions are localisation keys when the locale knows them, with a built-in
+fallback table (`destroy` → 销毁物品). Because there is one controller, hovering a
+second slot reuses the same element instead of stacking a second tooltip; widgets
+register on creation and unregister on disposal so a stale element cannot keep a
+tooltip alive.
 
 ## TooltipController
 
@@ -271,6 +432,17 @@ tooltip.hide();
 | `setScale(scale)` | scale the whole tooltip; non-finite/`<= 0` becomes `1` |
 | `setHold(segments \| null)` | draw one cell per segment under the content, or remove the bar |
 | `dispose()` | remove the element |
+
+Constructor options (`TooltipOptions`):
+
+| Option | Meaning |
+|---|---|
+| `locale` | translations for item names and `translatable` content |
+| `fonts` | `FontStack` for tooltip text; defaults to the vanilla pair (see [Fonts](#fonts)) |
+| `iconFactory` | renders item icons inline when `showIcons` is set |
+| `extraLines` | `(stack) => TextComponent[]` appended to every tooltip (e.g. the id) |
+| `maxWidth` | maximum width in CSS pixels, default `240` |
+| `showIcons` | draw item icons inline at 16 px each |
 
 `setScale` exists because vanilla draws tooltips in GUI space: at 4× the text
 really is four times bigger, and a fixed 10 px label next to 64 px slot icons
@@ -414,6 +586,57 @@ modal.close();
 restored through a duck-typed `focus()` call, so closing a modal works in a DOM
 shim (and in tests) that defines elements but no `HTMLElement` constructor.
 
+## Fonts
+
+A Minecraft string is not drawn by a single font. ASCII goes through the bitmap
+sheet, which is rasterised at one GUI pixel per glyph pixel and therefore gets
+vanilla's fixed one-pixel shadow; everything the sheet lacks — CJK, most of
+Unicode — falls through to Unifont, which is rasterised at **half** a GUI pixel
+per glyph pixel, so the same one-font-pixel shadow offset is only `0.5` GUI
+pixels. A single CSS `text-shadow` on the whole string cannot express that.
+
+`FontSpec` + `FontStack` model the choice, and text is segmented into same-font
+runs so each run gets its own inline shadow:
+
+```ts
+import { VANILLA_FONT_STACK, resolveFont, segmentByFont, type FontStack } from '@itemframe/ui';
+
+const fonts: FontStack = {
+  fonts: [
+    {
+      id: 'minecraft',
+      family: 'var(--if-font)',
+      matches: (codePoint) => codePoint < 0x80,
+      shadow: 1,
+    },
+    // No `matches` means "everything above": the fallback face.
+    { id: 'unifont', family: '"Unifont", "Unifont Upper", var(--if-font)', shadow: 0.5 },
+  ],
+};
+
+segmentByFont(fonts, 'TNT矿车');
+// [ { font: minecraft, text: 'TNT' }, { font: unifont, text: '矿车' } ]
+resolveFont(fonts, 0x77ff);  // unifont ('矿')
+```
+
+| Type / export | Meaning |
+|---|---|
+| `FontSpec` | `{ id, family, matches?, shadow?, scale? }`: a CSS family list that claims code points and owns their shadow offset (and optional extra glyph scale) |
+| `FontStack` | `{ fonts, fallback? }`: ordered specs, first match wins; `fallback` (or the last spec) covers unclaimed code points |
+| `VANILLA_FONT_STACK` | the default pair: bitmap ASCII at a 1 px shadow, Unifont at 0.5 px |
+| `resolveFont(stack, codePoint)` | the spec that renders one code point; throws `RangeError` if the stack is empty |
+| `segmentByFont(stack, text)` | ordered `{ font, text }` runs; iterates by code point, so astral characters are never split |
+
+`UiEnvironment.fonts` feeds every renderer the view owns (titles, labels, widget
+text), and `TextRenderOptions.fonts` does the same for
+`textElement(component, { fonts })` / `textToFragment(component, { fonts })`.
+`TooltipOptions.fonts` does it for tooltips. Omitting `fonts` anywhere uses
+`VANILLA_FONT_STACK`, so a host gets the split-shadow behaviour by upgrading
+without configuring anything. The default ASCII spec's `family` is
+`var(--if-font)` rather than a literal stack, so an existing `--if-font` theme
+stays in effect; the shadow colour is `--if-shadow`. Each emitted span also gets
+`data-font="<id>"` as a stable hook for tests and host styling.
+
 ## Styling and disposal
 
 `ensureStyles(document)` injects the stylesheet once per document into
@@ -424,9 +647,11 @@ theme one screen, the latter covers floating layers that live on `document.body`
 
 | Object | `dispose()` effect |
 |---|---|
-| `ScreenView` | removes `el`, disposes every icon |
+| `ScreenView` | removes `el`, disposes every slot widget/icon |
 | `GuiLayer` | removes the outer `el`; parts are the caller's |
-| `SlotBinding` | removes listeners, the held layer and an internally created tooltip |
+| `SlotBinding` | removes listeners and tooltip registrations, releases its `CursorLayer` attachment |
+| `CursorLayer` | removes the held layer and drops every cursor subscription |
+| `TooltipManager` | unregisters every element and disposes the tooltip |
 | `TooltipController` | removes the tooltip element |
 | `HoldPonder` | removes pointer listeners and cancels the pending frame |
 | `PonderPlayer` | clears the timer, disposes icons and the modal |
@@ -436,4 +661,4 @@ theme one screen, the latter covers floating layers that live on `document.body`
 
 - [Presets](presets.md) — `ScreenDefinition`, vanilla screens, shared inventories
 - [UI presets](presets-ui.md) — the creative inventory and recipe book panels
-- [Inventory](inventory.md) — the click matrix the binding drives
+- [Inventory](inventory.md) — the click matrix the binding drives; `Menu`, `Cursor`
