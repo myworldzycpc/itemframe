@@ -194,7 +194,7 @@ export function craftingTableScreen(): ScreenDefinition {
     texture: 'minecraft:gui/container/crafting_table',
     size: [GUI_W, GUI_H],
     slots: [...craft, { id: 'craft.result', x: 124, y: 35, role: 'result', readOnly: true }, ...playerSlots()],
-    widgets: [titleWidget('Crafting', 29, -2), titleWidget('Inventory', 8, 72)],
+    widgets: [titleWidget('Crafting', 29, 5), titleWidget('Inventory', 8, 72)],
     quickMove: defaultQuickMove(ids, 'craft.result'),
     flags: { crafting: { width: 3, height: 3, slots: ids, result: 'craft.result' } },
   };

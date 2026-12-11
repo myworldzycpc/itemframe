@@ -294,8 +294,8 @@ export class ScreenView {
         document: doc,
       }),
     );
-    el.style.setProperty('--if-x', `${originX + 8}px`);
-    el.style.setProperty('--if-y', `${originY - 12}px`);
+    el.style.setProperty('--if-x', `${originX + 5}px`);
+    el.style.setProperty('--if-y', `${originY + 5}px`);
     this.gui.append(el);
   }
 

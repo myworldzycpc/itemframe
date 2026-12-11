@@ -111,7 +111,7 @@ const LAYOUT = {
    * The original draws one icon centred, or two side by side (equipment and
    * misc tabs in the legacy page).
    */
-  tabIcon: { singleX: 9, leftX: 3, rightX: 14, y: 5, size: 16 },
+  tabIcon: { singleX: 0, leftX: 3, rightX: -4, y: 0, size: 16 },
 
   /**
    * `.recipe-search` — the real 81×14 box at 25,13. The legacy rewrite used a
@@ -135,7 +135,7 @@ const LAYOUT = {
   grid: { x: 11, y: 31, pitch: 25, size: 25 },
 
   /** `.recipe-icon.front` — the 16×16 output icon inside a recipe button. */
-  recipeIcon: { x: 4, y: 4, size: 16 },
+  recipeIcon: { x: 0, y: 0, size: 16 },
 
   /**
    * `.recipe-page-button` / `.recipe-page-button.previous` / `.next` and

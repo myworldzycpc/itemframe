@@ -1,4 +1,16 @@
 @layer itemframe {
+  
+  /* 关闭继承 */
+  @property --if-x {
+    syntax: "*";
+    inherits: false;
+  }
+
+  @property --if-y {
+    syntax: "*";
+    inherits: false;
+  }
+
   /* The icon wrapper. Its box comes from --if-icon-size so a host can resize icons
      with CSS; the canvas inside is sized to device pixels by the renderer. */
   .if-icon {
@@ -6,8 +18,9 @@
     display: inline-block;
     width: var(--if-icon-size, 16px);
     height: var(--if-icon-size, 16px);
+    left: var(--if-x);
+    top: var(--if-y);
     line-height: 0;
-    vertical-align: middle;
     image-rendering: pixelated;
   }
 

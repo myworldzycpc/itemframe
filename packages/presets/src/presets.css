@@ -1,5 +1,17 @@
 
 @layer itemframe {
+ 
+  /* 关闭继承 */
+  @property --if-x {
+    syntax: "*";
+    inherits: false;
+  }
+
+  @property --if-y {
+    syntax: "*";
+    inherits: false;
+  }
+
   /*
    * The outer box reserves the scaled footprint.
    *
@@ -253,7 +265,6 @@
     image-rendering: pixelated;
     cursor: pointer;
     display: none;
-    z-index: 2;
   }
 
   .if-preset-creative .if-preset-creative__tab[data-visible="true"] {
@@ -455,7 +466,7 @@
     background-image: var(--if-texture, none);
     background-size: var(--if-texture-size, 256px 256px);
     background-repeat: no-repeat;
-    background-position: 0 0;
+    background-position: -1px -1px;
     image-rendering: pixelated;
     pointer-events: none;
   }

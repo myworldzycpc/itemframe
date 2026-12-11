@@ -1,5 +1,17 @@
 
 @layer itemframe {
+ 
+  /* 关闭继承 */
+  @property --if-x {
+    syntax: "*";
+    inherits: false;
+  }
+
+  @property --if-y {
+    syntax: "*";
+    inherits: false;
+  }
+
   :root {
     --if-scale: 1;
     /*
@@ -9,16 +21,16 @@
      * it, which is what the default ASCII face does.
      */
     --if-font: ui-monospace, "Minecraft", "SFMono-Regular", Menlo, Consolas, monospace;
-    --if-shadow: #3f3f3f;
+    --if-shadow: color(from currentColor srgb calc(r * 0.25) calc(g * 0.25) calc(b * 0.25));
     --if-gui-bg: #c6c6c6;
     --if-gui-border-top: #ffffff;
     --if-gui-border-bottom: #555555;
     --if-slot: #8b8b8b;
     --if-text: #ffffff;
     --if-text-dim: #a0a0a0;
-    --if-tooltip-bg-1: rgba(16, 0, 16, 0.94);
-    --if-tooltip-bg-2: rgba(80, 0, 255, 0.31);
+    --if-tooltip-bg: #100010;
     --if-tooltip-border: #2d0a63;
+    --if-tooltip-border-outer: #100010;
     --if-highlight: rgba(255, 255, 255, 0.4);
   }
 
@@ -31,15 +43,13 @@
      * it, which is what the default ASCII face does.
      */
     --if-font: ui-monospace, "Minecraft", "SFMono-Regular", Menlo, Consolas, monospace;
-    --if-shadow: #3f3f3f;
+    --if-shadow: color(from currentColor srgb calc(r * 0.25) calc(g * 0.25) calc(b * 0.25));
     --if-gui-bg: #c6c6c6;
     --if-gui-border-top: #ffffff;
     --if-gui-border-bottom: #555555;
     --if-slot: #8b8b8b;
     --if-text: #ffffff;
     --if-text-dim: #a0a0a0;
-    --if-tooltip-bg-1: rgba(16, 0, 16, 0.94);
-    --if-tooltip-bg-2: rgba(80, 0, 255, 0.31);
     --if-tooltip-border: #2d0a63;
     --if-highlight: rgba(255, 255, 255, 0.4);
     color: var(--if-text);
@@ -163,6 +173,8 @@
     position: fixed;
     left: 0;
     top: 0;
+    width: 16px;
+    height: 16px;
     z-index: 1000;
     pointer-events: none;
     /* Pointer position and scale are variables, so a host can add its own offset. */
@@ -218,14 +230,16 @@
     padding: 3px 4px;
     border: 1px solid var(--if-tooltip-border);
     border-radius: 1px;
-    background:
-      linear-gradient(var(--if-tooltip-bg-2), var(--if-tooltip-bg-2)),
-      var(--if-tooltip-bg-1);
+    background: var(--if-tooltip-bg);
     color: #ffffff;
     font-size: 10px;
     line-height: 12px;
     max-width: 240px;
-    box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.35);
+    box-shadow: 
+      1px 0 var(--if-tooltip-border-outer),
+      0 1px var(--if-tooltip-border-outer),
+      -1px 0 var(--if-tooltip-border-outer),
+      0 -1px var(--if-tooltip-border-outer);
     /* Grown from the anchor corner when the GUI is scaled up. */
     transform-origin: top left;
   }
@@ -254,7 +268,6 @@
   }
 
   .if-tooltip-title {
-    font-weight: bold;
     white-space: nowrap;
   }
 

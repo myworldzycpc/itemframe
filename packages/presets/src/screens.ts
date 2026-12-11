@@ -519,7 +519,7 @@ function createRecipeBookButton(
   el.style.cssText = [
     'position:absolute',
     'left:5px',
-    'top:5px',
+    'top:34px',
     'width:20px',
     'height:18px',
     'padding:0',
@@ -546,7 +546,6 @@ function createRecipeBookButton(
   return {
     setOpen(open: boolean): void {
       el.setAttribute('aria-pressed', String(open));
-      el.style.top = open ? '6px' : '5px';
     },
   };
 }
