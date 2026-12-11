@@ -111,11 +111,4 @@ export type {
 } from './icons.ts';
 
 // ---------------------------------------------------------------- styles
-export {
-  DEFAULT_STYLE_PREFIX,
-  buildIconStyles,
-  ensureIconStyles,
-  getStylePrefix,
-  removeIconStyles,
-  setStylePrefix,
-} from './css.ts';
+export { STYLE_PREFIX, cls as styleClass, getStylePrefix } from './css.ts';

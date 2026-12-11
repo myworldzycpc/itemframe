@@ -16,11 +16,16 @@ ItemFrame 中可玩的界面：`src/definitions.ts` 里的 16 个原版 GUI 定�
 | `screens.ts` | `createScreenModel`（状态）和 `createScreenPreset`（状态 + 视图 + 菜单） | 仅预设 |
 | `creative-inventory.ts` | `createCreativeInventoryPreset`：195×216 的创造菜单 | 是 |
 | `recipe-book-preset.ts` | `createRecipeBookPreset`：147×166 的配方书 | 是 |
-| `preset-styles.ts` | 按 document 键控的样式表注入（`injectPresetStyles` / `removePresetStyles`） | 否 |
-| `creative-styles.ts` | 创造菜单的 CSS（`.if-preset-creative__*`） | 否 |
-| `recipe-book-styles.ts` | 配方书的 CSS（`.if-preset-recipe-book__*`） | 否 |
+| `presets.css` | 两个面板的静态样式表（发布为 `@itemframe/presets/style.css`） | 否 |
 
 ## 用法
+
+面板的视觉规则是静态 CSS：使用打包器时，把 `@itemframe/presets/style.css` 与 `@itemframe/ui/style.css` 一起导入（见[样式](#样式)）。
+
+```ts
+import '@itemframe/ui/style.css';
+import '@itemframe/presets/style.css';
+```
 
 ```ts
 import { createFurnacePreset, createScreenModel, furnaceScreen } from '@itemframe/presets';
@@ -73,15 +78,14 @@ calc.toRows(); // 给表格的行：step, base, missing, leftover, unresolved
 
 ## 样式
 
-创造模式物品栏和配方书自带样式表，而不是内联 `left`/`width`/`background-image`。每个面板按 document 注入一次 CSS，以 `data-itemframe-preset` 属性为键；规则位于 `@layer itemframe`，JS 用自定义属性提供动态取值（坐标、解析后的精灵 URL、滚动条移动量、标签页翻页），用类/data 属性表示状态。
+创造模式物品栏和配方书的视觉规则都在一张静态样式表 `@itemframe/presets/style.css`（由 `src/presets.css` 构建）中。它们不内联 `left`/`width`/`background-image`，也不在运行时注入 CSS。与 UI 样式表一起加载一次即可：
 
-| 导出 | 用途 |
-|---|---|
-| `injectPresetStyles(doc, key, css)` | 每个 document 只追加一次 `<style data-itemframe-preset="key">` |
-| `removePresetStyles(doc, key)` | 移除该样式表并忘掉键——用于热重载，或 `setClassPrefix` 后重新注入 |
-| `ensureCreativeStyles(doc)` / `ensureRecipeBookStyles(doc)` | 注入对应面板的样式表；由预设在内部调用 |
-| `creativeCss()` | 用当前类前缀构建创造栏 CSS 文本 |
-| `CREATIVE_STYLES_KEY`（`'creative-inventory'`）、`RECIPE_BOOK_STYLES_KEY`（`'recipe-book'`） | `data-itemframe-preset` 的取值 |
+```ts
+import '@itemframe/ui/style.css';
+import '@itemframe/presets/style.css';
+```
+
+原生 ESM 宿主用 `<link rel="stylesheet">` 链接 `dist/presets.css`（模块脚本不能 import CSS）；自行抓取文本的宿主可以调用 `@itemframe/ui` 的 `injectStylesheet(document, cssText)`，并用 `removeStylesheet(document)` 移除。规则位于 `@layer itemframe`，JS 用自定义属性提供动态取值（坐标、解析后的精灵 URL、滚动条移动量、标签页翻页），用类/data 属性表示状态。
 
 类命名是每个面板一个 BEM 块：`.if-preset-creative__panel`、
 `.if-preset-creative__tab`、`.if-preset-recipe-book__filter`、
@@ -102,7 +106,7 @@ calc.toRows(); // 给表格的行：step, base, missing, leftover, unresolved
 }
 ```
 
-先调用 `removePresetStyles(doc, key)`，再调用对应的 `ensure*Styles`，即可重新注入新的 CSS——这就是热重载路径。完整变量表、类清单和覆盖注意事项见 `docs/zh-Hans/presets-ui.md#样式预设`。
+热重载意味着换掉链接的样式表——如果文本是你自己挂载的，则先 `removeStylesheet` 再 `injectStylesheet`。不再有内置的 ensure/重新注入辅助函数，中间也没有 `setClassPrefix` 步骤：前缀固定为 `if-`。完整变量表、类清单和覆盖注意事项见 `docs/zh-Hans/presets-ui.md#样式预设`。
 
 ## 限制
 

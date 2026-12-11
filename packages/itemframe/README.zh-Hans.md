@@ -9,6 +9,8 @@ npm install itemframe itemframe-cli
 ```
 
 ```ts
+import '@itemframe/ui/style.css';
+import '@itemframe/presets/style.css';
 import { createItemFrame } from 'itemframe';
 
 const app = await createItemFrame({
@@ -21,6 +23,8 @@ document.body.append(app.createIcon({ id: 'minecraft:diamond_sword' }).el);
 const screen = app.openScreen('minecraft:crafting_table');
 document.body.append(screen.el);
 ```
+
+总包没有自己的样式表：视觉规则位于各子包中，因此需要导入 `@itemframe/ui/style.css`（使用创造模式物品栏或配方书时再加上 `@itemframe/presets/style.css`）。原生 ESM 页面则改为链接构建后的文件。
 
 它重新导出每个 `@itemframe/*` 包，因此 `import { ModelResolver } from 'itemframe'` 也可用。子路径导入（`itemframe/render`、`itemframe/inventory`、`itemframe/presets`）在宿主只需要图标时保持模块图很小。
 
@@ -37,7 +41,7 @@ document.body.append(screen.el);
 | 配方 + 规划器 | `@itemframe/recipes` | `app.recipes` |
 | 界面 | `@itemframe/presets` | `app.screens`、`app.openScreen` |
 
-没有全局状态：同一页面的两个应用拥有各自的 reader、缓存、语言区域和物品栏。唯一共享的状态是注入的样式表，它按设计是幂等的。
+没有全局状态：同一页面的两个应用拥有各自的 reader、缓存、语言区域和物品栏。样式表是宿主加载一次的静态文件（`@itemframe/ui/style.css`，面板另有 `@itemframe/presets/style.css`），不是按应用区分的状态。
 
 ## 包输入
 

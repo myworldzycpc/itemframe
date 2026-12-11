@@ -20,11 +20,18 @@ screen factories. Runtime dependencies: `@itemframe/core`,
 | `screens.ts` | `createScreenModel` (state) and `createScreenPreset` (state + view + menu) | preset only |
 | `creative-inventory.ts` | `createCreativeInventoryPreset`: the 195×216 creative menu | yes |
 | `recipe-book-preset.ts` | `createRecipeBookPreset`: the 147×166 recipe book | yes |
-| `preset-styles.ts` | keyed per-document stylesheet injection (`injectPresetStyles` / `removePresetStyles`) | no |
-| `creative-styles.ts` | the creative menu's CSS (`.if-preset-creative__*`) | no |
-| `recipe-book-styles.ts` | the recipe book's CSS (`.if-preset-recipe-book__*`) | no |
+| `presets.css` | static stylesheet for both panels (published as `@itemframe/presets/style.css`) | no |
 
 ## Usage
+
+The panels' visual rules are static CSS: with a bundler, import
+`@itemframe/presets/style.css` alongside `@itemframe/ui/style.css` (see
+[Styling](#styling)).
+
+```ts
+import '@itemframe/ui/style.css';
+import '@itemframe/presets/style.css';
+```
 
 ```ts
 import { createFurnacePreset, createScreenModel, furnaceScreen } from '@itemframe/presets';
@@ -115,20 +122,22 @@ plan until `run()` is called again.
 
 ## Styling
 
-The creative inventory and recipe book ship their own stylesheets instead of
-inlining `left`/`width`/`background-image`. Each panel injects its CSS once per
-document under a keyed `data-itemframe-preset` attribute; the rules live in
-`@layer itemframe`, JS supplies custom properties for dynamic values
-(coordinates, resolved sprite URLs, scrollbar travel, tab page) and classes/data
-attributes for state.
+The creative inventory and recipe book ship their visual rules in one static
+stylesheet, `@itemframe/presets/style.css` (built from `src/presets.css`). They do
+not inline `left`/`width`/`background-image`, and they do not inject CSS at
+runtime. Load the file once, next to the UI sheet:
 
-| Export | Purpose |
-|---|---|
-| `injectPresetStyles(doc, key, css)` | append `<style data-itemframe-preset="key">` once per document |
-| `removePresetStyles(doc, key)` | remove that sheet and forget the key — hot reload, or re-injection after `setClassPrefix` |
-| `ensureCreativeStyles(doc)` / `ensureRecipeBookStyles(doc)` | inject the panel's stylesheet; called by the presets |
-| `creativeCss()` | build the creative CSS text with the current class prefix |
-| `CREATIVE_STYLES_KEY` (`'creative-inventory'`), `RECIPE_BOOK_STYLES_KEY` (`'recipe-book'`) | the `data-itemframe-preset` values |
+```ts
+import '@itemframe/ui/style.css';
+import '@itemframe/presets/style.css';
+```
+
+A native-ESM host links `dist/presets.css` with `<link rel="stylesheet">` (a
+module script cannot import CSS); a host that fetches the text can call
+`injectStylesheet(document, cssText)` from `@itemframe/ui` and detach it with
+`removeStylesheet(document)`. The rules live in `@layer itemframe`, JS supplies
+custom properties for dynamic values (coordinates, resolved sprite URLs, scroller
+travel, tab page) and classes/data attributes for state.
 
 Class naming is one BEM block per panel: `.if-preset-creative__panel`,
 `.if-preset-creative__tab`, `.if-preset-recipe-book__filter`,
@@ -149,9 +158,11 @@ Class naming is one BEM block per panel: `.if-preset-creative__panel`,
 }
 ```
 
-`removePresetStyles(doc, key)` then calling the `ensure*Styles` function again
-re-injects fresh CSS — that is the hot-reload path. Full variable table, class
-list and override caveats: `docs/en/presets-ui.md#styling-the-presets`.
+Hot reload means swapping the linked stylesheet — or calling `removeStylesheet`
+and `injectStylesheet` again if you attached the text yourself. There is no
+built-in ensure/re-inject helper any more, and no `setClassPrefix` step between:
+the prefix is the fixed `if-`. Full variable table, class list and override
+caveats: `docs/en/presets-ui.md#styling-the-presets`.
 
 ## Limitations
 

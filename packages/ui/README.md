@@ -13,6 +13,19 @@ CSS 3D, pre-rendered images or a stub in a test.
 npm install @itemframe/ui @itemframe/inventory
 ```
 
+The visual rules ship separately as a static stylesheet; import it once in the
+host (a bundler resolves the subpath to `dist/itemframe.css`):
+
+```ts
+import '@itemframe/ui/style.css';
+```
+
+A native-ESM host links `dist/itemframe.css` with `<link rel="stylesheet">` — a
+module script cannot import CSS — or fetches the text and calls
+`injectStylesheet(document, cssText)`; the helper is idempotent and
+`removeStylesheet(document)` detaches the sheet. Presets add their own file:
+`@itemframe/presets/style.css`.
+
 ## Example
 
 ```ts
@@ -190,9 +203,10 @@ when an outer `GuiLayer` owns the scale.
 
 ## Styling
 
-Every class is prefixed (`if-` by default), every rule lives in
-`@layer itemframe`, and every dynamic value is a custom property (`--if-x`,
-`--if-w`, `--if-scale`, `--if-texture`, `--if-progress`, …). For screen chrome the
+Every class carries the fixed `if-` prefix, every rule in
+`@itemframe/ui/style.css` lives in `@layer itemframe`, and every dynamic value is
+a custom property (`--if-x`, `--if-w`, `--if-scale`, `--if-texture`,
+`--if-progress`, …). For screen chrome the
 runtime sets custom properties and classes/data attributes; it does not write
 layout or background declarations inline. Unlayered host CSS therefore beats the
 library rules with no `!important`:
@@ -213,8 +227,11 @@ library rules with no `!important`:
 document flow. The full variable table — screen/layer footprint, held item,
 tooltip, modal, preset hooks — plus the override caveats are in
 [docs/en/ui.md](../../docs/en/ui.md#styling-the-css-contract) (Chinese:
-[docs/zh-Hans/ui.md](../../docs/zh-Hans/ui.md#样式css-契约)). `setClassPrefix()`
-changes the prefix before the first element is created.
+[docs/zh-Hans/ui.md](../../docs/zh-Hans/ui.md#样式css-契约)).
+`getClassPrefix()` returns the constant `'if-'` (`DEFAULT_CLASS_PREFIX`);
+`setClassPrefix` was removed because the static selectors depend on the prefix — a
+host that needs a different namespace must post-process `itemframe.css` at build
+time.
 
 ## Fonts
 

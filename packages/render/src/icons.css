@@ -1,0 +1,58 @@
+@layer itemframe {
+  /* The icon wrapper. Its box comes from --if-icon-size so a host can resize icons
+     with CSS; the canvas inside is sized to device pixels by the renderer. */
+  .if-icon {
+    position: relative;
+    display: inline-block;
+    width: var(--if-icon-size, 16px);
+    height: var(--if-icon-size, 16px);
+    line-height: 0;
+    vertical-align: middle;
+    image-rendering: pixelated;
+  }
+
+  .if-icon-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    image-rendering: pixelated;
+  }
+
+  /* CSS 3D backend: one scene per icon, positioned and scaled by the renderer. */
+  .if-css3d {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform-origin: 50% 50%;
+    pointer-events: none;
+  }
+
+  .if-css3d-model {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 0;
+    height: 0;
+    transform-style: preserve-3d;
+  }
+
+  .if-css3d-face {
+    position: absolute;
+    left: 0;
+    top: 0;
+    background-repeat: no-repeat;
+    image-rendering: pixelated;
+  }
+
+  .if-css3d-flat {
+    position: absolute;
+    inset: 0;
+  }
+
+  .if-css3d-flat-layer {
+    position: absolute;
+    inset: 0;
+    background-repeat: no-repeat;
+    image-rendering: pixelated;
+  }
+}

@@ -41,7 +41,7 @@ import { buildCss3dScene, clearCss3dCaches, type Css3dScene } from './backends/c
 import { Canvas2DSurface } from './surface/canvas.ts';
 import type { PixelSurface } from './surface/types.ts';
 import { TextureProvider, type TextureSource } from './texture.ts';
-import { ensureIconStyles, getStylePrefix } from './css.ts';
+import { cls, getStylePrefix } from './css.ts';
 import { devicePixelRatio, now } from './util.ts';
 
 /** Which render backend an icon uses. */
@@ -229,12 +229,11 @@ class IconHandle implements IconElement {
     // deterministic (0) under reduced motion.
     this.lastTime = renderer.reducedMotion ? 0 : now();
 
-    ensureIconStyles();
     const prefix = getStylePrefix();
     this.el = document.createElement('div');
     this.el.className = `${prefix}icon`;
-    this.el.style.width = `${this.sizeValue}px`;
-    this.el.style.height = `${this.sizeValue}px`;
+    // The stylesheet reads the box size from here, so CSS can resize icons.
+    this.el.style.setProperty('--if-icon-size', `${this.sizeValue}px`);
     this.el.dataset.backend = this.backendValue;
 
     this.buildBackend();
@@ -265,8 +264,7 @@ class IconHandle implements IconElement {
     const next = Math.max(1, Math.round(size));
     if (next === this.sizeValue) return;
     this.sizeValue = next;
-    this.el.style.width = `${next}px`;
-    this.el.style.height = `${next}px`;
+    this.el.style.setProperty('--if-icon-size', `${next}px`);
     this.deviceSize = this.computeDeviceSize();
     this.rebuildBackend();
     void this.refresh();

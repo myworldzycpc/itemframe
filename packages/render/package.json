@@ -5,7 +5,15 @@
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
-  "keywords": ["minecraft", "render", "canvas", "css-3d", "pixel-art", "font", "png"],
+  "keywords": [
+    "minecraft",
+    "render",
+    "canvas",
+    "css-3d",
+    "pixel-art",
+    "font",
+    "png"
+  ],
   "exports": {
     ".": {
       "source": "./src/index.ts",
@@ -31,9 +39,15 @@
       "import": "./dist/image/png.js",
       "default": "./dist/image/png.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./style.css": "./dist/icons.css"
   },
-  "files": ["dist", "src", "!src/**/*.test.ts", "README.md"],
+  "files": [
+    "dist",
+    "src",
+    "!src/**/*.test.ts",
+    "README.md"
+  ],
   "scripts": {
     "build": "tsc -b",
     "test": "node --conditions=source --test test"

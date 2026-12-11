@@ -10,6 +10,14 @@
 npm install @itemframe/ui @itemframe/inventory
 ```
 
+视觉规则以一张独立的静态样式表发布；在宿主中导入一次即可（打包器会把子路径解析到 `dist/itemframe.css`）：
+
+```ts
+import '@itemframe/ui/style.css';
+```
+
+原生 ESM 宿主用 `<link rel="stylesheet">` 链接 `dist/itemframe.css`——模块脚本不能 import CSS——或者抓取文本后调用 `injectStylesheet(document, cssText)`；该函数是幂等的，`removeStylesheet(document)` 负责移除。预设另有自己的文件：`@itemframe/presets/style.css`。
+
 ## 示例
 
 ```ts
@@ -136,7 +144,7 @@ layer.fitTo(container);
 
 ## 样式
 
-每个类都有前缀（默认 `if-`），每条规则都在 `@layer itemframe` 中，每个动态取值都是自定义属性（`--if-x`、`--if-w`、`--if-scale`、`--if-texture`、`--if-progress` 等）。对界面装饰而言，运行时只设置自定义属性以及类/data 属性，不内联写布局或背景声明。因此未分层的宿主 CSS 无需 `!important` 就能压过库的规则：
+每个类都带固定的 `if-` 前缀，`@itemframe/ui/style.css` 中的每条规则都在 `@layer itemframe` 中，每个动态取值都是自定义属性（`--if-x`、`--if-w`、`--if-scale`、`--if-texture`、`--if-progress` 等）。对界面装饰而言，运行时只设置自定义属性以及类/data 属性，不内联写布局或背景声明。因此未分层的宿主 CSS 无需 `!important` 就能压过库的规则：
 
 ```css
 /* 放大所有槽位；运行时写的是 --if-w，不是 width。 */
@@ -149,7 +157,7 @@ layer.fitTo(container);
 .if-preset[data-screen="minecraft:furnace"] .if-title { color: #f2d9a0; }
 ```
 
-`.if-screen` 和 `.if-layer` 用 `calc(var(--if-screen-w) * var(--if-scale))` 预留缩放后的占位，因此缩放后的界面仍处于普通文档流中。完整变量表——界面/图层占位、手持物品、工具提示、模态框、预设钩子——以及覆盖时的注意事项见[样式契约](../../docs/zh-Hans/ui.md#样式契约)（英文：[docs/en/ui.md](../../docs/en/ui.md#styling-the-css-contract)）。`setClassPrefix()` 在创建第一个元素之前修改前缀。
+`.if-screen` 和 `.if-layer` 用 `calc(var(--if-screen-w) * var(--if-scale))` 预留缩放后的占位，因此缩放后的界面仍处于普通文档流中。完整变量表——界面/图层占位、手持物品、工具提示、模态框、预设钩子——以及覆盖时的注意事项见[样式契约](../../docs/zh-Hans/ui.md#样式契约)（英文：[docs/en/ui.md](../../docs/en/ui.md#styling-the-css-contract)）。`getClassPrefix()` 返回常量 `'if-'`（`DEFAULT_CLASS_PREFIX`）；`setClassPrefix` 已被移除，因为静态选择器依赖这个前缀——需要不同命名空间的宿主必须在构建时后处理 `itemframe.css`。
 
 ## 字体
 
