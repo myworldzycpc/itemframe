@@ -1,7 +1,7 @@
 /**
- * Ponder scenes.
+ * Instruction scenes.
  *
- * "Ponder" is Create's in-game tutorial overlay: a small window that steps
+ * "Instruction" is an in-game tutorial overlay: a small window that steps
  * through an animated explanation of what a machine does, one scene at a time.
  * Items inside a GUI have no equivalent, and the original randommech site
  * reimplemented a simplified version for exactly this reason — a wiki wants to
@@ -22,7 +22,7 @@ import { Modal, createButton } from './widgets.ts';
 import type { IconHandle, UiEnvironment } from './types.ts';
 
 /** One step of a scene. */
-export interface PonderStep {
+export interface InstructionStep {
   /** Instruction text, e.g. "Place the cogwheel on the shaft". */
   readonly text: TextComponent;
   /** Items shown in the scene area; order is preserved. */
@@ -31,24 +31,24 @@ export interface PonderStep {
   readonly duration?: number;
 }
 
-/** A ponder scene: a title plus ordered steps. */
-export interface PonderScene {
+/** A instruction scene: a title plus ordered steps. */
+export interface InstructionScene {
   /** `namespace:path`, e.g. `create:cogwheel`. */
   readonly id: string;
   readonly title: TextComponent;
-  readonly steps: readonly PonderStep[];
+  readonly steps: readonly InstructionStep[];
   /** Optional tag line under the title, e.g. "Create · Rotational Force". */
   readonly subtitle?: TextComponent;
 }
 
 /**
- * Ponder lifecycle events.
+ * Instruction lifecycle events.
  *
- * A host wires these to navigation: finishing a ponder can open the station
+ * A host wires these to navigation: finishing a instruction can open the station
  * screen, interrupting one should not. Emitting the distinction instead of a
  * single "closed" event keeps that decision in the page, where it belongs.
  */
-export type PonderEventMap = {
+export type InstructionEventMap = {
   /** The scene was opened. */
   readonly start: { readonly sceneId: string; readonly stepCount: number };
   /** A step became visible. */
@@ -59,30 +59,30 @@ export type PonderEventMap = {
   readonly interrupt: { readonly sceneId: string; readonly index: number };
 }
 
-/** Options for {@link PonderPlayer}. */
-export interface PonderPlayerOptions {
-  readonly scene: PonderScene;
+/** Options for {@link InstructionPlayer}. */
+export interface InstructionPlayerOptions {
+  readonly scene: InstructionScene;
   readonly environment?: UiEnvironment;
   readonly onClose?: () => void;
   /** Start at a specific step. Defaults to 0. */
   readonly startStep?: number;
   /**
-   * Scale the dialog, so a ponder opened from a 4x GUI is readable rather than
+   * Scale the dialog, so a instruction opened from a 4x GUI is readable rather than
    * a stamp-sized panel in the middle of the screen.
    */
   readonly scale?: number;
 }
 
 /**
- * Steps through a {@link PonderScene} in a {@link Modal}.
+ * Steps through a {@link InstructionScene} in a {@link Modal}.
  *
  * Auto-advance uses ticks like the game, and is disabled under
  * `prefers-reduced-motion` so it never becomes an unreadable flicker.
  */
-export class PonderPlayer implements Disposable {
-  readonly scene: PonderScene;
-  /** Lifecycle events; see {@link PonderEventMap}. */
-  readonly events = new Emitter<PonderEventMap>();
+export class InstructionPlayer implements Disposable {
+  readonly scene: InstructionScene;
+  /** Lifecycle events; see {@link InstructionEventMap}. */
+  readonly events = new Emitter<InstructionEventMap>();
   private readonly environment: UiEnvironment;
   private readonly onClose?: () => void;
   private readonly dialogScale: number;
@@ -99,7 +99,7 @@ export class PonderPlayer implements Disposable {
   private readonly visited = new Set<number>();
   private started = false;
 
-  constructor(options: PonderPlayerOptions) {
+  constructor(options: InstructionPlayerOptions) {
     this.scene = options.scene;
     this.environment = options.environment ?? {};
     this.onClose = options.onClose;
@@ -112,18 +112,18 @@ export class PonderPlayer implements Disposable {
     if (this.modal) return;
     const doc = this.environment.document ?? document;
 
-    const body = h('div', { className: cls('ponder') });
+    const body = h('div', { className: cls('instruction') });
 
     if (this.scene.subtitle) {
-      const subtitle = h('div', { className: cls('ponder-step') });
+      const subtitle = h('div', { className: cls('instruction-step') });
       subtitle.append(
         textElement(this.scene.subtitle, { locale: this.environment.locale, shadow: false, document: doc }),
       );
       body.append(subtitle);
     }
 
-    this.sceneEl = h('div', { className: cls('ponder-scene') });
-    this.textEl = h('div', { className: cls('ponder-step') });
+    this.sceneEl = h('div', { className: cls('instruction-scene') });
+    this.textEl = h('div', { className: cls('instruction-step') });
     this.counterEl = h('span', { className: cls('pager-label') });
 
     this.prevButton = createButton({
@@ -142,7 +142,7 @@ export class PonderPlayer implements Disposable {
       environment: this.environment,
     });
 
-    const controls = h('div', { className: cls('ponder-controls') }, [
+    const controls = h('div', { className: cls('instruction-controls') }, [
       this.counterEl,
       this.prevButton,
       this.nextButton,
@@ -273,40 +273,40 @@ export class PonderPlayer implements Disposable {
   }
 }
 
-/** Open a ponder scene directly. */
-export function ponder(scene: PonderScene, options: Omit<PonderPlayerOptions, 'scene'> = {}): PonderPlayer {
-  const player = new PonderPlayer({ scene, ...options });
+/** Open a instruction scene directly. */
+export function instruction(scene: InstructionScene, options: Omit<InstructionPlayerOptions, 'scene'> = {}): InstructionPlayer {
+  const player = new InstructionPlayer({ scene, ...options });
   player.open();
   return player;
 }
 
 /**
  * Build a scene from a recipe-like description.
- * Presets use this to derive a ponder from a recipe without hand-writing steps.
+ * Presets use this to derive a instruction from a recipe without hand-writing steps.
  */
-export function createPonderScene(options: {
+export function createInstructionScene(options: {
   id: string;
   title: TextComponent;
   subtitle?: TextComponent;
   inputs: readonly ItemStack[];
   output: ItemStack;
   station?: ItemStack;
-  extraSteps?: readonly PonderStep[];
-}): PonderScene {
-  const steps: PonderStep[] = [
+  extraSteps?: readonly InstructionStep[];
+}): InstructionScene {
+  const steps: InstructionStep[] = [
     {
-      text: { translate: 'itemframe.ponder.collect', fallback: 'Collect the ingredients.', with: [] },
+      text: { translate: 'itemframe.instruction.collect', fallback: 'Collect the ingredients.', with: [] },
       items: options.inputs,
     },
   ];
   if (options.station) {
     steps.push({
-      text: { translate: 'itemframe.ponder.craft', fallback: 'Use them at the workstation.', with: [] },
+      text: { translate: 'itemframe.instruction.craft', fallback: 'Use them at the workstation.', with: [] },
       items: [options.station, ...options.inputs],
     });
   }
   steps.push({
-    text: { translate: 'itemframe.ponder.result', fallback: 'This is the result.', with: [] },
+    text: { translate: 'itemframe.instruction.result', fallback: 'This is the result.', with: [] },
     items: [options.output],
   });
   if (options.extraSteps) steps.push(...options.extraSteps);

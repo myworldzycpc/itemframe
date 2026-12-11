@@ -102,13 +102,13 @@ export {
 } from './hold.ts';
 
 export {
-  PonderPlayer,
-  createPonderScene,
-  ponder,
-  type PonderPlayerOptions,
-  type PonderScene,
-  type PonderStep,
-} from './ponder.ts';
+  InstructionPlayer,
+  createInstructionScene,
+  instruction,
+  type InstructionPlayerOptions,
+  type InstructionScene,
+  type InstructionStep,
+} from './instruction.ts';
 
 export {
   placeholderIcon,
