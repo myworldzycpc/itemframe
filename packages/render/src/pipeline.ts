@@ -11,10 +11,27 @@
  * (there is no perspective divide in the vanilla block renderer), which is what
  * makes every quad's screen mapping an affine transform and lets both backends
  * avoid a depth buffer.
+ *
+ * Culling uses the rotation-moved normal (a face is hidden when it points away
+ * from the camera), while shading uses the authored face direction — rotating an
+ * element must never change how bright it is. Two small vanilla special cases
+ * live here as well: front-lit `gui_light: "front"` models light from the viewer,
+ * and per-colour banner faces are aliased to the shared base sheet plus dye tint
+ * (see `banner.ts`).
  */
 
-import { applyMat3, MODEL_SIZE, type Mat3, type Vec2, type Vec3 } from '@itemframe/core';
 import {
+  applyMat3,
+  clamp,
+  dot3,
+  MODEL_SIZE,
+  type Mat3,
+  type Vec2,
+  type Vec3,
+} from '@itemframe/core';
+import {
+  FACE_NORMALS,
+  FACE_SHADE,
   applyDisplay,
   displayMatrix,
   type DisplayContext,
@@ -22,6 +39,7 @@ import {
   type ResolvedDisplay,
   type TextureRef,
 } from '@itemframe/model';
+import { bannerTextureAlias } from './banner.ts';
 
 /** Screen size the projection targets, in device pixels. */
 export interface Viewport {
@@ -72,9 +90,22 @@ export interface DrawListEntry {
    */
   readonly corners: readonly [Vec3, Vec3, Vec3, Vec3];
   readonly texture: TextureRef;
-  /** Multiplied into the texture; `1` means unshaded. */
+  /**
+   * Multiplied into the texture; `1` means unshaded.
+   *
+   * Derived from the quad's **authored** model-space face direction
+   * (`up`/`down`/`north`/…), never from its rotation-moved normal: rotating an
+   * element moves geometry but must not turn a top face into a side face. See
+   * `shadeFor` below.
+   */
   readonly shade: number;
-  /** `0xRRGGBB` tint for this quad, or `null`. */
+  /**
+   * `0xRRGGBB` tint for this quad, or `null`.
+   *
+   * Usually the resolved `tintindex` colour; per-colour banner faces are
+   * aliased to the shared base sheet and carry their dye colour here instead
+   * (see {@link bannerTextureAlias}).
+   */
   readonly tint: number | null;
   /** Average view-space Z; larger is closer to the camera. */
   readonly depth: number;
@@ -130,6 +161,51 @@ const CULL_EPSILON = 1e-9;
  */
 const FRONT_LIGHT_MIN = 0.4;
 
+/**
+ * The viewer direction expressed in model space.
+ *
+ * `camera.matrix` is a pure rotation (every matrix `displayMatrix` produces is
+ * one, and a host-supplied `Camera` is documented as a rotation too), so its
+ * transpose is its inverse. `transpose(M) · (0,0,1)` selects the third *row* of
+ * `M`, i.e. the direction the camera looks from, expressed in model space.
+ *
+ * Rotating the light *into* the model — rather than rotating the geometry normal
+ * *out* of it — is what makes the shade lookup below depend only on the quad's
+ * authored `face` direction. An element rotation moves corners and normals; it
+ * must not move the brightness.
+ */
+function modelSpaceLight(matrix: Mat3): Vec3 {
+  return [matrix[2][0], matrix[2][1], matrix[2][2]];
+}
+
+/**
+ * Brightness for one quad.
+ *
+ * Vanilla shades by the **model-space face direction** the author assigned
+ * (`up`, `north`, …), not by that face's direction after `elements[].rotation`
+ * or a blockstate rotation. Rotation moves geometry; the shade factor stays put.
+ * `quad.normal` is the rotated direction and is only correct for culling, so the
+ * lighting paths use `quad.face` (the unrotated direction) exclusively.
+ *
+ * - `flatShaded` quads and models with `shade: false` get `1`.
+ * - Side-lit models use the authored `FACE_SHADE` table, keyed by `quad.face`.
+ *   Deriving it here instead of trusting the baked `quad.shade` keeps the rule in
+ *   one place: an IR produced by another baker with rotation-derived shades still
+ *   renders with the vanilla values.
+ * - Front-lit models dot the authored face normal with the viewer direction
+ *   rotated into model space, which for an unrotated element is identical to the
+ *   old view-space formula but no longer changes when the element is rotated.
+ */
+function shadeFor(ir: ModelIR, quad: ModelIR['quads'][number], camera: Camera): number {
+  if (quad.flatShaded || !ir.shade) return 1;
+  if (ir.guiLight === 'front') {
+    const light = modelSpaceLight(camera.matrix);
+    const towardsViewer = clamp(dot3(FACE_NORMALS[quad.face], light), 0, 1);
+    return FRONT_LIGHT_MIN + (1 - FRONT_LIGHT_MIN) * towardsViewer;
+  }
+  return FACE_SHADE[quad.face];
+}
+
 /** Build the default camera for one display context. */
 export function cameraForContext(
   display: ResolvedDisplay,
@@ -157,23 +233,6 @@ function tintFor(quad: { readonly tintIndex: number | null }, options: ProjectOp
   if (!tints) return null;
   const value = typeof tints === 'function' ? tints(quad.tintIndex) : tints[quad.tintIndex];
   return value === undefined ? null : value;
-}
-
-/**
- * Brightness for one quad.
- *
- * Side-lit models use the baked directional table. Front-lit models derive the
- * brightness from the *view-space* normal, which is the whole point of the flag:
- * a shield's front plate faces the camera and must be bright even though the
- * side-lit table would give every cardinal direction 0.4-1.0 by world direction.
- */
-function shadeFor(ir: ModelIR, quad: ModelIR['quads'][number], viewNormal: Vec3): number {
-  if (quad.flatShaded || !ir.shade) return 1;
-  if (ir.guiLight === 'front') {
-    const towardsViewer = Math.max(0, Math.min(1, viewNormal[2]));
-    return FRONT_LIGHT_MIN + (1 - FRONT_LIGHT_MIN) * towardsViewer;
-  }
-  return quad.shade;
 }
 
 /**
@@ -246,16 +305,25 @@ export function projectQuads(ir: ModelIR, options: ProjectOptions): DrawList {
     const depth =
       (projected[0][2] + projected[1][2] + projected[2][2] + projected[3][2]) / 4;
 
+    // Vanilla banners ship one white base sheet and colourise it with the dye
+    // colour, but the optional entity-model geometry references per-colour
+    // texture paths. Alias those to the base sheet and carry the dye tint in the
+    // draw list so all backends tint the same texels (see `banner.ts`).
+    const banner = bannerTextureAlias(quad.texture.id);
+    const texture: TextureRef = banner
+      ? { id: banner.texture, animated: quad.texture.animated }
+      : quad.texture;
+
     ordered.push({
       order: index,
       entry: {
-        key: `${index}:${quad.face}:${quad.texture.id}`,
+        key: `${index}:${quad.face}:${texture.id}`,
         screen,
         uv: quad.uvs,
         corners: quad.positions,
-        texture: quad.texture,
-        shade: shadeFor(ir, quad, viewNormal),
-        tint: tintFor(quad, options),
+        texture,
+        shade: shadeFor(ir, quad, camera),
+        tint: banner ? banner.tint : tintFor(quad, options),
         depth,
       },
     });

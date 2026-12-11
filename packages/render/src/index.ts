@@ -70,6 +70,14 @@ export type {
   Viewport,
 } from './pipeline.ts';
 
+// ---------------------------------------------------------------- banner tint
+export {
+  BANNER_BASE_TEXTURE,
+  BANNER_DYE_COLORS,
+  bannerTextureAlias,
+} from './banner.ts';
+export type { BannerColor, BannerTextureAlias } from './banner.ts';
+
 // ---------------------------------------------------------------- backends
 export { renderToSurface, textureLookupFromMap } from './backends/canvas.ts';
 export type {

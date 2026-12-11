@@ -52,9 +52,11 @@ export const UI_TEXT = Object.freeze({
     zh: '下一页',
   },
   destroyItem: {
-    key: 'itemframe.slot.destroy',
-    en: 'Click to destroy',
-    zh: '销毁物品',
+    // Vanilla's own key for the destroy slot (the one the game uses in the
+    // creative menu), so a pack translation applies unchanged.
+    key: 'inventory.binSlot',
+    en: 'Destroy Item',
+    zh: '摧毁物品',
   },
 } satisfies Record<string, UiTextSpec>);
 

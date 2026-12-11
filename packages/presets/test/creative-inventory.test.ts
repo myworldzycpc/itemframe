@@ -9,11 +9,11 @@
  * depend on any pack being loaded.
  *
  * The preset has no inline visual styles (that is the styling contract): geometry,
- * sprites and state live in `creative-styles.ts`. The shim has no CSS engine, so
- * assertions read custom properties (`--if-x`, `--if-texture`, …), classes and
+ * sprites and state live in the static `presets.css`. The shim has no CSS engine,
+ * so assertions read custom properties (`--if-x`, `--if-texture`, …), classes and
  * data attributes; the stylesheet's own rules are asserted against `creativeCss()`
  * where the rule is what has to be guaranteed (e.g. `display: contents`, the
- * `:hover`/`[aria-selected]` states, the reserved scaled footprint).
+ * `:hover`/`[aria-selected]` states, the search field's inset shadow).
  *
  * The tests drive clicks the way the preset's own handlers do: a synthetic
  * `pointerdown` on the slot element with `button` / `shiftKey`, exactly the
@@ -197,13 +197,19 @@ function iconEnvironment(): {
   environment: CreativeInventoryPresetOptions['environment'];
   sizes: (number | undefined)[];
   stacks: string[];
+  /** Raw stacks the factory was asked to *create* (null included). */
+  created: (string | null)[];
 } {
   const sizes: (number | undefined)[] = [];
   const stacks: string[] = [];
+  const created: (string | null)[] = [];
   const factory: IconFactory = (stack, options) => {
     sizes.push(options?.size);
     stacks.push(stack?.id ?? '');
+    created.push(stack?.id ?? null);
     const iconEl = dom.createElement('div');
+    if (options?.className) iconEl.className = options.className;
+    iconEl.textContent = stack?.id ?? '';
     return {
       el: iconEl as unknown as HTMLElement,
       setStack(next: ItemStack | null) {
@@ -217,7 +223,43 @@ function iconEnvironment(): {
       },
     };
   };
-  return { environment: { createIcon: factory }, sizes, stacks };
+  return { environment: { createIcon: factory }, sizes, stacks, created };
+}
+
+/**
+ * Environment that renders stone for a `null` stack — the reference site's
+ * factory (`icons.create(stack?.id ?? 'minecraft:stone')`). A correct preset must
+ * never delegate empty slots to it, so the destroy slot cannot show an item.
+ */
+function siteLikeEnvironment(): {
+  environment: CreativeInventoryPresetOptions['environment'];
+  /** Raw stacks the host factory was asked to create; null is the bug signal. */
+  calls: (string | null)[];
+} {
+  const calls: (string | null)[] = [];
+  return {
+    calls,
+    environment: {
+      createIcon: (stack, options) => {
+        calls.push(stack?.id ?? null);
+        const iconEl = dom.createElement('div');
+        if (options?.className) iconEl.className = options.className;
+        // The fallback is exactly the site's behaviour: null becomes stone.
+        iconEl.textContent = stack ? stack.id : 'stone';
+        return {
+          el: iconEl as unknown as HTMLElement,
+          setStack(next: ItemStack | null) {
+            iconEl.textContent = next?.id ?? '';
+          },
+          setSize() {},
+          animated: false,
+          dispose() {
+            iconEl.remove();
+          },
+        };
+      },
+    },
+  };
 }
 
 describe('layout constants', () => {
@@ -568,6 +610,44 @@ describe('tab strip', () => {
     assert.equal(gridSlot(preset, 0).dataset.item, '');
     assert.equal(element(preset, '[data-creative-scroll-track]').dataset.enabled, 'false');
   });
+
+  it("draws each tab's own icon and only falls back to its first item", (t) => {
+    const { environment, created } = iconEnvironment();
+    // The curated data carries `tabs[].icon`; the site maps it to `CreativeTab.icon`.
+    // A tab without one must fall back to its first catalogue item, nothing else.
+    const preset = create(
+      makeOptions({
+        environment,
+        tabs: [
+          { id: 'own_icon', title: 'Own', icon: 'minecraft:special_icon', items: ['minecraft:first_item'] },
+          { id: 'fallback', title: 'Fallback', items: ['minecraft:first_fallback_item'] },
+        ],
+      }),
+    );
+    t.after(() => preset.dispose());
+
+    assert.ok(
+      created.includes('minecraft:special_icon'),
+      "the explicit `tabs[].icon` is the one the factory is asked to draw",
+    );
+    assert.ok(
+      created.includes('minecraft:first_fallback_item'),
+      'a tab without an icon falls back to its first item',
+    );
+    // The grid legitimately draws every catalogue item, so only the tab button itself
+    // can prove which icon the tab chose; that is asserted below.
+
+    // The icon lives inside the tab button, not on the root or next to the grid.
+    const own = tabButton(preset, 'own_icon');
+    const iconWrap = own.children[0] as TestElement | undefined;
+    assert.ok(iconWrap, 'the tab button holds an icon wrapper');
+    assert.equal(iconWrap.children.length, 1, 'the wrapper holds exactly one icon');
+    assert.equal(
+      (iconWrap.children[0] as HTMLElement).textContent,
+      'minecraft:special_icon',
+      'the rendered icon is the tab icon',
+    );
+  });
 });
 
 describe('tab paging', () => {
@@ -625,34 +705,86 @@ describe('tab paging', () => {
   });
 });
 
-describe('scrollbar paging', () => {
-  it('keeps the thumb at its native 12×15 size and moves it proportionally', (t) => {
+describe('row-based item scrolling', () => {
+  it('keeps the thumb at its native 12×15 size and moves it by rows', (t) => {
     const { environment } = texturedEnvironment();
+    // 50 items over a 9-column grid = six rows; five are visible, so exactly one
+    // scroll position exists (the old page-based maxPage happened to be 1 too).
     const preset = create(makeOptions({ tabs: [makeTab(0, 50), makeTab(1)], environment }));
     t.after(() => preset.dispose());
 
     const track = shim(preset, '[data-creative-scroll-track]');
     track.setBoundingRect({ left: 0, top: 0, width: 12, height: 112 });
     assert.equal(track.dataset.enabled, 'true');
-    assert.equal(preset.model.maxPage, 1);
+    assert.equal(preset.maxScrollRow, 1);
+    assert.equal(preset.scrollRow, 0);
 
     const handle = element(preset, '[data-creative-scroller]');
-    // Vanilla keeps the 12×15 sprite; the old code stretched it to 101 px here.
-    // The size is a stylesheet rule now (asserted below) and the only dynamic
-    // value is the thumb's travel.
+    // Vanilla keeps the 12×15 sprite; the size is a stylesheet rule and the only
+    // dynamic value is the thumb's travel.
     const css = creativeCss();
     assert.match(css, /__scroller-handle\s*\{[^}]*width: 12px;[^}]*height: 15px/);
     assert.equal(styleVar(handle, 'width'), '', 'no inline thumb width');
     assert.equal(styleVar(handle, 'height'), '', 'no inline thumb height');
     assert.equal(styleVar(handle, '--if-scroller-top'), '0px');
 
-    preset.model.setPage(1);
+    preset.scrollByRows(1);
+    assert.equal(preset.scrollRow, 1);
     // Only the travel is proportional: the 112 px track minus the 15 px thumb.
     assert.equal(styleVar(handle, '--if-scroller-top'), '97px');
     assert.equal(styleVar(handle, 'height'), '', 'the thumb never stretches');
+    // Row 1 starts at item 9, not at item 45 (that was the page-based bug).
+    assert.equal(gridSlot(preset, 0).dataset.item, 'minecraft:item_0_9');
+
+    // Values clamp to the row range.
+    preset.scrollByRows(99);
+    assert.equal(preset.scrollRow, 1);
+    preset.scrollByRows(-99);
+    assert.equal(preset.scrollRow, 0);
+    assert.equal(gridSlot(preset, 0).dataset.item, 'minecraft:item_0_0');
+
+    // A different tab starts at its own first row, and the picker hands out the
+    // item currently under the slot (not a stale page item).
+    preset.scrollByRows(1);
+    tabButton(preset, 'tab_1').dispatchEvent({ type: 'click' });
+    assert.equal(preset.scrollRow, 0);
+    assert.equal(gridSlot(preset, 0).dataset.item, 'minecraft:item_1_0');
+    gridSlot(preset, 0).dispatchEvent({ type: 'pointerdown', button: 0 });
+    assert.equal(preset.menu.cursor.stack?.id, 'minecraft:item_1_0');
   });
 
-  it('drags and click-jumps using the native handle', async (t) => {
+  it('reaches every item on a 5×4 grid (60 items → 12 rows, max scroll row 8)', (t) => {
+    // The host sheet may use a different grid shape; the row arithmetic follows
+    // `columns`/`rows` instead of the model's fixed 45-item page size.
+    const items = Array.from({ length: 60 }, (_, index) => `minecraft:item_${index}`);
+    const preset = create(
+      makeOptions({
+        tabs: [{ id: 'big', title: 'Big', items }],
+        columns: 5,
+        rows: 4,
+      }),
+    );
+    t.after(() => preset.dispose());
+
+    assert.equal(shim(preset, '.if-preset-creative__grid').childCount, 20);
+    assert.equal(preset.maxScrollRow, 8, 'ceil(60 / 5) - 4 rows of travel');
+    assert.equal(preset.scrollRow, 0);
+    assert.equal(gridSlot(preset, 0).dataset.item, 'minecraft:item_0');
+
+    preset.scrollByRows(8);
+    assert.equal(preset.scrollRow, 8);
+    const handle = element(preset, '[data-creative-scroller]');
+    assert.equal(styleVar(handle, '--if-scroller-top'), '97px');
+    // Window starts at row 8 → item 40; the final row (items 55–59) is visible.
+    assert.equal(gridSlot(preset, 0).dataset.item, 'minecraft:item_40');
+    assert.equal(gridSlot(preset, 15).dataset.item, 'minecraft:item_55');
+    assert.equal(gridSlot(preset, 19).dataset.item, 'minecraft:item_59');
+    // The scrolled slot is what a pick takes (this is what used to miss steel_pipe).
+    gridSlot(preset, 19).dispatchEvent({ type: 'pointerdown', button: 0 });
+    assert.equal(preset.menu.cursor.stack?.id, 'minecraft:item_59');
+  });
+
+  it('drags and click-jumps to rows', async (t) => {
     const { environment } = texturedEnvironment();
     const preset = create(makeOptions({ tabs: [makeTab(0, 50), makeTab(1)], environment }));
     t.after(() => preset.dispose());
@@ -661,40 +793,65 @@ describe('scrollbar paging', () => {
     track.setBoundingRect({ left: 0, top: 0, width: 12, height: 112 });
     const handle = element(preset, '[data-creative-scroller]');
 
-    // Pointer down near the bottom of the track jumps to the last item page.
+    // Pointer down near the bottom of the track jumps to the last row.
     track.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 6, clientY: 110, pointerId: 1 });
-    assert.equal(preset.model.page, 1);
-    assert.equal(gridSlot(preset, 0).dataset.item, 'minecraft:item_0_45');
+    assert.equal(preset.scrollRow, 1);
+    assert.equal(gridSlot(preset, 0).dataset.item, 'minecraft:item_0_9');
     assert.equal(styleVar(handle, '--if-scroller-top'), '97px');
 
-    // While captured, moving the pointer pages continuously.
+    // While captured, moving the pointer scrolls continuously.
     track.dispatchEvent({ type: 'pointermove', clientX: 6, clientY: 0, pointerId: 1 });
-    assert.equal(preset.model.page, 0);
+    assert.equal(preset.scrollRow, 0);
     assert.equal(gridSlot(preset, 0).dataset.item, 'minecraft:item_0_0');
     assert.equal(styleVar(handle, '--if-scroller-top'), '0px');
 
     track.dispatchEvent({ type: 'pointerup', pointerId: 1 });
     track.dispatchEvent({ type: 'pointermove', clientX: 6, clientY: 110, pointerId: 1 });
-    assert.equal(preset.model.page, 0, 'the drag ends with pointerup');
+    assert.equal(preset.scrollRow, 0, 'the drag ends with pointerup');
 
     await flush();
     assert.match(styleVar(handle, '--if-texture'), /creative_inventory\/scroller"/);
   });
 
-  it('shows the disabled sprite and ignores the track when there is one page', async (t) => {
+  it('moves the wheel one row per notch and clamps at the ends', (t) => {
+    const items = Array.from({ length: 60 }, (_, index) => `minecraft:entity_${index}`);
+    const preset = create(
+      makeOptions({ tabs: [{ id: 'big', title: 'Big', items }], columns: 5, rows: 4 }),
+    );
+    t.after(() => preset.dispose());
+    const panel = element(preset, '[data-creative-panel]');
+
+    panel.dispatchEvent({ type: 'wheel', deltaY: 120 });
+    assert.equal(preset.scrollRow, 1);
+    panel.dispatchEvent({ type: 'wheel', deltaY: 120 });
+    assert.equal(preset.scrollRow, 2);
+    panel.dispatchEvent({ type: 'wheel', deltaY: -120 });
+    assert.equal(preset.scrollRow, 1);
+
+    preset.scrollByRows(20);
+    assert.equal(preset.scrollRow, 8);
+    panel.dispatchEvent({ type: 'wheel', deltaY: 120 });
+    assert.equal(preset.scrollRow, 8, 'the wheel clamps at the last row');
+    preset.scrollByRows(-20);
+    panel.dispatchEvent({ type: 'wheel', deltaY: -120 });
+    assert.equal(preset.scrollRow, 0, 'the wheel clamps at the first row');
+  });
+
+  it('shows the disabled sprite and ignores the track when everything fits', async (t) => {
     const { environment } = texturedEnvironment();
     const preset = create(makeOptions({ environment }));
     t.after(() => preset.dispose());
 
     const track = shim(preset, '[data-creative-scroll-track]');
     track.setBoundingRect({ left: 0, top: 0, width: 12, height: 112 });
+    assert.equal(preset.maxScrollRow, 0);
     assert.equal(track.dataset.enabled, 'false');
     const handle = element(preset, '[data-creative-scroller]');
     assert.equal(styleVar(handle, 'height'), '', 'the authored handle size is CSS');
     assert.equal(styleVar(handle, '--if-scroller-top'), '0px');
 
     track.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 6, clientY: 90, pointerId: 1 });
-    assert.equal(preset.model.page, 0);
+    assert.equal(preset.scrollRow, 0);
 
     await flush();
     // Both variants are variables; [data-enabled="false"] picks the disabled one.
@@ -858,9 +1015,179 @@ describe('destroy slot', () => {
     destroySlot(preset).dispatchEvent({ type: 'pointerover', clientX: 10, clientY: 10 });
     const tooltips = dom.body.querySelectorAll('.if-tooltip');
     assert.equal(tooltips.length, 1, 'still the one shared tooltip');
-    // The description is a translated string now; an English host gets the English
-  // fallback (`uiText` picks it from the locale).
-  assert.match((tooltips[0] as FakeElement).textContent, /销毁物品|Click to destroy/);
+    // The description is a translated string; accept the current English or the
+    // original Chinese wording so a UI-copy change does not break this contract.
+    assert.match((tooltips[0] as FakeElement).textContent, /destroy|销毁/i);
+  });
+
+  it('stays empty even when the host icon factory renders a null placeholder', (t) => {
+    // The reference site's `createIcon` turns `null` into stone; the preset must
+    // not ask it to draw empty slots, or the destroy slot would contain an item.
+    const { environment, calls } = siteLikeEnvironment();
+    const preset = create(makeOptions({ environment }));
+    t.after(() => preset.dispose());
+
+    assert.ok(
+      calls.every((id) => id !== null),
+      'empty slots are rendered by the preset, never delegated to the host factory',
+    );
+
+    const destroy = destroySlot(preset);
+    const icon = destroy.querySelector('.if-slot-icon');
+    assert.ok(icon, 'the destroy widget still owns an (empty) icon box');
+    assert.equal(icon.textContent, '', 'the slot itself holds no stack');
+    assert.equal(destroy.dataset.item, '');
+    assert.ok(!destroy.textContent?.includes('stone'));
+
+    // Empty player slots are empty too — otherwise the same fallback would paint
+    // stone into every unused survival slot.
+    tabButton(preset, 'inventory').dispatchEvent({ type: 'click' });
+    const emptyHotbar = boundSlot(preset, 'hotbar.0').querySelector('.if-slot-icon');
+    assert.ok(emptyHotbar);
+    assert.equal(emptyHotbar.textContent, '');
+
+    // And the empty widget is still the working destroy slot.
+    preset.menu.cursor.set({ id: 'minecraft:item_0_0', count: 2 });
+    destroy.dispatchEvent({ type: 'pointerdown', button: 0 });
+    assert.equal(preset.menu.cursor.stack, null);
+  });
+});
+
+describe('unlock support', () => {
+  it('does not add the toggle or gate picks unless unlockable', (t) => {
+    // `isUnlocked` alone must not restrict anything: the toggle is the opt-in.
+    const preset = create(makeOptions({ isUnlocked: () => false }));
+    t.after(() => preset.dispose());
+
+    assert.equal(preset.el.querySelector('[data-creative-only-unlocked]'), null);
+    assert.equal(preset.showOnlyUnlocked, false);
+    assert.equal(gridSlot(preset, 0).dataset.locked, 'false');
+    gridSlot(preset, 0).dispatchEvent({ type: 'pointerdown', button: 0 });
+    assert.deepEqual(preset.menu.cursor.stack, { id: 'minecraft:item_0_0', count: 1 });
+  });
+
+  it('marks locked items and refuses to take them when unlockable', (t) => {
+    const unlocked = new Set(['minecraft:item_0_1']);
+    const preset = create(
+      makeOptions({ unlockable: true, isUnlocked: (id) => unlocked.has(id) }),
+    );
+    t.after(() => preset.dispose());
+
+    const lockedSlot = gridSlot(preset, 0);
+    const openSlot = gridSlot(preset, 1);
+    assert.equal(lockedSlot.dataset.locked, 'true');
+    assert.ok(lockedSlot.classList.contains('is-locked'), 'the static lock class is applied');
+    assert.equal(openSlot.dataset.locked, 'false');
+    assert.ok(!openSlot.classList.contains('is-locked'));
+    // The dim overlay is a stylesheet rule keyed on the data attribute/class.
+    assert.ok(lockedSlot.querySelector('.if-preset-creative__lock'));
+    assert.match(creativeCss(), /__slot\[data-locked="true"\] > [^{]*__lock\s*\{\s*display: block;/);
+    assert.match(creativeCss(), /__slot\.is-locked > [^{]*__lock/);
+
+    lockedSlot.dispatchEvent({ type: 'pointerdown', button: 0 });
+    assert.equal(preset.menu.cursor.stack, null, 'a locked item is inert');
+    lockedSlot.dispatchEvent({ type: 'pointerdown', button: 1 });
+    assert.equal(preset.menu.cursor.stack, null, 'middle click is gated too');
+    lockedSlot.dispatchEvent({ type: 'pointerdown', button: 0, shiftKey: true });
+    assert.equal(preset.menu.cursor.stack, null, 'shift click is gated too');
+
+    openSlot.dispatchEvent({ type: 'pointerdown', button: 0 });
+    assert.deepEqual(preset.menu.cursor.stack, { id: 'minecraft:item_0_1', count: 1 });
+
+    // The host owns the list; refresh() re-reads the provider.
+    unlocked.add('minecraft:item_0_0');
+    preset.refresh();
+    assert.equal(lockedSlot.dataset.locked, 'false');
+    preset.menu.cursor.clear();
+    lockedSlot.dispatchEvent({ type: 'pointerdown', button: 0 });
+    assert.deepEqual(preset.menu.cursor.stack, { id: 'minecraft:item_0_0', count: 1 });
+  });
+
+  it('the toggle filters the grid to unlocked items and resets the row', (t) => {
+    const items = Array.from({ length: 60 }, (_, index) => `minecraft:item_${index}`);
+    const unlocked = new Set(items.filter((_, index) => index % 2 === 0));
+    const preset = create(
+      makeOptions({
+        tabs: [{ id: 'big', title: 'Big', items }],
+        columns: 5,
+        rows: 4,
+        unlockable: true,
+        isUnlocked: (id) => unlocked.has(id),
+      }),
+    );
+    t.after(() => preset.dispose());
+
+    const toggle = element(preset, '[data-creative-only-unlocked]');
+    assert.equal(toggle.dataset.visible, 'true');
+    assert.equal(toggle.dataset.mode, 'normal');
+    assert.match(toggle.textContent, /只显示已有物品/);
+    assert.equal(preset.showOnlyUnlocked, false);
+    // All 60 items are listed first (locked ones dimmed), rows included.
+    assert.equal(preset.maxScrollRow, 8);
+    assert.equal(gridSlot(preset, 0).dataset.item, 'minecraft:item_0');
+    assert.equal(gridSlot(preset, 1).dataset.locked, 'true');
+
+    preset.scrollByRows(5);
+    assert.equal(preset.scrollRow, 5);
+
+    const checkbox = element(preset, '.if-preset-creative__only-input') as unknown as HTMLInputElement;
+    checkbox.checked = true;
+    (checkbox as unknown as TestElement).dispatchEvent({ type: 'change' });
+
+    assert.equal(preset.showOnlyUnlocked, true);
+    assert.equal(preset.scrollRow, 0, 'filtering starts back at the first row');
+    // 30 unlocked items over five columns = six rows; four visible → max row 2.
+    assert.equal(preset.maxScrollRow, 2);
+    assert.equal(gridSlot(preset, 0).dataset.item, 'minecraft:item_0');
+    assert.equal(gridSlot(preset, 1).dataset.item, 'minecraft:item_2');
+    assert.equal(gridSlot(preset, 2).dataset.item, 'minecraft:item_4');
+    assert.equal(gridSlot(preset, 1).dataset.locked, 'false');
+
+    // Toggling off restores the complete catalogue.
+    checkbox.checked = false;
+    (checkbox as unknown as TestElement).dispatchEvent({ type: 'change' });
+    assert.equal(preset.showOnlyUnlocked, false);
+    assert.equal(preset.maxScrollRow, 8);
+    assert.equal(gridSlot(preset, 1).dataset.item, 'minecraft:item_1');
+
+    // The host hook mirrors the checkbox and is the per-open reset point.
+    preset.setShowOnlyUnlocked(true);
+    assert.equal(checkbox.checked, true);
+    assert.equal(preset.showOnlyUnlocked, true);
+    preset.setShowOnlyUnlocked(false);
+    assert.equal(preset.showOnlyUnlocked, false);
+    assert.equal(gridSlot(preset, 1).dataset.item, 'minecraft:item_1');
+  });
+
+  it('hides the toggle on the survival tab and moves it beside the search field', (t) => {
+    const preset = create(makeOptions({ unlockable: true }));
+    t.after(() => preset.dispose());
+    const toggle = element(preset, '[data-creative-only-unlocked]');
+    const css = creativeCss();
+    assert.match(css, /__only-toggle\s*\{[^}]*left: 116px;[^}]*top: 5px/);
+    assert.match(css, /__only-toggle\[data-mode="search"\]\s*\{\s*left: 174px;/);
+    assert.match(
+      css,
+      /__only-toggle\[data-mode="search"\]\s+\.if-preset-creative__only-label\s*\{\s*display: none;/,
+    );
+
+    tabButton(preset, 'search').dispatchEvent({ type: 'click' });
+    assert.equal(toggle.dataset.mode, 'search');
+    assert.equal(toggle.dataset.visible, 'true');
+
+    tabButton(preset, 'inventory').dispatchEvent({ type: 'click' });
+    assert.equal(toggle.dataset.visible, 'false');
+    tabButton(preset, 'tab_0').dispatchEvent({ type: 'click' });
+    assert.equal(toggle.dataset.mode, 'normal');
+    assert.equal(toggle.dataset.visible, 'true');
+  });
+
+  it('setShowOnlyUnlocked is a no-op when the preset is not unlockable', (t) => {
+    const preset = create();
+    t.after(() => preset.dispose());
+    preset.setShowOnlyUnlocked(true);
+    assert.equal(preset.showOnlyUnlocked, false);
+    assert.equal(gridSlot(preset, 0).dataset.item, 'minecraft:item_0_0');
   });
 });
 
@@ -1056,9 +1383,27 @@ describe('stylesheet contract', () => {
       'if-preset-creative__panel',
       'if-preset-creative__grid',
       'if-preset-creative__tab',
+      'if-preset-creative__only-toggle',
     ]) {
       assert.ok(css.includes('.' + name), name + ' is a documented class');
     }
+  });
+
+  it('gives the search field a static inset shadow, not an inline style', (t) => {
+    const { environment } = texturedEnvironment();
+    const preset = create(makeOptions({ environment }));
+    t.after(() => preset.dispose());
+
+    const css = creativeCss();
+    // A bevel reads the field as sunken text input; it lives in the stylesheet so
+    // a host can restyle or remove it without fighting an inline declaration.
+    assert.match(
+      css,
+      /__search\s*\{[\s\S]*?box-shadow:\s*[\s\S]*?inset 1px 1px 0 rgba\(0, 0, 0, 0\.55\)/,
+    );
+    assert.match(css, /__search:focus\s*\{[\s\S]*?box-shadow:/);
+    const search = element(preset, '[data-creative-search]');
+    assert.equal(search.style.getPropertyValue('box-shadow'), '', 'no inline shadow');
   });
 
   it('leaves layout, sprites and state to the stylesheet', (t) => {

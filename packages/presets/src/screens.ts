@@ -206,6 +206,8 @@ export function screenSlots(definition: ScreenDefinition): SlotDefinition[] {
     ...(slot.container !== undefined ? { container: slot.container } : {}),
     ...(slot.role !== undefined ? { role: slot.role } : {}),
     ...(slot.readOnly !== undefined ? { readOnly: slot.readOnly } : {}),
+    // Virtual outputs are not a double-click collection source; every other slot is.
+    ...(slot.role === 'result' || slot.role === 'output' ? { collectable: false } : {}),
   }));
 }
 

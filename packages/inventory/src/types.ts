@@ -46,6 +46,14 @@ export interface SlotDefinition {
   /** When true the slot cannot receive items (crafting output, read-only views). */
   readonly readOnly?: boolean;
   /**
+   * Whether a double-click may pull this slot's stack into the cursor.
+   *
+   * Defaults to `true`. The creative picker is the reason this exists: its slots
+   * represent an infinite catalogue, so collecting from them would conjure items.
+   * The crafting output is virtual and never collected from.
+   */
+  readonly collectable?: boolean;
+  /**
    * Per-slot placement predicate. Return `false` to refuse a stack.
    * Used for armor slots, fuel slots and modded slot filters.
    */

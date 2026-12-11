@@ -17,7 +17,7 @@
    *
    * The menu is authored in GUI pixels and scaled with a transform. A transformed
    * child does not contribute its *scaled* size to normal document flow, so the
-   * root has to reserve width Ã— scale itself â€” the same contract as the shared
+   * root has to reserve width Ã— scale itself â€?the same contract as the shared
    * .if-screen. Without it a static page that stacks the menu under other content
    * overlaps it as soon as the scale is not 1.
    */
@@ -57,7 +57,7 @@
     height: 216px;
   }
 
-  /* .creative-pager { width: 195px; height: 24px } â€” above the stage. */
+  /* .creative-pager { width: 195px; height: 24px } â€?above the stage. */
   .if-preset-creative .if-preset-creative__pager {
     position: absolute;
     left: 0;
@@ -136,7 +136,7 @@
     outline-offset: 1px;
   }
 
-  /* .creative-stage { width: 195px; height: 192px } â€” tabs attach to the stage. */
+  /* .creative-stage { width: 195px; height: 192px } â€?tabs attach to the stage. */
   .if-preset-creative .if-preset-creative__stage {
     position: absolute;
     left: 0;
@@ -202,6 +202,16 @@
     text-shadow: 1px 1px 0 var(--if-shadow, #3f3f3f);
     z-index: 5;
     display: none;
+    /*
+     * The sheet paints the field's groove, but at small scales the inset is all
+     * that separates the input from the panel. A static inset bevel (dark on the
+     * top-left, a faint light on the bottom-right) gives the field the sunken
+     * depth the original page's text field read as; no inline style is involved,
+     * so a host can restyle the field from its own stylesheet.
+     */
+    box-shadow:
+      inset 1px 1px 0 rgba(0, 0, 0, 0.55),
+      inset -1px -1px 0 rgba(255, 255, 255, 0.08);
   }
 
   .if-preset-creative .if-preset-creative__search[data-visible="true"] {
@@ -210,6 +220,89 @@
 
   .if-preset-creative .if-preset-creative__search:focus {
     outline: none;
+    box-shadow:
+      inset 1px 1px 0 rgba(0, 0, 0, 0.8),
+      inset -1px -1px 0 rgba(255, 255, 255, 0.14);
+  }
+
+  /*
+   * The "åªæ˜¾ç¤ºå·²æœ‰ç‰©å“? (show only unlocked) toggle.
+   *
+   * Placement is the original page's `.creative-only-toggle`: left 94px / top 5px
+   * on the item tabs, moved to x=174 on the search tab (where the search field
+   * occupies 82â€?62) with its label collapsed to the checkbox, and hidden on the
+   * survival-inventory tab. `unlockable: false` never creates the element at all.
+   */
+  .if-preset-creative .if-preset-creative__only-toggle {
+    position: absolute;
+    left: 116px;
+    top: 5px;
+    z-index: 6;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    height: 10px;
+    color: #404040;
+    font-family: "Minecraft", "Unifont", monospace;
+    font-size: 8px;
+    line-height: 9px;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .if-preset-creative .if-preset-creative__only-toggle[data-visible="false"] {
+    display: none;
+  }
+
+  .if-preset-creative .if-preset-creative__only-toggle[data-mode="search"] {
+    left: 174px;
+  }
+
+  .if-preset-creative .if-preset-creative__only-toggle[data-mode="search"] .if-preset-creative__only-label {
+    display: none;
+  }
+
+  .if-preset-creative .if-preset-creative__only-input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  /* 9Ã—9 vanilla checkbox: sunken bevel when off, green bevel when on. */
+  .if-preset-creative .if-preset-creative__only-box {
+    position: relative;
+    flex: none;
+    width: 9px;
+    height: 9px;
+    border: 1px solid #373737;
+    background: #8b8b8b;
+    box-shadow:
+      inset 1px 1px 0 #c6c6c6,
+      inset -1px -1px 0 #555555;
+    image-rendering: pixelated;
+  }
+
+  .if-preset-creative .if-preset-creative__only-input:checked + .if-preset-creative__only-box {
+    background: #60b260;
+    box-shadow:
+      inset 1px 1px 0 #008e2d,
+      inset -1px -1px 0 #00ff00;
+  }
+
+  .if-preset-creative .if-preset-creative__only-input:focus-visible + .if-preset-creative__only-box {
+    outline: 1px solid #ffffff;
+    outline-offset: 1px;
+  }
+
+  .if-preset-creative .if-preset-creative__only-label {
+    white-space: nowrap;
+    letter-spacing: 1px;
+  }
+
+  .if-preset-creative .if-preset-creative__only-toggle:hover .if-preset-creative__only-label {
+    color: #202020;
   }
 
   /*
@@ -219,7 +312,7 @@
    * load-bearing, not cosmetic: a full-panel overlay box would sit on top of the
    * grid and swallow every pointer event (the original page's bug). With
    * 'contents' the layer generates no box at all, so the only hit targets are the
-   * slot widgets â€” and no ancestor opts out of hit testing.
+   * slot widgets â€?and no ancestor opts out of hit testing.
    */
   .if-preset-creative .if-preset-creative__grid,
   .if-preset-creative .if-preset-creative__main {
@@ -397,7 +490,8 @@
     display: none;
   }
 
-  .if-preset-creative .if-preset-creative__slot[data-locked="true"] > .if-preset-creative__lock {
+  .if-preset-creative .if-preset-creative__slot[data-locked="true"] > .if-preset-creative__lock,
+  .if-preset-creative .if-preset-creative__slot.is-locked > .if-preset-creative__lock {
     display: block;
   }
 
@@ -665,6 +759,22 @@
   /* 26.4 has no slot*_highlighted sprite; hover is the legacy brightness treatment. */
   .if-preset-recipe-book__recipe:hover {
     filter: brightness(1.12);
+  }
+
+  /*
+   * Uncraftable recipes stay visible when the craftable toggle is off, but the
+   * player cannot make them: the cell reads as a dimmed "ghost" (the original
+   * site's `.recipe-button.uncraftable` slot). The class is the only state, so
+   * the look is static CSS â€?no per-render overlay element is created.
+   */
+  .if-preset-recipe-book__recipe-uncraftable {
+    opacity: 0.55;
+    filter: grayscale(0.6) brightness(0.75);
+  }
+
+  /* Keep the ghost legible on hover instead of letting the brightness rule win. */
+  .if-preset-recipe-book__recipe-uncraftable:hover {
+    filter: grayscale(0.6) brightness(0.9);
   }
 
   .if-preset-recipe-book__recipe-icon {

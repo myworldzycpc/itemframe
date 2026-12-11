@@ -59,6 +59,13 @@ export interface ModelResolverOptions {
   readonly isAnimated?: (textureId: string) => boolean;
   /** Disable caches (useful in the CLI's one-shot mode). */
   readonly cache?: boolean;
+  /**
+   * Model ids the pack actually contains, when the pack publishes an index.
+   *
+   * The item fallback chain tries several plausible ids; without this list every
+   * miss is an HTTP 404 in the browser console. Ids are normalised (`minecraft:item/x`).
+   */
+  readonly knownModels?: Iterable<string>;
 }
 
 /** Everything needed to draw one stack. */
@@ -101,6 +108,8 @@ export class ModelResolver {
   private readonly onDiagnostic: (diagnostic: ModelDiagnostic) => void;
   /** Depth of fallback probing; diagnostics are suppressed while > 0. */
   private probeDepth = 0;
+  /** Normalised ids known to exist, or null when the pack has no model index. */
+  private knownModels: Set<string> | null = null;
   private readonly isAnimated: (textureId: string) => boolean;
   private readonly cacheEnabled: boolean;
 
@@ -111,6 +120,7 @@ export class ModelResolver {
   constructor(options: ModelResolverOptions) {
     this.reader = options.reader;
     this.maxDepth = options.maxDepth ?? MAX_MODEL_PARENT_DEPTH;
+    if (options.knownModels) this.knownModels = new Set([...options.knownModels].map(normalizeModelId));
     this.onDiagnostic = options.onDiagnostic ?? (() => {});
     this.isAnimated = options.isAnimated ?? (() => false);
     this.cacheEnabled = options.cache ?? true;
@@ -153,6 +163,8 @@ export class ModelResolver {
    * item, so a miss here is not a diagnostic. Only the final failure is reported.
    */
   private async probe(modelRef: string): Promise<ResolvedModelResult | null> {
+    // Skip candidates the pack index says do not exist: each one would be a 404.
+    if (this.knownModels && !this.knownModels.has(normalizeModelId(modelRef))) return null;
     this.probeDepth += 1;
     try {
       return await this.resolveCached(modelRef, true);

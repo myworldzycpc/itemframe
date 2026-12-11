@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
+import { InventoryState } from '../src/index.ts';
 import { makeCustomState, makeState, stack } from './helpers.ts';
 
 describe('drag', () => {
@@ -162,6 +163,22 @@ describe('double click collect', () => {
     state.click('main.0', { doubleClick: true });
     assert.deepEqual(state.held, stack('diamond', 64));
     assert.deepEqual(state.get('main.1'), stack('diamond', 6));
+  });
+
+  it('skips slots marked collectable: false (the creative picker)', () => {
+    const state = new InventoryState({
+      slots: [
+        { id: 'picker.0', container: 'picker', collectable: false },
+        { id: 'main.0' },
+        { id: 'main.1' },
+      ],
+    });
+    state.set('picker.0', stack('diamond', 64));
+    state.set('main.0', stack('diamond', 3));
+    state.set('main.1', stack('diamond', 2));
+    state.click('main.0', { doubleClick: true });
+    assert.deepEqual(state.held, stack('diamond', 5), 'the picker stack is not conjured');
+    assert.deepEqual(state.get('picker.0'), stack('diamond', 64));
   });
 
   it('picks up the clicked stack first when the cursor is empty', () => {

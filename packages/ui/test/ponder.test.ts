@@ -72,7 +72,7 @@ describe('library strings', () => {
   it('falls back to Chinese for a zh_* locale', () => {
     const locale = new Locale({ locale: 'zh_cn' });
     const text = uiText(locale, UI_TEXT.destroyItem);
-    assert.equal((text as { fallback: string }).fallback, '销毁物品');
+    assert.equal((text as { fallback: string }).fallback, '摧毁物品');
   });
 
   it('uses the pack translation when it provides the key', () => {

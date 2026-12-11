@@ -5,6 +5,7 @@ import {
   identityDisplay,
   resolveDisplay,
   type ModelIR,
+  type RawElement,
   type TextureRef,
 } from '@itemframe/model';
 
@@ -222,6 +223,90 @@ describe('projectQuads', () => {
       viewport: IDENTITY_VIEWPORT,
     });
     assert.deepEqual(drawListTextureIds(drawList), ['test:a']);
+  });
+});
+
+describe('shade follows the authored face direction', () => {
+  /** One element with only `face`, rotated about X by `angle`. */
+  function rotatedElement(face: 'up' | 'north', angle: number, texture: string): RawElement {
+    return {
+      from: [0, 0, 0],
+      to: [16, 16, 16],
+      rotation: { axis: 'x', angle, origin: [8, 8, 8] },
+      faces: face === 'up' ? { up: { texture } } : { north: { texture } },
+    };
+  }
+
+  it('keeps top and side brightness for every element rotation angle', () => {
+    const elements: RawElement[] = [
+      // Authored up faces, rotated so their geometry points at the identity camera.
+      rotatedElement('up', 30, '#a'),
+      rotatedElement('up', 90, '#a'),
+      rotatedElement('up', 150, '#a'),
+      // Authored north faces, same trick.
+      rotatedElement('north', 150, '#b'),
+      rotatedElement('north', 180, '#b'),
+      rotatedElement('north', 210, '#b'),
+    ];
+    const ir = bakeSynthetic(elements, { a: 'test:top', b: 'test:side' });
+    const drawList = projectQuads(ir, {
+      display: resolveDisplay(ir.display),
+      context: 'fixed',
+      viewport: IDENTITY_VIEWPORT,
+    });
+    // Every geometry above is turned towards the identity camera, so all six
+    // quads survive culling; only their authored direction differs.
+    assert.equal(drawList.entries.length, 6);
+    const ups = drawList.entries.filter((entry) => entry.key.includes(':up:'));
+    const norths = drawList.entries.filter((entry) => entry.key.includes(':north:'));
+    assert.equal(ups.length, 3);
+    assert.equal(norths.length, 3);
+    // Vanilla's table: up = 1, north = 0.4. A rotation moves the quad but must
+    // not move it from one row of that table to another.
+    for (const entry of ups) assert.equal(entry.shade, 1);
+    for (const entry of norths) assert.equal(entry.shade, 0.4);
+  });
+
+  it('does not let element rotation change front-lit brightness', () => {
+    const elements: RawElement[] = [
+      // Unrotated: the authored south face points at the identity camera.
+      { from: [0, 0, 0], to: [16, 16, 16], faces: { south: { texture: '#a' } } },
+      // Rotated 45° about X: geometry moved, the authored `south` direction did
+      // not, so front lighting must stay full-bright.
+      {
+        from: [0, 0, 0],
+        to: [16, 16, 16],
+        rotation: { axis: 'x', angle: 45, origin: [8, 8, 8] },
+        faces: { south: { texture: '#b' } },
+      },
+      // Rotated 90°: the authored `up` face now points at the camera. It keeps
+      // the up-face rule (no component towards the viewer) -> 0.4 floor.
+      {
+        from: [0, 0, 0],
+        to: [16, 16, 16],
+        rotation: { axis: 'x', angle: 90, origin: [8, 8, 8] },
+        faces: { up: { texture: '#c' } },
+      },
+    ];
+    const ir = bakeSynthetic(
+      elements,
+      { a: 'test:a', b: 'test:b', c: 'test:c' },
+      { guiLight: 'front' },
+    );
+    const drawList = projectQuads(ir, {
+      display: resolveDisplay(ir.display),
+      context: 'fixed',
+      viewport: IDENTITY_VIEWPORT,
+    });
+    assert.equal(drawList.entries.length, 3);
+    const shades = new Map(drawList.entries.map((entry) => [entry.texture.id, entry.shade]));
+    const closeTo = (actual: number | undefined, expected: number): boolean =>
+      actual !== undefined && Math.abs(actual - expected) < 1e-12;
+    // dot(authored south, viewer) = 1 both rotated and unrotated.
+    assert.ok(closeTo(shades.get('test:a'), 1), `unrotated south shade was ${shades.get('test:a')}`);
+    assert.ok(closeTo(shades.get('test:b'), 1), `rotated south shade was ${shades.get('test:b')}`);
+    // dot(authored up, viewer) = 0, so the 0.4 floor applies.
+    assert.equal(shades.get('test:c'), 0.4);
   });
 });
 

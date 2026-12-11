@@ -70,6 +70,8 @@ const MAX_CRAFT_ITERATIONS = 4096;
 interface SlotRecord {
   readonly definition: SlotDefinition;
   readonly container: string;
+  /** False for picker slots: they must never feed a double-click collect. */
+  readonly collectable: boolean;
   stack: ItemStack | null;
 }
 
@@ -210,6 +212,7 @@ export class InventoryState {
       this.store.set(definition.id, {
         definition,
         container: definition.container ?? DEFAULT_CONTAINER,
+        collectable: definition.collectable !== false,
         stack: null,
       });
     }
@@ -771,7 +774,7 @@ export class InventoryState {
         if (held.count >= limit) break scan;
         if (slotId === clicked.definition.id) continue;
         const record = this.store.get(slotId);
-        if (!record || this.isVirtual(record)) continue;
+        if (!record || this.isVirtual(record) || !record.collectable) continue;
         const stack = record.stack;
         if (!stack) continue;
         if (!sameItem(stack, held)) break; // first non-matching stack ends this container
@@ -991,7 +994,7 @@ export class InventoryState {
     for (const slotId of drag.visited) {
       if (remaining <= 0) break;
       const record = this.store.get(slotId);
-      if (!record || this.isVirtual(record)) continue;
+      if (!record || this.isVirtual(record) || !record.collectable) continue;
       if (!this.canInsert(record, held)) continue;
       const current = record.stack;
       if (current) {

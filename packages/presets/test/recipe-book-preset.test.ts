@@ -5,8 +5,9 @@
  * `packages/ui/test/dom-shim.ts` (no jsdom). They cover the parts a stylesheet
  * cannot express: the authored geometry handed over as custom properties, the
  * model wiring behind tabs/search/paging/filter, the 26.4 hover sprites, hover
- * text through the shared `TooltipManager`, click-to-fill, the placement policy
- * (which defaults to `'preset'` once a grid is supplied), the opt-in count
+ * text through the shared `TooltipManager` (including the two-line multi-recipe
+ * tooltip), click-to-fill, the placement policy (which defaults to `'preset'`
+ * once a grid is supplied), the craftable/ghost distinction, the opt-in count
  * badge, the alternatives popup grid previews and disposal.
  *
  * The preset no longer writes inline styles, so geometry assertions read the
@@ -149,6 +150,22 @@ function createGridInventory(
 /** The single shared tooltip element, if the manager has created one. */
 function tooltipElement(): FakeElement | null {
   return doc.body.querySelector(`.${TOOLTIP_CLASS}`) as unknown as FakeElement | null;
+}
+
+/** The rendered `.if-tooltip-line` children of the open tooltip, in DOM order. */
+function tooltipLines(): FakeElement[] {
+  const tooltip = tooltipElement();
+  assert.ok(tooltip, 'expected an open tooltip');
+  return tooltip.children.filter((child: FakeElement) =>
+    child.className.includes('if-tooltip-line'),
+  ) as FakeElement[];
+}
+
+/** The inline colour of a rendered tooltip line's first text run (if any). */
+function lineColor(line: FakeElement): string | undefined {
+  const text = line.children[0] as FakeElement | undefined;
+  const segment = text?.children[0] as FakeElement | undefined;
+  return segment?.style.color;
 }
 
 /** The injected preset stylesheet's rule text. */
@@ -598,14 +615,16 @@ test('tooltip copy resolves to English for en_us and Chinese for zh_cn', async (
       pager: 'Next page',
       filter: 'Showing craftable recipes only',
       tab: 'Equipment',
-      alternatives: '2 recipes, right-click to see them',
+      count: '2 recipes',
+      more: 'Right-Click for more',
     },
     {
       locale: 'zh_cn',
       pager: '下一页',
       filter: '只显示可合成',
       tab: '装备',
-      alternatives: '共 2 个配方，右键查看',
+      count: '共 2 个配方',
+      more: '单击鼠标右键获取更多信息',
     },
   ] as const;
 
@@ -631,16 +650,53 @@ test('tooltip copy resolves to English for en_us and Chinese for zh_cn', async (
     assert.ok(tooltipElement()!.textContent!.includes(expected.tab), `tab: ${expected.locale}`);
     tab.dispatchEvent({ type: 'pointerout' });
 
-    // The recipe-cell hint names how many recipes produce the same result.
+    // A multi-recipe cell appends the gray count line and the white vanilla hint
+    // from the same locale: both keys fall back to the requested language.
     const cell = find(preset.el, '[data-recipe="minecraft:stick"]');
     cell.dispatchEvent({ type: 'pointerover', clientX: 10, clientY: 10 });
-    assert.ok(
-      tooltipElement()!.textContent!.includes(expected.alternatives),
-      `alternatives hint: ${expected.locale}`,
-    );
+    assert.ok(tooltipElement()!.textContent!.includes(expected.count), `count: ${expected.locale}`);
+    assert.ok(tooltipElement()!.textContent!.includes(expected.more), `more: ${expected.locale}`);
     cell.dispatchEvent({ type: 'pointerout' });
     preset.dispose();
   }
+});
+
+test('a multi-recipe tooltip shows the gray count line above the white hint', async () => {
+  const preset = create({ index: createTestIndex([stickVariant()]) });
+  await flush();
+
+  // A unique result shows only the item's own tooltip (the manager draws no
+  // item-id line by default), exactly like the legacy page: its count/hint lines
+  // are inside `if (count > 1)` (`recipe-book.js:715-720`).
+  const unique = find(preset.el, '[data-recipe="minecraft:crafting_table"]');
+  unique.dispatchEvent({ type: 'pointerover', clientX: 10, clientY: 10 });
+  assert.deepEqual(tooltipLines(), [], 'no extra lines for a single-recipe item');
+  unique.dispatchEvent({ type: 'pointerout' });
+
+  // `minecraft:stick` has two recipes: count line first, then the hint.
+  const cell = find(preset.el, '[data-recipe="minecraft:stick"]');
+  cell.dispatchEvent({ type: 'pointerover', clientX: 10, clientY: 10 });
+  const lines = tooltipLines();
+  const texts = lines.map((line) => line.textContent);
+  const countIndex = texts.findIndex((text) => text.includes('2 recipes'));
+  const moreIndex = texts.findIndex((text) => text.includes('Right-Click for more'));
+  assert.ok(countIndex >= 0, 'the gray count line is rendered');
+  assert.equal(moreIndex, countIndex + 1, 'the white hint follows it');
+  assert.equal(lineColor(lines[countIndex]), '#aaaaaa', 'the count line is gray');
+  assert.equal(lineColor(lines[moreIndex]), '#ffffff', 'the hint line is white');
+  cell.dispatchEvent({ type: 'pointerout' });
+
+  // The alternatives popup entries carry the same two lines: a cell only exists
+  // when the item has several recipes.
+  cell.dispatchEvent({ type: 'contextmenu' });
+  const options = findAll(preset.el, `.${BLOCK}__alternatives-option`);
+  assert.ok(options.length > 1, 'the popup offers both stick recipes');
+  options[0].dispatchEvent({ type: 'pointerover', clientX: 10, clientY: 10 });
+  const overlayText = tooltipElement()!.textContent!;
+  assert.ok(overlayText.includes('2 recipes'), 'the alternatives cell names the count');
+  assert.ok(overlayText.includes('Right-Click for more'), 'the alternatives cell adds the hint');
+  options[0].dispatchEvent({ type: 'pointerout' });
+  preset.dispose();
 });
 
 test('clicking a recipe selects it and calls onFill (no inventory involved)', async () => {
@@ -710,6 +766,61 @@ test('recipe icons carry no count badge unless showCounts is on', async () => {
   assert.ok(badge, 'the opt-in badge exists');
   assert.equal(badge.textContent, '4', 'the badge carries the output count');
   counted.dispose();
+});
+
+test('uncraftable recipes are ghosted but still attempt placement', async () => {
+  const filled: string[] = [];
+  const { inventory, gridSlots } = createGridInventory(3);
+  const preset = create({
+    // Only the stick is craftable, so the crafting-table cell is the ghost.
+    canCraft: (recipe) => recipe.id === 'minecraft:stick',
+    inventory,
+    gridSlots,
+    onFill: (recipe) => filled.push(recipe.id),
+  });
+  await flush();
+
+  // The craftable-only filter hides the uncraftable recipes entirely.
+  assert.equal(
+    findAll(preset.el, `.${BLOCK}__recipe-uncraftable`).length,
+    0,
+    'nothing is ghosted while the craftable-only filter is on',
+  );
+
+  preset.setCraftableOnly(false);
+  await flush();
+
+  const table = find(preset.el, '[data-recipe="minecraft:crafting_table"]');
+  const stick = find(preset.el, '[data-recipe="minecraft:stick"]');
+  assert.equal(stick.dataset.craftable, 'true');
+  assert.equal(
+    stick.classList.contains(`${BLOCK}__recipe-uncraftable`),
+    false,
+    'a craftable recipe carries no ghost class',
+  );
+  assert.equal(table.dataset.craftable, 'false');
+  assert.equal(
+    table.classList.contains(`${BLOCK}__recipe-uncraftable`),
+    true,
+    'an uncraftable recipe carries the static ghost class',
+  );
+  // The stylesheet owns the dimming: the class rule must be shipped.
+  assert.match(
+    presetStylesheet(),
+    new RegExp(
+      `\\.${BLOCK}__recipe-uncraftable \\{[^}]*opacity: 0\\.55;[^}]*filter: grayscale`,
+    ),
+    'the ghost look is a static CSS rule',
+  );
+
+  // A ghost is still a button: clicking it runs the placement policy, which
+  // refuses all-or-nothing because storage is empty — nothing placed, no onFill.
+  table.dispatchEvent({ type: 'click' });
+  assert.deepEqual(filled, [], 'the failed placement does not report success');
+  for (const slotId of gridSlots) {
+    assert.equal(inventory.get(slotId), null, `${slotId} stayed empty`);
+  }
+  preset.dispose();
 });
 
 test('right-click shows each alternative as a 3×3 crafting-grid preview', async () => {

@@ -131,6 +131,13 @@ export interface TooltipOptions {
   readonly maxWidth?: number;
   /** Render item icons inline at 16px each. */
   readonly showIcons?: boolean;
+  /**
+   * Show the raw item id under the name.
+   *
+   * Off by default: real tooltips show the name, not `minecraft:black_dye`. A wiki
+   * can turn it on for debugging or for readers who want the id.
+   */
+  readonly showItemId?: boolean;
 }
 
 /** A slot as authored in a screen definition. */

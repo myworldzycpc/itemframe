@@ -230,8 +230,14 @@ export class ItemFrameApp implements Disposable {
         report({ source: 'textures', code: diagnostic.code, message: diagnostic.message }),
     });
 
+    // The pack index lists every model the packs contain. Feeding it to the resolver
+    // keeps the item fallback chain from probing (and 404-ing) models that are not
+    // shipped; packs without the index keep the old probing behaviour.
+    const knownModels = await reader.readJSON<string[]>('index/models.json');
+
     const models = new ModelResolver({
       reader,
+      ...(Array.isArray(knownModels) && knownModels.length > 0 ? { knownModels } : {}),
       onDiagnostic: (diagnostic) =>
         report({
           source: 'models',

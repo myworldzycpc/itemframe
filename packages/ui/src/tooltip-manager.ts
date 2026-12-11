@@ -24,6 +24,9 @@ import type { SlotTooltip, UiEnvironment } from './types.ts';
 interface Registration {
   readonly el: HTMLElement;
   readonly provider: () => SlotTooltip | null;
+  /** Current GUI scale; read on every show so a hover after closing an overlay is not
+   * left at the overlay's scale. */
+  readonly scale?: () => number;
   readonly off: () => void;
 }
 
@@ -109,7 +112,11 @@ export class TooltipManager {
    * Returns a disposable: widgets are created and destroyed as tabs change, and a
    * stale registration would keep showing tooltips for elements that are gone.
    */
-  register(el: HTMLElement, provider: () => SlotTooltip | null): { dispose(): void } {
+  register(
+    el: HTMLElement,
+    provider: () => SlotTooltip | null,
+    options: { readonly scale?: () => number } = {},
+  ): { dispose(): void } {
     const onOver = (event: Event) => {
       this.hovered = el;
       this.lastPointer = pointerOf(event, this.lastPointer);
@@ -147,6 +154,7 @@ export class TooltipManager {
     const registration: Registration = {
       el,
       provider,
+      ...(options.scale ? { scale: options.scale } : {}),
       off: () => {
         el.removeEventListener('pointerover', onOver);
         el.removeEventListener('pointermove', onMove);
@@ -213,6 +221,10 @@ export class TooltipManager {
     const description = this.describe(tooltip?.description);
     const hasDescription = Boolean(description);
 
+    // The scale belongs to the screen that owns the element, not to the manager: two
+    // screens at different scales share one tooltip.
+    const scale = registration.scale?.() ?? this.scale;
+    this.scale = Number.isFinite(scale) && scale > 0 ? scale : this.scale;
     this.controller.setScale(this.scale);
     this.extraLines = this.buildExtraLines(registration);
 

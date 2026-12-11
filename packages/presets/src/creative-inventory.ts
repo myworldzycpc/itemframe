@@ -72,18 +72,50 @@
  * catalogue is infinite (the model's item list is never consumed), and the same
  * stack is still reported through `onPick` for hosts that mirror the cursor.
  *
+ * ## Item scrolling
+ *
+ * The item grid scrolls a whole row at a time, exactly like the original page
+ * (`creative-inventory.js`, `maxScrollRows`): `scrollRow` is the first visible
+ * item row and the grid renders `items.slice(scrollRow * columns, …)`. The highest
+ * valid row is `ceil(itemCount / columns) - visibleRows`, so the last partial row
+ * is reachable — the page-style "n / m" pager above the stage belongs to the *tab
+ * strip* and is unrelated to the items. The wheel and a scrollbar drag move by
+ * rows; the scrollbar thumb only travels, it never stretches.
+ *
+ * `columns` / `rows` default to the authored 9×5 ({@link LAYOUT}.grid); a host
+ * whose sheet uses another grid shape can override them, and the row arithmetic
+ * follows.
+ *
+ * ## Unlock mode
+ *
+ * `unlockable: true` mirrors the original page's "只显示已有物品" (show only
+ * obtained) filter: a checkbox in the chrome (left of the title, or next to the
+ * search field on the search tab) hides locked items, and locked items — drawn
+ * with the dimmed `__lock` overlay — can never be taken. The host owns the unlock
+ * list through `isUnlocked`; the filter state is preset-local and starts off.
+ *
+ * ## Destroy slot
+ *
+ * The destroy slot is empty on purpose: the vanilla panel sheet already paints the
+ * X, so the widget must not ask the icon factory for a placeholder. The preset
+ * wraps the environment for slot widgets so a host factory that renders *some*
+ * fallback for `null` (the reference site renders stone) cannot put an item in an
+ * empty slot. It is still a real menu `destroy` slot, so clicking it discards the
+ * carried stack.
+ *
  * ## Styling contract
  *
  * No part of the preset is styled inline. The visual rules — geometry, colours,
- * sprites, `:hover` / `:focus` / disabled / `[aria-selected]` states — live in
- * `creative-styles.ts`'s stylesheet, injected once per document under
- * `CREATIVE_STYLES_KEY`. JS only supplies what CSS cannot know: the
- * resolved sprite URL (`--if-texture`, `--if-texture-selected`, …), the authored
- * position of a paged tab (`--if-x` / `--if-y`), the scrollbar thumb's travel
- * (`--if-scroller-top`) and the GUI scale (`--if-scale`). State is expressed as
- * classes and data attributes (`data-visible`, `[aria-selected]`, `data-locked`,
- * `data-enabled`, `.is-hover`), never as inline `display`/`left` values. That is
- * what makes the menu overridable from a host stylesheet without `!important`.
+ * sprites, `:hover` / `:focus` / disabled / `[aria-selected]` states, the search
+ * field's inset shadow and the unlock checkbox — live in the static
+ * `presets.css` (published as `@itemframe/presets/style.css`). JS only supplies
+ * what CSS cannot know: the resolved sprite URL (`--if-texture`,
+ * `--if-texture-selected`, …), the authored position of a paged tab (`--if-x` /
+ * `--if-y`), the scrollbar thumb's travel (`--if-scroller-top`) and the GUI scale
+ * (`--if-scale`). State is expressed as classes and data attributes
+ * (`data-visible`, `[aria-selected]`, `data-locked`, `data-enabled`, `.is-hover`),
+ * never as inline `display`/`left` values. That is what makes the menu overridable
+ * from a host stylesheet without `!important`.
  */
 
 import {
@@ -340,6 +372,14 @@ const FALLBACK_SEARCH = '搜索...';
 const FALLBACK_DESTROY = '销毁物品';
 const FALLBACK_PREVIOUS_PAGE = '上一页';
 const FALLBACK_NEXT_PAGE = '下一页';
+/**
+ * Label of the unlock filter toggle, unchanged from the original page.
+ *
+ * It deliberately stays Chinese: the legacy site is the reference, and the library
+ * has no translation for this chrome string (a host can relabel the element
+ * through its class).
+ */
+const FALLBACK_ONLY_UNLOCKED = '只显示已有物品';
 
 /**
  * Slot-id namespaces.
@@ -388,6 +428,31 @@ export interface CreativeInventoryPresetOptions {
   readonly mode?: 'unlocked' | 'all';
   /** Predicate for `mode: 'unlocked'`. Defaults to "everything is unlocked". */
   readonly isUnlocked?: (id: string) => boolean;
+  /**
+   * Enables the "只显示已有物品" (show only unlocked) filter of the original page.
+   *
+   * `false` (default) keeps vanilla creative: every item is takeable and no
+   * toggle exists. `true` adds the checkbox to the chrome, marks items the
+   * {@link isUnlocked} provider rejects with the locked overlay and makes them
+   * untakeable; checking the box hides them from the grid entirely.
+   *
+   * The toggle state is preset-local: it starts off for every preset instance, so
+   * a host that keeps the preset alive across opens should call
+   * {@link CreativeInventoryPreset.setShowOnlyUnlocked} with `false` when it opens
+   * (or build a fresh preset, which resets it anyway).
+   */
+  readonly unlockable?: boolean;
+  /**
+   * Grid width in slots. Defaults to the authored 9 ({@link LAYOUT}.grid.columns).
+   * The item grid's row arithmetic (`ceil(itemCount / columns) - rows`) follows it,
+   * so a host whose panel sheet has a different width scrolls correctly.
+   */
+  readonly columns?: number;
+  /**
+   * Visible item rows. Defaults to the authored 5 ({@link LAYOUT}.grid.rows); the
+   * number of scroll positions is `ceil(itemCount / columns) - rows`.
+   */
+  readonly rows?: number;
   /**
    * Ids of the persistent tabs to show. Defaults to every tab except `admin`,
    * which is the state the original reached in commit 79a6341.
@@ -439,6 +504,21 @@ export interface CreativeInventoryPreset {
    * the preset-owned empty one (disposed with the preset).
    */
   readonly inventory: InventoryState;
+  /**
+   * First visible item row (0-based) of the catalogue grid.
+   *
+   * Row-based, like the original page: the grid shows `items.scrollRow * columns`
+   * onwards. Reset to 0 when the tab or the search query changes.
+   */
+  readonly scrollRow: number;
+  /** Highest valid {@link scrollRow} for the active view; 0 when everything fits. */
+  readonly maxScrollRow: number;
+  /** True while the "show only unlocked" filter hides locked items. */
+  readonly showOnlyUnlocked: boolean;
+  /** Scroll the item grid by whole rows (clamped; negative scrolls up). */
+  scrollByRows(rows: number): void;
+  /** Set the "show only unlocked" filter (no-op when the preset is not unlockable). */
+  setShowOnlyUnlocked(on: boolean): void;
   /** Change the GUI scale; the widget scales as one unit. */
   setScale(scale: number): void;
   /** Fit into `container` (like `ScreenView.fitTo`); returns the applied scale. */
@@ -453,6 +533,13 @@ export interface CreativeInventoryPreset {
 function clamp(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
   return Math.min(max, Math.max(min, value));
+}
+
+/** A positive integer option, falling back to `fallback` for junk input. */
+function positiveInt(value: number | undefined, fallback: number): number {
+  if (value === undefined) return fallback;
+  if (!Number.isFinite(value)) return fallback;
+  return Math.max(1, Math.floor(value));
 }
 
 /** Position of the item tab at `indexInPage` (0..9) inside a tab page. */
@@ -492,15 +579,6 @@ function createDefaultPlayerInventory(): InventoryState {
     slots.push({ id: HOTBAR_SLOT_IDS[index], container: 'hotbar', role: 'player-inventory', group: 'hotbar' });
   }
   return new InventoryState({ slots, hotbar: HOTBAR_SLOT_IDS });
-}
-
-/** What the grid currently pages through. */
-interface GridState {
-  readonly page: number;
-  readonly maxPage: number;
-  readonly pageSize: number;
-  readonly itemCount: number;
-  readonly items: readonly ItemStack[];
 }
 
 /**
@@ -552,16 +630,52 @@ export function createCreativeInventoryPreset(
   const mode = options.mode ?? 'all';
   const isUnlocked = options.isUnlocked ?? (() => true);
   const createIcon: IconFactory = environment.createIcon ?? placeholderIcon;
+  /** `unlockable` adds the original page's "show only unlocked" toggle. */
+  const unlockable = options.unlockable === true;
+  /**
+   * Whether the unlocked provider gates taking at all.
+   *
+   * `unlockable` is the new switch; `mode: 'unlocked'` is kept so existing hosts
+   * (and the preset's own earlier tests) keep their "draw but do not take locked
+   * items" behaviour without a toggle.
+   */
+  const gatedByUnlock = unlockable || mode === 'unlocked';
+
+  /**
+   * Grid shape.
+   *
+   * The authored sheet is 9×5; a host whose panel uses another shape overrides
+   * these and the row arithmetic `ceil(itemCount / columns) - rows` follows. The
+   * slot count is the product, so the DOM always matches the configured grid.
+   */
+  const gridColumns = positiveInt(options.columns, LAYOUT.grid.columns);
+  const gridRows = positiveInt(options.rows, LAYOUT.grid.rows);
+  const gridSlotCount = gridColumns * gridRows;
 
   /**
    * The document the whole preset lives in.
    *
-   * Both stylesheets are installed synchronously before the first element exists:
-   * the shared one positions the slot widgets, the creative one owns everything
-   * else. Doing it here (rather than after building the DOM) also means the
-   * injected order is deterministic for a page that only ever sees this preset.
+   * The visual rules ship in the static `presets.css` (published as
+   * `@itemframe/presets/style.css`); only the document-wide tooltip is installed
+   * at runtime, and it needs the same document the slots are built in.
    */
   const presetDocument: Document = environment.document ?? document;
+
+  /**
+   * The environment handed to *slot widgets*.
+   *
+   * `SlotWidget` asks its icon factory for an icon of `null` when a slot is
+   * empty. A host factory may render a fallback for `null` (the reference site
+   * renders stone), which would put an item into every empty slot — including the
+   * destroy slot, whose X is already painted by the panel sheet. Wrapping the
+   * factory here keeps "empty" empty for all slots while still delegating real
+   * stacks to the host.
+   */
+  const slotEnvironment: UiEnvironment = {
+    ...environment,
+    createIcon: (stack, iconOptions) =>
+      stack ? createIcon(stack, iconOptions) : placeholderIcon(null, iconOptions),
+  };
 
   // ---------------------------------------------------------------- inventory
   /**
@@ -659,8 +773,12 @@ export function createCreativeInventoryPreset(
       locale: environment.locale,
     });
     subscriptions.push(
-      searchModel.events.on('changed', () => {
-        if (viewMode === 'search') refresh();
+      searchModel.events.on('changed', (event) => {
+        if (viewMode !== 'search') return;
+        // A new query starts at the first row; a page change is irrelevant to the
+        // row-based grid.
+        if (event.reason === 'query') scrollRowValue = 0;
+        refresh();
       }),
     );
     return searchModel;
@@ -673,6 +791,9 @@ export function createCreativeInventoryPreset(
         // the item grid and, when needed, flip to the tab page holding the tab.
         viewMode = 'items';
         tabPage = Math.floor(model.tabIndex / LAYOUT.tabs.perPage);
+        scrollRowValue = 0;
+      } else if (event.reason === 'query') {
+        scrollRowValue = 0;
       }
       refresh();
     }),
@@ -786,6 +907,39 @@ export function createCreativeInventoryPreset(
   });
 
   /**
+   * The "show only unlocked" toggle of the original page.
+   *
+   * Only created when `unlockable` is on: the original appended it to the panel
+   * unconditionally and merely hid it, but a non-unlockable preset must not expose
+   * a checkbox that does nothing. Placement and the box/checked styling live in
+   * `presets.css` (`__only-toggle` / `__only-input` / `__only-box` / `__only-label`);
+   * the preset only owns the state and the search-tab variant.
+   */
+  let onlyToggleEl: HTMLElement | null = null;
+  let onlyCheckboxEl: HTMLInputElement | null = null;
+  if (unlockable) {
+    const checkbox = h('input', {
+      className: part('only-input'),
+      attrs: { type: 'checkbox', 'aria-label': FALLBACK_ONLY_UNLOCKED },
+    });
+    const box = h('span', { className: part('only-box') });
+    const label = h('span', { className: part('only-label'), text: FALLBACK_ONLY_UNLOCKED });
+    const toggle = h('label', {
+      className: part('only-toggle'),
+      dataset: { creativeOnlyUnlocked: '', visible: 'true', mode: 'normal' },
+    });
+    toggle.append(checkbox, box, label);
+    toggle.addEventListener('pointerdown', (event) => {
+      // The toggle is chrome, not a catalogue slot: do not let the root's
+      // pointer handling treat it as a click on the panel.
+      event.stopPropagation();
+    });
+    checkbox.addEventListener('change', () => setShowOnlyUnlocked(checkbox.checked));
+    onlyToggleEl = toggle;
+    onlyCheckboxEl = checkbox;
+  }
+
+  /**
    * Slot layers.
    *
    * The stylesheet makes them `display: contents`, not absolutely-positioned
@@ -831,7 +985,15 @@ export function createCreativeInventoryPreset(
   setTexture(scrollerHandle, `${CREATIVE_SPRITE_BASE}/scroller`, '--if-texture');
   setTexture(scrollerHandle, `${CREATIVE_SPRITE_BASE}/scroller_disabled`, '--if-texture-disabled');
 
-  panel.append(titleEl, searchInput, gridLayer, mainLayer, hotbarLayer, scrollerTrack);
+  panel.append(
+    titleEl,
+    searchInput,
+    ...(onlyToggleEl ? [onlyToggleEl] : []),
+    gridLayer,
+    mainLayer,
+    hotbarLayer,
+    scrollerTrack,
+  );
 
   // -------------------------------------------------------------- view state
   /** Which content the panel currently shows. */
@@ -846,6 +1008,22 @@ export function createCreativeInventoryPreset(
   let nextDisabled = false;
   /** Slot the pointer is over; the number keys target it. */
   let hoveredSlot: string | null = null;
+  /**
+   * First visible item row.
+   *
+   * Row scrolling is a preset-local view state, not model state: the model still
+   * owns filtering/tab/query, while the grid window is `scrollRow * columns` into
+   * the filtered list. That is what lets a partial last row be reached.
+   */
+  let scrollRowValue = 0;
+  /** Highest valid row for the current catalogue; recomputed by `renderGrid`. */
+  let computedMaxScrollRow = 0;
+  /** Whole filtered catalogue for the active view (after the unlock filter). */
+  let catalogItems: readonly ItemStack[] = [];
+  /** The slice currently painted into the picker widgets. */
+  let windowStacks: readonly ItemStack[] = [];
+  /** Local "show only unlocked" filter state (always false when not unlockable). */
+  let showOnlyUnlocked = false;
 
   const icons: IconHandle[] = [];
 
@@ -911,18 +1089,20 @@ export function createCreativeInventoryPreset(
   const gridIndexById = new Map<string, number>();
   const boundViews = new Map<string, SlotView>();
 
-  // Catalogue: 9×5 pickers at the authored coordinates. They are widgets *not*
-  // bound to a container; `Menu` turns a click into an infinite take.
-  for (let row = 0; row < LAYOUT.grid.rows; row += 1) {
-    for (let column = 0; column < LAYOUT.grid.columns; column += 1) {
-      const index = row * LAYOUT.grid.columns + column;
+  // Catalogue: one picker per configured grid cell, at the authored coordinates.
+  // They are widgets *not* bound to a container; `Menu` turns a click into an
+  // infinite take. The slot count is `columns × rows` so an overridden grid shape
+  // (e.g. a 5×4 host sheet) windows the catalogue correctly.
+  for (let row = 0; row < gridRows; row += 1) {
+    for (let column = 0; column < gridColumns; column += 1) {
+      const index = row * gridColumns + column;
       const slotId = `${GRID_SLOT_PREFIX}${index}`;
       const widget = new ItemPickerSlotWidget({
         id: slotId,
         x: LAYOUT.grid.x + column * LAYOUT.grid.pitch,
         y: LAYOUT.grid.y + row * LAYOUT.grid.pitch,
         size: LAYOUT.slot.size,
-        environment,
+        environment: slotEnvironment,
       });
       widget.el.dataset.item = '';
       widget.el.dataset.locked = 'false';
@@ -944,7 +1124,7 @@ export function createCreativeInventoryPreset(
         x: LAYOUT.inventory.x + column * LAYOUT.grid.pitch,
         y: LAYOUT.inventory.y + row * LAYOUT.grid.pitch,
         size: LAYOUT.slot.size,
-        environment,
+        environment: slotEnvironment,
       });
       widget.el.dataset.item = '';
       widget.el.dataset.kind = 'slot';
@@ -960,7 +1140,7 @@ export function createCreativeInventoryPreset(
       x: LAYOUT.hotbar.x + column * LAYOUT.grid.pitch,
       y: LAYOUT.hotbar.y,
       size: LAYOUT.slot.size,
-      environment,
+      environment: slotEnvironment,
     });
     widget.el.dataset.item = '';
     widget.el.dataset.kind = 'slot';
@@ -978,12 +1158,16 @@ export function createCreativeInventoryPreset(
     x: LAYOUT.destroy.x,
     y: LAYOUT.destroy.y,
     size: LAYOUT.destroy.width,
-    environment,
+    environment: slotEnvironment,
   });
   destroyWidget.el.dataset.creativeDestroy = '';
   destroyWidget.el.dataset.visible = 'false';
-  destroyWidget.el.classList.add(part('destroy'));
+  // Explicitly empty: the panel sheet paints the X, and `slotEnvironment` keeps a
+  // host factory's `null` fallback (stone) out of this slot.
+  destroyWidget.el.dataset.item = '';
+  destroyWidget.setStack(null);
   destroyWidget.el.setAttribute('aria-label', FALLBACK_DESTROY);
+  destroyWidget.el.classList.add(part('destroy'));
   const destroyView = createSlotView(destroyWidget, false);
   slotViews.push(destroyView);
   panel.append(destroyWidget.el);
@@ -991,9 +1175,9 @@ export function createCreativeInventoryPreset(
   // ------------------------------------------------------------------- menu
   /**
    * The menu drives every click. Its slot list is fixed for the lifetime of the
-   * preset (the catalogue always owns the same 45 slots); what changes per tab is
-   * the *content* (`pickerItem` re-reads the active model page on every read) and
-   * the quick-move rule (`setQuickMove`, refreshed by `syncMenu`).
+   * preset (the catalogue always owns the same `columns × rows` slots); what
+   * changes per tab is the *content* (`pickerItem` reads the current row window)
+   * and the quick-move rule (`setQuickMove`, refreshed by `syncMenu`).
    */
   const menuSlots: MenuSlot[] = [
     ...[...gridIndexById.keys()].map((id): MenuSlot => ({ id, kind: 'picker' })),
@@ -1005,15 +1189,16 @@ export function createCreativeInventoryPreset(
   /**
    * What a picker slot hands out.
    *
-   * `Menu` clamps `takeFromPicker` to its picker stack size, but the number-key
-   * shortcut copies `item.count`, so the source reports a *full* stack; the
-   * visible model item is still a single unit (the catalogue is a tab, not a
-   * container).
+   * The slot's item comes from the current row window, so scrolling changes what
+   * a picker hands out without rebuilding the menu. `Menu` clamps
+   * `takeFromPicker` to its picker stack size, but the number-key shortcut copies
+   * `item.count`, so the source reports a *full* stack; the visible catalogue item
+   * is still a single unit.
    */
   function pickerItem(slotId: string): ItemStack | null {
     const index = gridIndexById.get(slotId);
     if (index === undefined) return null;
-    const stack = activeGridState()?.items[index] ?? null;
+    const stack = windowStacks[index] ?? null;
     if (!stack || !canTake(stack)) return null;
     return { ...stack, count: getDeclaredMaxStackSize(stack) ?? DEFAULT_STACK_LIMIT };
   }
@@ -1121,6 +1306,10 @@ export function createCreativeInventoryPreset(
   }
 
   const itemTabViews: TabButtonView[] = itemTabs.map((tab, index) => {
+    // `model.iconFor` prefers the host's curated `tabs[].icon` (a string id or a
+    // full stack) and only falls back to the tab's first catalogue item when the
+    // tab carries no icon. The site maps `data/creative-tabs.json`'s icon here,
+    // so the preset must never invent a different one.
     const view = createTabButton(
       tab.title,
       { tabKind: 'item', tabId: tab.id },
@@ -1259,35 +1448,108 @@ export function createCreativeInventoryPreset(
     // `display: contents` unconditionally, so `renderPanel` never toggles it (the
     // `data-visible` marker is set once at creation).
     setVisible(destroyWidget.el, showInventory);
+    // The unlock filter is hidden on the survival tab (it filters catalogue items,
+    // not player slots) and moves beside the search field on the search tab, like
+    // the original page's `.creative-only-toggle.search`.
+    if (onlyToggleEl) {
+      onlyToggleEl.dataset.visible = viewMode === 'inventory' ? 'false' : 'true';
+      onlyToggleEl.dataset.mode = showSearch ? 'search' : 'normal';
+    }
     if (!showSearch) searchInput.blur();
   }
 
-  function activeGridState(): GridState | null {
+  /**
+   * All filtered items of the active catalogue view, or `null` for the non-grid
+   * panels (survival inventory / saved hotbar).
+   *
+   * These are *all* matching items, not the model's current page: the grid windows
+   * them by row so every row — including a short last one — is reachable.
+   */
+  function baseCatalogItems(): readonly ItemStack[] | null {
     switch (viewMode) {
       case 'items':
-        return model;
+        return model.filteredItems;
       case 'search':
-        return ensureSearchModel();
+        return ensureSearchModel().filteredItems;
       case 'admin':
-        return { page: 0, maxPage: 0, pageSize: model.pageSize, itemCount: 0, items: [] };
+        return [];
       default:
         return null;
     }
   }
 
+  /**
+   * Recompute the catalogue window and paint the grid.
+   *
+   * The row arithmetic is the original page's:
+   * `maxScrollRows = max(0, ceil(itemCount / columns) - visibleRows)`. The unlock
+   * filter is applied before the arithmetic, so hiding items shrinks the
+   * scrollable range instead of leaving blank rows.
+   */
   function renderGrid(): void {
-    const stacks = activeGridState()?.items ?? [];
+    const base = baseCatalogItems();
+    const filtered =
+      base !== null && gatedByUnlock && showOnlyUnlocked
+        ? base.filter((stack) => canTake(stack))
+        : base ?? [];
+    catalogItems = filtered;
+    computedMaxScrollRow = Math.max(
+      0,
+      Math.ceil(catalogItems.length / gridColumns) - gridRows,
+    );
+    scrollRowValue = Math.min(scrollRowValue, computedMaxScrollRow);
+    paintGridWindow();
+  }
+
+  /** Paint the current `scrollRow` window into the picker widgets. */
+  function paintGridWindow(): void {
+    const start = scrollRowValue * gridColumns;
+    windowStacks = catalogItems.slice(start, start + gridSlotCount);
     for (let index = 0; index < gridViews.length; index += 1) {
-      paintPickerSlot(index, stacks[index] ?? null);
+      paintPickerSlot(index, windowStacks[index] ?? null);
     }
+  }
+
+  /** Scroll to a row (clamped), repainting the grid and the thumb. */
+  function setScrollRow(row: number): void {
+    const next = clamp(Math.round(row), 0, computedMaxScrollRow);
+    if (next === scrollRowValue) return;
+    scrollRowValue = next;
+    paintGridWindow();
+    renderScroller();
+  }
+
+  /** Scroll by whole rows; public so hosts (and tests) can drive the grid. */
+  function scrollByRows(rows: number): void {
+    if (disposed || !Number.isFinite(rows)) return;
+    // Refresh the window/catalogue before adding, so the clamp uses current data.
+    renderGrid();
+    setScrollRow(scrollRowValue + Math.trunc(rows));
+    // `setScrollRow` skips the thumb when the row did not change, but the clamp in
+    // `renderGrid` may still have moved it (data changed since the last paint).
+    renderScroller();
+  }
+
+  /** Enable/disable the unlock filter; no-op when the preset is not unlockable. */
+  function setShowOnlyUnlocked(on: boolean): void {
+    if (disposed || !unlockable) return;
+    const next = on === true;
+    if (onlyCheckboxEl) onlyCheckboxEl.checked = next;
+    if (next === showOnlyUnlocked) return;
+    showOnlyUnlocked = next;
+    // A different filter means a different row count; start at the top like the
+    // original page's checkbox handler.
+    scrollRowValue = 0;
+    refresh();
   }
 
   /**
    * Paint one catalogue slot.
    *
-   * Unlocked mode still draws locked items; only the picker source filters them
-   * out. The lock overlay is presentation, so it is keyed on `[data-locked]` in
-   * the stylesheet — `refresh()` just repaints the attribute.
+   * Locked items are still drawn (with the dim overlay) unless the unlock filter
+   * hides them; only the picker source filters their *clicks* out. The overlay is
+   * presentation, so the stylesheet keys it on `[data-locked]` / `.is-locked` —
+   * `refresh()` just repaints the state.
    */
   function paintPickerSlot(index: number, stack: ItemStack | null): void {
     const view = gridViews[index];
@@ -1297,6 +1559,9 @@ export function createCreativeInventoryPreset(
     widget.setItem(stack);
     widget.el.dataset.item = stack ? stack.id : '';
     widget.el.dataset.locked = locked ? 'true' : 'false';
+    // Class + data attribute: the attribute is the queryable state (and what the
+    // shipped rule keys on), the class is the documented static styling hook.
+    widget.el.classList.toggle('is-locked', locked);
     widget.el.setAttribute('aria-label', stack ? itemLabel(stack) : 'empty slot');
   }
 
@@ -1316,17 +1581,18 @@ export function createCreativeInventoryPreset(
     for (const slotId of boundViews.keys()) paintBoundSlot(slotId, inventory.get(slotId));
   }
 
-  // Scrollbar: the 12×15 sprite keeps its box; only `--if-scroller-top` is proportional.
+  // Scrollbar: the 12×15 sprite keeps its box; only `--if-scroller-top` is
+  // proportional to the *row* position (never to the thumb size).
   function renderScroller(): void {
-    const state = activeGridState();
-    if (!state) {
+    const hasCatalog = viewMode === 'items' || viewMode === 'search' || viewMode === 'admin';
+    if (!hasCatalog) {
       setVisible(scrollerTrack, false);
       return;
     }
     setVisible(scrollerTrack, true);
-    const enabled = state.maxPage > 0;
+    const enabled = computedMaxScrollRow > 0;
     const travel = Math.max(0, LAYOUT.scroller.trackHeight - LAYOUT.scroller.handleHeight);
-    const ratio = enabled ? state.page / state.maxPage : 0;
+    const ratio = enabled ? scrollRowValue / computedMaxScrollRow : 0;
     scrollerHandle.style.setProperty('--if-scroller-top', `${Math.round(travel * ratio)}px`);
     scrollerTrack.dataset.enabled = enabled ? 'true' : 'false';
   }
@@ -1357,8 +1623,9 @@ export function createCreativeInventoryPreset(
   }
 
   // ------------------------------------------------------------- interaction
+  /** Would a click take this item? Locked items are drawn but inert. */
   function canTake(stack: ItemStack): boolean {
-    if (mode === 'all') return true;
+    if (!gatedByUnlock) return true;
     return isUnlocked(stack.id);
   }
 
@@ -1438,6 +1705,8 @@ export function createCreativeInventoryPreset(
     searchInput.blur();
     const changed = model.setTab(index);
     if (changed) tabPage = Math.floor(model.tabIndex / LAYOUT.tabs.perPage);
+    // A tab switch always starts the new catalogue at its first row.
+    scrollRowValue = 0;
     // `setTab` emits for a real change; a no-op still needs the panel repaint
     // when the selection came from the search/inventory tab.
     if (!changed) refresh();
@@ -1446,9 +1715,10 @@ export function createCreativeInventoryPreset(
   function selectPersistent(kind: CreativePersistentKind): void {
     if (!persistentFor(kind)) return;
     viewMode = kind;
+    scrollRowValue = 0;
     if (kind === 'search') {
       const search = ensureSearchModel();
-      // Tab switches reset the query and the item page in the original.
+      // Tab switches reset the query and the row position in the original.
       search.setQuery('');
       search.setPage(0);
       searchInput.value = '';
@@ -1460,7 +1730,7 @@ export function createCreativeInventoryPreset(
   }
 
   // Page buttons page the TAB STRIP (the original's `updateTabLayout`); the
-  // scrollbar and the wheel page the selected tab's items.
+  // scrollbar and the wheel scroll the selected tab's items by rows.
   previousButton.addEventListener('click', (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -1474,28 +1744,28 @@ export function createCreativeInventoryPreset(
   // No pointerenter/pointerleave here: the hovered sprite variant and the hover
   // colour are `:hover` rules in the stylesheet.
 
-  // Wheel over the panel scrolls item pages, as the original did.
+  // Wheel over the panel scrolls the item grid one row per notch, as the original
+  // page did (it never scrolls the tab strip).
   panel.addEventListener(
     'wheel',
     (event) => {
       const wheel = event as WheelEvent;
-      const state = activeGridState();
-      if (!state || state.maxPage <= 0) return;
+      const hasCatalog =
+        viewMode === 'items' || viewMode === 'search' || viewMode === 'admin';
+      if (!hasCatalog || computedMaxScrollRow <= 0) return;
       wheel.preventDefault();
       const delta = Math.sign(wheel.deltaY);
       if (delta === 0) return;
-      if (viewMode === 'search') ensureSearchModel().setPage(state.page + delta);
-      else model.setPage(state.page + delta);
+      setScrollRow(scrollRowValue + delta);
     },
     { passive: false },
   );
 
-  // Draggable scrollbar: pointer capture on the track, click-to-jump, drag-to-page.
+  // Draggable scrollbar: pointer capture on the track, click-to-jump, drag-to-scroll.
   let draggingScroller = false;
 
   function updateScrollerFromPointer(event: PointerEvent): void {
-    const state = activeGridState();
-    if (!state || state.maxPage <= 0) return;
+    if (computedMaxScrollRow <= 0) return;
     const rect = scrollerTrack.getBoundingClientRect();
     // The authored track is 112 px; map the measured box back to authored space
     // so dragging works at any GUI scale.
@@ -1505,9 +1775,7 @@ export function createCreativeInventoryPreset(
     // across the 97 px of track the handle does not occupy.
     const travel = Math.max(1, LAYOUT.scroller.trackHeight - LAYOUT.scroller.handleHeight);
     const ratio = clamp((localY - LAYOUT.scroller.handleHeight / 2) / travel, 0, 1);
-    const page = Math.round(ratio * state.maxPage);
-    if (viewMode === 'search') ensureSearchModel().setPage(page);
-    else model.setPage(page);
+    setScrollRow(Math.round(ratio * computedMaxScrollRow));
   }
 
   function capturePointer(target: HTMLElement, pointerId: number): void {
@@ -1531,8 +1799,7 @@ export function createCreativeInventoryPreset(
 
   scrollerTrack.addEventListener('pointerdown', (event) => {
     const pointer = event as PointerEvent;
-    const state = activeGridState();
-    if (!state || state.maxPage <= 0) return;
+    if (computedMaxScrollRow <= 0) return;
     pointer.preventDefault();
     draggingScroller = true;
     capturePointer(scrollerTrack, pointer.pointerId);
@@ -1654,5 +1921,27 @@ export function createCreativeInventoryPreset(
 
   refresh();
 
-  return { el, model, menu, inventory, setScale, fitTo, refresh, dispose };
+  // Getters (not copies) so the row state always reflects the live window; the
+  // methods are the host-facing hooks for scroll restore and the unlock filter.
+  return {
+    el,
+    model,
+    menu,
+    inventory,
+    get scrollRow() {
+      return scrollRowValue;
+    },
+    get maxScrollRow() {
+      return computedMaxScrollRow;
+    },
+    get showOnlyUnlocked() {
+      return showOnlyUnlocked;
+    },
+    scrollByRows,
+    setShowOnlyUnlocked,
+    setScale,
+    fitTo,
+    refresh,
+    dispose,
+  };
 }

@@ -105,7 +105,9 @@ export class SlotBinding implements Disposable {
     );
 
     for (const [slotId, el] of this.view.slotElements) {
-      this.tooltipRegistrations.push(this.tooltips.register(el, () => this.menu.describe(slotId)));
+      this.tooltipRegistrations.push(
+      this.tooltips.register(el, () => this.menu.describe(slotId), { scale: () => this.scale() }),
+    );
     }
 
     // The prompt line and the ponder bar share the single tooltip: the binding owns
@@ -125,6 +127,7 @@ export class SlotBinding implements Disposable {
       );
     }
     this.tooltips.setCarrying(this.menu.cursor.stack !== null);
+    this.tooltips.setScale(this.scale());
 
     this.bindPointer(options);
     if (options.keyboard !== false) this.bindKeyboard(options);
@@ -347,6 +350,7 @@ export class SlotBinding implements Disposable {
   private afterChange(): void {
     this.view.refresh();
     this.cursorLayer.setScale(this.scale());
+    this.tooltips.setScale(this.scale());
   }
 }
 

@@ -239,7 +239,9 @@ export class TooltipController {
   /** The item's own lines, before widget extras. */
   private linesFor(stack: ItemStack): TextComponent[] {
     const lines: TextComponent[] = [];
-    lines.push({ text: `${stack.id}${stack.count > 1 ? ` × ${stack.count}` : ''}`, color: 'dark_gray' });
+    if (this.options.showItemId) {
+      lines.push({ text: `${stack.id}${stack.count > 1 ? ` × ${stack.count}` : ''}`, color: 'dark_gray' });
+    }
     const max = getMaxDamage(stack);
     if (max > 0) {
       lines.push({ text: `Durability: ${max - getDamage(stack)} / ${max}`, color: 'gray' });
@@ -264,7 +266,7 @@ export class TooltipController {
     if (this.holdEl.parentElement !== el) el.append(this.holdEl);
     this.holdEl.replaceChildren(
       ...segments.map((segment) =>
-        h('span', { className: clsx('tooltip-hold-cell', segment.filled && 'filled') }),
+        h('span', { className: clsx('tooltip-hold-cell', segment.filled && 'tooltip-hold-cell-filled') }),
       ),
     );
   }

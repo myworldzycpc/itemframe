@@ -208,16 +208,20 @@
     background-repeat: no-repeat;
     image-rendering: pixelated;
     pointer-events: none;
-    /* Horizontal fill: the visible slice shrinks from the right. */
-    width: calc(var(--if-progress, 0) * var(--if-w, 16px));
+    /*
+     * The sprite always keeps its authored size and the *visible slice* is clipped.
+     * Resizing the box instead stretched the texture and, for a flame that grows
+     * upwards, anchored the growing edge at the top — the icon appeared to float
+     * away. Clipping never scales the art.
+     */
+    width: var(--if-w, 16px);
     height: var(--if-h, 16px);
+    clip-path: inset(0 calc((1 - var(--if-progress, 0)) * 100%) 0 0);
   }
 
   .if-progress[data-direction="up"] {
-    width: var(--if-w, 16px);
-    height: calc(var(--if-progress, 0) * var(--if-h, 16px));
-    /* The flame burns upwards, so the bottom slice of the sprite is the lit part. */
-    background-position: 0 100%;
+    /* The flame burns upwards: keep the bottom of the sprite and reveal it upward. */
+    clip-path: inset(calc((1 - var(--if-progress, 0)) * 100%) 0 0 0);
   }
 
   .if-tooltip {
@@ -227,9 +231,8 @@
     transform: scale(var(--if-tooltip-scale, 1));
     z-index: 2000;
     pointer-events: none;
-    padding: 3px 4px;
+    padding: 1px 2px;
     border: 1px solid var(--if-tooltip-border);
-    border-radius: 1px;
     background: var(--if-tooltip-bg);
     color: #ffffff;
     font-size: 10px;
@@ -268,7 +271,7 @@
     background: #343434;
   }
 
-  .if-tooltip-hold-cell.filled {
+  .if-tooltip-hold-cell.if-tooltip-hold-cell-filled {
     background: #e4f0ff;
   }
 

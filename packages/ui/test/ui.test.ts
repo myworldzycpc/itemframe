@@ -353,10 +353,34 @@ describe('widgets', () => {
     const el = dom.querySelector('.if-tooltip');
     assert.ok(el);
     assert.match(el.textContent, /diamond/);
-    assert.match(el.textContent, / 3/);
+    // The raw id/count line is opt-in: without a locale the title already falls back
+    // to the id, and there is no extra line below it.
+    assert.equal(el.querySelectorAll('.if-tooltip-line').length, 0);
     assert.equal(tooltip.isVisible, true);
     tooltip.hide();
     assert.equal(tooltip.isVisible, false);
+    tooltip.dispose();
+  });
+
+  it('hold bar marks the filled segments with a class the stylesheet knows', () => {
+    const tooltip = new TooltipController({ doc: dom as unknown as Document });
+    tooltip.show({ id: 'minecraft:chest', count: 1 }, { x: 10, y: 10 });
+    tooltip.setHold([
+      { index: 0, filled: true },
+      { index: 1, filled: true },
+      { index: 2, filled: false },
+    ]);
+    const filled = dom.querySelectorAll('.if-tooltip-hold-cell-filled');
+    assert.equal(filled.length, 2);
+    tooltip.dispose();
+  });
+
+  it('can show the raw id when asked', () => {
+    const tooltip = new TooltipController({ doc: dom as unknown as Document, showItemId: true });
+    tooltip.show({ id: 'minecraft:diamond', count: 3 }, { x: 10, y: 10 });
+    const line = dom.querySelector('.if-tooltip-line');
+    assert.ok(line, 'the id line is rendered when showItemId is on');
+    assert.match(line.textContent, /minecraft:diamond × 3/);
     tooltip.dispose();
   });
 });

@@ -32,17 +32,23 @@
  *    filter, recipe cells and alternatives goes through the shared
  *    `TooltipManager`, so the book draws the same box as an item slot. A private
  *    tooltip element would be a second, differently styled tooltip on screen.
+ *    Multi-recipe items need two extra lines (a gray count and a white
+ *    right-click hint); both travel as `minecraft:lore` TextComponents on the
+ *    synthetic display stack, the manager's one multi-line channel, so the box
+ *    still belongs to the shared manager.
  * 5. **CSS owns every visual rule.** All static chrome lives in
  *    `presets.css`; this file only writes custom properties
  *    (`--if-x`, `--if-w`, `--if-texture`, ...) and `data-*` state, so a host page
  *    can restyle or re-skin the book from a class selector instead of fighting
- *    inline styles.
+ *    inline styles. A recipe the player cannot craft carries a static
+ *    `__recipe-uncraftable` class (plus `data-craftable="false"`) that the
+ *    stylesheet dims into the original page's ghost.
  * 6. **Text is translated, never hard-coded.** Filter and pager labels come from
  *    the library's `UI_TEXT` table, the book's own copy (title, search field,
- *    tab names) from a `UiTextSpec` table in this file, and `uiText(locale, …)`
- *    picks the English or Chinese fallback for the active locale. The count
- *    badge is opt-in: the original book shows only the result icon, and a host
- *    that wants the number passes `showCounts: true`.
+ *    tab names, recipe-count line) from a `UiTextSpec` table in this file, and
+ *    `uiText(locale, …)` picks the English or Chinese fallback for the active
+ *    locale. The count badge is opt-in: the original book shows only the result
+ *    icon, and a host that wants the number passes `showCounts: true`.
  *
  * ```ts
  * // The original behaviour is the default once a grid is supplied:
@@ -67,7 +73,13 @@
  * ```
  */
 
-import { humanizePath, idPath, type ItemStack } from '@itemframe/core';
+import {
+  humanizePath,
+  idPath,
+  type ItemStack,
+  type TextComponent,
+  type TextComponentObject,
+} from '@itemframe/core';
 import type { InventoryState, SlotId } from '@itemframe/inventory';
 import {
   canPlaceRecipe,
@@ -259,11 +271,11 @@ const COOKING_KINDS: ReadonlySet<string> = new Set([
  * Book-chrome strings the library does not own.
  *
  * `UI_TEXT` covers the strings the library shares with other widgets (the pager
- * and the filter); the book's own copy — its title, search field and
- * alternatives hint — lives here. Every entry is an ordinary `UiTextSpec`, so a
- * host can translate the whole panel by shipping the same keys in its language
- * pack, and `uiText()` falls back to English or Chinese for the active locale.
- * `%s` placeholders are replaced left to right.
+ * and the filter); the book's own copy — its title, search field, multi-recipe
+ * tooltip and alternatives hint — lives here. Every entry is an ordinary
+ * `UiTextSpec`, so a host can translate the whole panel by shipping the same keys
+ * in its language pack, and `uiText()` falls back to English or Chinese for the
+ * active locale. `%s` placeholders are replaced left to right.
  */
 const BOOK_TEXT = {
   /** Dialog label announced by assistive technology. */
@@ -280,11 +292,28 @@ const BOOK_TEXT = {
     en: 'Search recipes',
     zh: '搜索配方',
   },
-  /** Recipe-cell hint when the result has more than one recipe. */
-  alternativesHint: {
-    key: 'itemframe.recipe_book.alternatives_hint',
-    en: '%s recipes, right-click to see them',
-    zh: '共 %s 个配方，右键查看',
+  /**
+   * Gray first line of a multi-recipe tooltip: how many recipes produce the item.
+   *
+   * Not a vanilla key — the game has no per-item recipe count — so the preset
+   * owns the key; `%s` is the number of displayed recipes.
+   */
+  recipeCount: {
+    key: 'itemframe.recipe_book.recipe_count',
+    en: '%s recipes',
+    zh: '共 %s 个配方',
+  },
+  /**
+   * White second line of a multi-recipe tooltip.
+   *
+   * This is the vanilla key (and the shipped `en_us` / `zh_cn` values), so a pack
+   * that already localises `gui.recipebook.moreRecipes` overrides the fallback
+   * here; the fallbacks only matter for a bare host or a locale-less test.
+   */
+  moreRecipes: {
+    key: 'gui.recipebook.moreRecipes',
+    en: 'Right-Click for more',
+    zh: '单击鼠标右键获取更多信息',
   },
 } satisfies Record<string, UiTextSpec>;
 
@@ -1369,11 +1398,47 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
   const variantCounts = new Map<string, number>();
 
   /**
+   * The two extra tooltip lines for an item produced by several recipes.
+   *
+   * The shared `TooltipManager` exposes exactly one widget line (a plain
+   * `description` string) and paints it in a fixed colour, so a two-colour block
+   * cannot travel through it. The library's other TextComponent channel is the
+   * stack's `minecraft:lore`: `TooltipController.linesFor` renders every lore entry
+   * as its own `.if-tooltip-line`, which is precisely the legacy page's
+   * `.recipe-tooltip` layout — a gray `.hint` count line, then a white
+   * "right-click" line. Keeping both components here means the tooltip still comes
+   * from the document's single manager and both keys stay translatable.
+   */
+  function multiRecipeLines(count: number): readonly TextComponent[] {
+    return [
+      coloredLine('gray', BOOK_TEXT.recipeCount, [String(count)]),
+      coloredLine('white', BOOK_TEXT.moreRecipes),
+    ];
+  }
+
+  /**
+   * A `UiTextSpec` resolved for the locale and tinted for one tooltip line.
+   *
+   * `uiText()` always returns the `{ translate, with, fallback }` object form, so
+   * spreading it behind a colour keeps the pack key, its arguments and the
+   * locale-correct fallback while adding the line colour the old `.hint` /
+   * white-line pair used.
+   */
+  function coloredLine(
+    color: string,
+    spec: UiTextSpec,
+    values: readonly string[] = [],
+  ): TextComponent {
+    return { color, ...(uiText(environment.locale, spec, values) as TextComponentObject) };
+  }
+
+  /**
    * Tooltip for one recipe cell.
    *
-   * The original showed the result's name/description and, when several recipes
-   * share the result, a hint that right-click reveals them. `stack` gives the
-   * normal item tooltip; the extra line only appears for multi-variant results.
+   * The item's own tooltip supplies the name/count; when several recipes produce
+   * the same result the original site appended the count and right-click lines
+   * (its `showRecipeTooltip`: `recipe-book.js:709-722`). A single-recipe result
+   * shows no extra lines, exactly like the legacy page.
    */
   function cellTooltip(index: number): RecipeTooltip | null {
     const recipe = cellRecipes[index];
@@ -1381,10 +1446,13 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
     if (!recipe || !output) return null;
     const variants = variantCounts.get(output.id) ?? 1;
     return {
-      stack: { id: output.id, count: output.count },
-      ...(variants > 1
-        ? { description: bookText(BOOK_TEXT.alternativesHint, [String(variants)]) }
-        : {}),
+      stack: {
+        id: output.id,
+        count: output.count,
+        ...(variants > 1
+          ? { components: { 'minecraft:lore': multiRecipeLines(variants) } }
+          : {}),
+      },
     };
   }
 
@@ -1696,6 +1764,10 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
     overlay.replaceChildren();
     overlay.hidden = false;
 
+    // Every option's tooltip names the same result and the same number of
+    // alternatives, so the extra lines are built once for the whole popup.
+    const variantLines = multiRecipeLines(variants.length);
+
     variants.forEach((variant, index) => {
       const option = element('button', presetClass('alternatives-option'));
       option.type = 'button';
@@ -1731,10 +1803,22 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
         placeMiniIcon(handle, previewGrid, preview.x, preview.y);
       }
       option.append(previewGrid);
-      // The original hovered an option and showed its title through the shared
-      // tooltip; the option is a grid preview, so there is no single stack to
-      // describe.
-      overlayTooltips.push(tooltips.register(option, () => ({ stack: null, description: title })));
+      // The option is a grid preview, so the tooltip describes the *result* it
+      // belongs to: its name plus the same count/right-click lines as the cell.
+      const variantOutput = variant.outputs[0] ?? null;
+      overlayTooltips.push(
+        tooltips.register(option, () =>
+          variantOutput
+            ? {
+                stack: {
+                  id: variantOutput.id,
+                  count: variantOutput.count,
+                  components: { 'minecraft:lore': variantLines },
+                },
+              }
+            : null,
+        ),
+      );
       option.addEventListener('click', () => activateRecipe(variant));
       overlay.append(option);
     });
@@ -1813,6 +1897,7 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
           cell.button.hidden = true;
           cell.icon.setStack(null);
           if (cell.count) cell.count.textContent = '';
+          cell.button.classList.toggle(presetClass('recipe-uncraftable'), false);
           cell.button.removeAttribute('data-recipe');
           continue;
         }
@@ -1833,6 +1918,11 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
         }
         cell.button.dataset.craftable = String(craftable);
         cell.button.dataset.many = String(many);
+        // Ghost state: with the craftable-only filter off, recipes the player
+        // cannot make stay visible but must read as unavailable. The class is the
+        // static hook the stylesheet dims/desaturates; the logic is the same in
+        // both filter modes — only `canCraft` decides it, never the filter.
+        cell.button.classList.toggle(presetClass('recipe-uncraftable'), !craftable);
         cell.icon.setStack(output ? { id: output.id, count: output.count } : null);
         // Only a `showCounts` book has the badge; there is no element to write
         // into (and no number in the DOM) when the option is off.

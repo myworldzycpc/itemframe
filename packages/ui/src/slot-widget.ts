@@ -61,6 +61,14 @@ export class SlotWidget {
   private readonly environment: UiEnvironment;
   private readonly size: number;
   private stackValue: ItemStack | null = null;
+  /**
+   * True while the icon is the "empty slot" placeholder.
+   *
+   * A placeholder handle cannot paint a real item (it only prints initials), so the
+   * first real stack replaces it with an icon from the host factory. Recycled slots in
+   * a scrolling grid then just call `setStack` on a real icon.
+   */
+  private placeholderIcon = true;
   private highlight = false;
   private tooltipProvider: (() => SlotTooltip | null) | undefined;
   private ponderableProvider: (() => boolean) | undefined;
@@ -85,6 +93,7 @@ export class SlotWidget {
     this.el.style.setProperty('--if-h', `${this.size}px`);
     this.el.style.setProperty('--if-icon-size', `${this.size}px`);
     this.icon = this.createIcon();
+    this.placeholderIcon = true;
     this.el.append(this.icon.el);
     this.countEl = h('div', { className: cls('count-text'), style: { display: 'none' } });
     this.el.append(this.countEl);
@@ -93,8 +102,13 @@ export class SlotWidget {
   /** Show `stack` (or clear the slot). */
   setStack(stack: ItemStack | null): void {
     if (this.disposed) return;
+    const wasEmpty = this.stackValue === null;
     this.stackValue = stack ? { ...stack } : null;
-    this.icon.setStack(stack);
+    if (stack && wasEmpty && this.placeholderIcon && this.environment.createIcon) {
+      this.swapIcon(stack);
+    } else {
+      this.icon.setStack(stack);
+    }
     const label = !stack || stack.count <= 1 ? '' : String(stack.count);
     this.countEl.textContent = label;
     this.countEl.style.display = label ? '' : 'none';
@@ -143,6 +157,17 @@ export class SlotWidget {
     this.disposed = true;
     this.icon.dispose();
     removeElement(this.el);
+  }
+
+  /** Replace the empty-slot placeholder with a real icon and draw `stack`. */
+  private swapIcon(stack: ItemStack): void {
+    this.icon.el.remove();
+    this.icon.dispose();
+    const factory = this.environment.createIcon!;
+    this.icon = factory(stack, { size: this.size, className: cls('slot-icon') });
+    this.placeholderIcon = false;
+    this.icon.setStack(stack);
+    this.el.prepend(this.icon.el);
   }
 
   /** Build the icon; subclasses may override to draw something else. */

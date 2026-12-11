@@ -167,6 +167,11 @@ function readRawProperty(
     }
     case 'count':
       return stack?.count ?? 0;
+    // Icons are drawn in a GUI slot, so `display_context` must select the `gui`
+    // branch (a spear held in the hand is a different model). Hosts can still
+    // override the value through `context.properties`.
+    case 'display_context':
+      return 'gui';
     case 'time':
       return context.time ?? 0;
     case 'compass':

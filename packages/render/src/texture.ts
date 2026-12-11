@@ -382,17 +382,6 @@ export class TextureProvider {
       return null;
     }
 
-    let meta: unknown = null;
-    try {
-      meta = await this.source.textureMeta(id);
-    } catch (error) {
-      this.report({
-        code: 'texture/meta-error',
-        message: `${id}.mcmeta: ${error instanceof Error ? error.message : String(error)}`,
-        resource: id,
-      });
-    }
-
     let width = 0;
     let height = 0;
     let data: Uint8ClampedArray;
@@ -413,6 +402,23 @@ export class TextureProvider {
     if (width <= 0 || height <= 0) {
       this.report({ code: 'texture/decode-error', message: `${id}: decoded to an empty image`, resource: id });
       return null;
+    }
+
+    // Animated textures are vertical strips (height = frames * width) and carry a
+    // sibling `.png.mcmeta`. Asking for that file on every texture cost one HTTP 404
+    // per static texture; the strip shape is the only signal available before the
+    // file is read, and a square texture has no animation to describe.
+    let meta: unknown = null;
+    if (height > width) {
+      try {
+        meta = await this.source.textureMeta(id);
+      } catch (error) {
+        this.report({
+          code: 'texture/meta-error',
+          message: `${id}.mcmeta: ${error instanceof Error ? error.message : String(error)}`,
+          resource: id,
+        });
+      }
     }
 
     const animation = parseAnimationMeta(meta, width, height);
