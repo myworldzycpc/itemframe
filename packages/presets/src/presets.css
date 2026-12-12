@@ -58,6 +58,11 @@
   }
 
   /* .creative-pager { width: 195px; height: 24px } �?above the stage. */
+  /* A single tab page has nothing to page through: the pager disappears entirely. */
+  .if-preset-creative .if-preset-creative__pager[data-hidden="true"] {
+    display: none;
+  }
+
   .if-preset-creative .if-preset-creative__pager {
     position: absolute;
     left: 0;
@@ -196,6 +201,16 @@
     background: transparent;
     z-index: 5;
     display: none;
+    /*
+     * The sheet paints the field's groove, but at small scales the inset is all
+     * that separates the input from the panel. A static inset bevel (dark on the
+     * top-left, a faint light on the bottom-right) gives the field the sunken
+     * depth the original page's text field read as; the mirrored text layer adds
+     * the shadowed glyphs on top.
+     */
+    box-shadow:
+      inset 1px 1px 0 rgba(0, 0, 0, 0.55),
+      inset -1px -1px 0 rgba(255, 255, 255, 0.08);
   }
 
   .if-preset-creative .if-preset-creative__search[data-visible="true"] {
@@ -204,6 +219,9 @@
 
   .if-preset-creative .if-preset-creative__search:focus-within {
     outline: none;
+    box-shadow:
+      inset 1px 1px 0 rgba(0, 0, 0, 0.8),
+      inset -1px -1px 0 rgba(255, 255, 255, 0.14);
   }
 
   /*

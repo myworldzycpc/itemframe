@@ -1335,6 +1335,13 @@ export function createCreativeInventoryPreset(
     return { button, index: -1, persistent: undefined };
   }
 
+  /** Register the tab's translated name as a hover tooltip (the hidden tab label). */
+  function registerTabTooltip(button: HTMLElement, title: TextComponent): void {
+    tooltipRegistrations.push(
+      tooltips.register(button, () => ({ stack: null, description: plainTextOf(title, environment.locale) })),
+    );
+  }
+
   const itemTabViews: TabButtonView[] = itemTabs.map((tab, index) => {
     // `model.iconFor` prefers the host's curated `tabs[].icon` (a string id or a
     // full stack) and only falls back to the tab's first catalogue item when the
@@ -1345,6 +1352,7 @@ export function createCreativeInventoryPreset(
       { tabKind: 'item', tabId: tab.id },
       model.iconFor(tab),
     );
+    registerTabTooltip(view.button, tab.title);
     view.button.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -1371,6 +1379,7 @@ export function createCreativeInventoryPreset(
       { tabKind: 'persistent', tabId: tab.id, persistentKind: tab.kind },
       tab.icon ?? null,
     );
+    registerTabTooltip(view.button, tab.title);
     view.button.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -1639,7 +1648,10 @@ export function createCreativeInventoryPreset(
   }
 
   function renderPager(): void {
-    pageLabel.textContent = `${tabPage + 1} / ${tabPageCount()}`;
+    const pages = tabPageCount();
+    // A single page has nothing to page: hide the label and arrows entirely.
+    pager.dataset.hidden = pages <= 1 ? 'true' : 'false';
+    pageLabel.textContent = `${tabPage + 1} / ${pages}`;
     previousDisabled = tabPage <= 0;
     nextDisabled = tabPage >= tabPageCount() - 1;
     // `:disabled` in the stylesheet owns the dimmed colour, the default cursor and

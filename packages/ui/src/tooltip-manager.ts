@@ -100,10 +100,14 @@ export class TooltipManager {
     if (this.hovered) this.controller.setExtraLines(this.extraLines);
   }
 
-  /** Draw the ponder bar, or clear it. */
-  setHold(segments: readonly HoldPonderSegment[] | null, accent = segments !== null): void {
+  /** Draw the ponder bar, or clear it. `color` drives `--if-ponder-accent`. */
+  setHold(
+    segments: readonly HoldPonderSegment[] | null,
+    accent = segments !== null,
+    color?: string,
+  ): void {
     this.controller.setHold(segments);
-    this.controller.setAccent(accent);
+    this.controller.setAccent(accent, color);
   }
 
   /**

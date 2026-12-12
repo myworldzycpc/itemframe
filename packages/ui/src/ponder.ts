@@ -65,6 +65,26 @@ export class PonderRegistry {
   }
 }
 
+/**
+ * The tooltip border colour while a ponder hold fills.
+ *
+ * Mirrors the original page's `ponderBorderColor`: dark purple → blue for the first
+ * 72% of the bar, then blue → white as it completes. Returned as a CSS colour so the
+ * host can drop it into `--if-ponder-accent` (the stylesheet paints the border from
+ * that variable).
+ */
+export function ponderAccentColor(progress: number): string {
+  const t = Math.min(1, Math.max(0, Number.isFinite(progress) ? progress : 0));
+  const dark = [45, 10, 99];
+  const blue = [63, 132, 255];
+  const white = [255, 255, 255];
+  const from = t < 0.72 ? dark : blue;
+  const to = t < 0.72 ? blue : white;
+  const k = t < 0.72 ? t / 0.72 : (t - 0.72) / 0.28;
+  const mix = from.map((value, index) => Math.round(value + (to[index]! - value) * k));
+  return `rgb(${mix[0]}, ${mix[1]}, ${mix[2]})`;
+}
+
 /** Options for {@link PonderPrompt}. */
 export interface PonderPromptOptions {
   readonly registry: PonderRegistry;
@@ -111,6 +131,9 @@ export class PonderPrompt implements Disposable {
     const target = doc?.createElement('div') ?? fallbackElement();
     this.hold = new HoldPonder(target, {
       holdMs: options.holdMs ?? 1000,
+      // Accelerating fill: the original site eased the hold quadratically, so the bar
+      // crawls at first and rushes at the end.
+      curve: (raw) => raw * raw,
       ...(options.document ? { document: options.document } : {}),
       segments: options.segments ?? 40,
       onProgress: (value, segments) => {

@@ -381,8 +381,13 @@ With a `ponder` prompt attached, the binding owns the key state and the
 2. Pressing `W` over that slot starts the prompt (keydown; `event.repeat` is
    ignored), which emits `start` and hides the prompt line.
 3. While the hold fills, `progress` events replace the line with the segmented
-   bar in the same tooltip (`TooltipManager.setHold`). The tooltip frame switches
-   to the accent colour through `data-accent="true"`.
+   bar in the same tooltip (`TooltipManager.setHold`). The bar accelerates: the
+   prompt runs `HoldPonder` with a quadratic `curve` (`raw²`, the original page's
+   hold loop), so half the hold time is a quarter of the bar. The tooltip frame
+   switches to `data-accent="true"` and the border colour follows the original
+   ramp — dark purple `rgb(45, 10, 99)` → blue `rgb(63, 132, 255)` for the first
+   72% of the bar, then blue → white — computed by `ponderAccentColor(progress)`
+   and written into `--if-ponder-accent` every frame.
 4. Completing only emits `registry.events.emit('complete', { itemId, slotId? })`;
    the binding clears the bar and prompt line, and the host decides what happens
    (open a link, a dialog, nothing). Releasing early cancels and restores the

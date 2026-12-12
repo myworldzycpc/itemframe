@@ -44,6 +44,14 @@ export interface HoldPonderOptions {
   readonly segments?: number;
   /** Called with the current segment layout whenever it changes. */
   readonly onProgress?: (value: number, segments: readonly HoldPonderSegment[]) => void;
+  /**
+   * Maps the raw fill (0..1, linear in time) to the reported progress.
+   *
+   * Ponder passes a quadratic curve: the bar accelerates as it fills, exactly like
+   * the original page's `Math.pow(elapsed / holdMs, 2)`. Completion still keys off the
+   * raw value, so the hold duration does not change.
+   */
+  readonly curve?: (raw: number) => number;
   /** Document used for frame callbacks; defaults to the global one. */
   readonly document?: Document;
 }
@@ -64,6 +72,7 @@ export class HoldPonder implements Disposable {
   private readonly decayMs: number;
   private readonly segmentCount: number;
   private readonly onProgress?: (value: number, segments: readonly HoldPonderSegment[]) => void;
+  private readonly curve: (raw: number) => number;
   private readonly target: HTMLElement;
 
   private value = 0;
@@ -81,6 +90,7 @@ export class HoldPonder implements Disposable {
     this.decayMs = Math.max(1, options.decayMs ?? 2000);
     this.segmentCount = Math.max(1, Math.floor(options.segments ?? 40));
     this.onProgress = options.onProgress;
+    this.curve = options.curve ?? ((raw) => raw);
 
     const onDown = (event: PointerEvent) => {
       if (event.button !== 0) return;
@@ -101,9 +111,9 @@ export class HoldPonder implements Disposable {
     );
   }
 
-  /** Current fill, 0..1. */
+  /** Current reported fill, 0..1 (after {@link HoldPonderOptions.curve}). */
   get progress(): number {
-    return this.value;
+    return clamp01(this.curve(this.value));
   }
 
   /** Segment layout for the current fill. */
@@ -125,7 +135,7 @@ export class HoldPonder implements Disposable {
   release(): void {
     if (this.disposed || !this.holding) return;
     this.holding = false;
-    if (!this.completed) this.events.emit('interrupt', { value: this.value });
+    if (!this.completed) this.events.emit('interrupt', { value: this.progress });
   }
 
   dispose(): void {
@@ -172,13 +182,14 @@ export class HoldPonder implements Disposable {
   };
 
   private emitProgress(): void {
+    const value = this.progress;
     const segments = this.layout();
-    this.onProgress?.(this.value, segments);
-    this.events.emit('progress', { value: this.value, segments });
+    this.onProgress?.(value, segments);
+    this.events.emit('progress', { value, segments });
   }
 
   private layout(): readonly HoldPonderSegment[] {
-    const filled = Math.round(this.value * this.segmentCount);
+    const filled = Math.round(this.progress * this.segmentCount);
     const segments: HoldPonderSegment[] = [];
     for (let index = 1; index <= this.segmentCount; index += 1) {
       segments.push({ index, filled: index <= filled });

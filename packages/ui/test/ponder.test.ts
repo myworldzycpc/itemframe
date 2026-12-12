@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { Locale } from '@itemframe/core';
 import { installDom, type FakeDocument } from './dom-shim.ts';
 import { UI_TEXT, uiText } from '../src/i18n.ts';
-import { PonderPrompt, PonderRegistry } from '../src/ponder.ts';
+import { PonderPrompt, PonderRegistry, ponderAccentColor } from '../src/ponder.ts';
 
 let dom: FakeDocument;
 let restore: () => void;
@@ -121,6 +121,28 @@ describe('ponder prompt', () => {
 
     assert.deepEqual(completed, ['minecraft:chest'], 'the registry announces the finished ponder');
     assert.equal(prompt.active, false);
+    prompt.dispose();
+    registry.dispose();
+  });
+
+  it('accelerates the bar and runs the original border-colour ramp', () => {
+    const registry = new PonderRegistry();
+    registry.register('minecraft:chest');
+    const clock = controlledDocument();
+    const prompt = new PonderPrompt({ registry, holdMs: 100, document: clock.doc });
+    const values: number[] = [];
+    prompt.events.on('progress', ({ value }) => values.push(value));
+    prompt.start('minecraft:chest');
+    clock.advance(50);
+    // Quadratic curve: half the hold time is a quarter of the bar.
+    assert.ok(Math.abs((values.at(-1) ?? 0) - 0.25) < 1e-6, `half-way value was ${values.at(-1)}`);
+    clock.advance(60);
+    assert.equal(values.at(-1), 1);
+    // The border ramp: dark purple → blue → white, like the original page.
+    assert.equal(ponderAccentColor(0), 'rgb(45, 10, 99)');
+    assert.equal(ponderAccentColor(0.36), 'rgb(54, 71, 177)');
+    assert.equal(ponderAccentColor(0.72), 'rgb(63, 132, 255)');
+    assert.equal(ponderAccentColor(1), 'rgb(255, 255, 255)');
     prompt.dispose();
     registry.dispose();
   });

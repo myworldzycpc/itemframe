@@ -1564,3 +1564,30 @@ describe('lifecycle', () => {
     assert.doesNotThrow(() => host.set('main.0', { id: 'minecraft:stone', count: 1 }));
   });
 });
+
+describe('tab strip chrome', () => {
+  it('tab buttons show their name on hover', (t) => {
+    const preset = create(makeOptions({ tabs: makeTabs(3) }));
+    t.after(() => preset.dispose());
+    const button = tabButton(preset, 'tab_0');
+    button.dispatchEvent({ type: 'pointerover', clientX: 5, clientY: 5 });
+    const tooltip = dom.body.querySelector('.if-tooltip') as unknown as FakeElement | null;
+    assert.ok(tooltip, 'hovering a tab opens the shared tooltip');
+    assert.equal(tooltip.dataset.visible, 'true');
+    assert.match(tooltip.textContent ?? '', /Tab 0/, 'the hidden tab label is the tooltip');
+    button.dispatchEvent({ type: 'pointerout' });
+    assert.equal(tooltip.dataset.visible, 'false');
+  });
+
+  it('hides the pager when the tab strip fits on one page', (t) => {
+    const few = create(makeOptions({ tabs: makeTabs(3) }));
+    t.after(() => few.dispose());
+    const fewPager = element(few, '.if-preset-creative__pager');
+    assert.equal(fewPager.dataset.hidden, 'true', 'one page has no arrows');
+
+    const many = create(makeOptions({ tabs: makeTabs(20) }));
+    t.after(() => many.dispose());
+    const manyPager = element(many, '.if-preset-creative__pager');
+    assert.equal(manyPager.dataset.hidden, 'false', 'two pages keep the pager');
+  });
+});

@@ -33,7 +33,7 @@ import { cls } from './dom.ts';
 import { CursorLayer } from './cursor-layer.ts';
 import type { ScreenView } from './screen.ts';
 import { TooltipManager } from './tooltip-manager.ts';
-import type { PonderPrompt } from './ponder.ts';
+import { ponderAccentColor, type PonderPrompt } from './ponder.ts';
 import type { IconHandle } from './types.ts';
 
 /** Options for {@link SlotBinding}. */
@@ -115,7 +115,9 @@ export class SlotBinding implements Disposable {
     if (this.ponder) {
       this.ponderSubscriptions.push(
         this.ponder.events.on('start', () => this.tooltips.setPrompt(null)),
-        this.ponder.events.on('progress', ({ segments }) => this.tooltips.setHold(segments, true)),
+        this.ponder.events.on('progress', ({ value, segments }) =>
+          this.tooltips.setHold(segments, true, ponderAccentColor(value)),
+        ),
         this.ponder.events.on('cancel', () => {
           this.tooltips.setHold(null);
           this.syncPonderPrompt();

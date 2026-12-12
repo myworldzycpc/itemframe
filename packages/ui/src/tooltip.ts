@@ -26,6 +26,9 @@ import { textElement } from './text.ts';
 import type { TooltipOptions } from './types.ts';
 import type { HoldPonderSegment } from './hold.ts';
 
+/** Border colour used when no hold is running; mirrors the stylesheet fallback. */
+const PONDER_ACCENT_DEFAULT = '#b06cff';
+
 /** Where to place a tooltip, in viewport pixels. */
 export interface TooltipAnchor {
   readonly x: number;
@@ -61,6 +64,8 @@ export class TooltipController {
   private holdEl: HTMLElement | null = null;
   private holdSegments: readonly HoldPonderSegment[] | null = null;
   private accent = false;
+  /** Border colour for the current hold; `undefined` keeps the theme default. */
+  private accentColor: string | undefined;
 
   constructor(options: TooltipOptions & { doc?: Document } = {}) {
     this.doc = options.doc ?? document;
@@ -158,12 +163,25 @@ export class TooltipController {
    * Tint the tooltip while a hold is in progress.
    *
    * The accent colour is a CSS variable (`--if-ponder-accent`) so a theme can change
-   * it without touching code.
+   * it, and the ponder prompt updates it every frame to run the original page's
+   * dark-purple → blue → white ramp.
    */
-  setAccent(on: boolean): void {
-    if (this.accent === on) return;
+  setAccent(on: boolean, color?: string): void {
+    if (color !== undefined) this.accentColor = color;
+    if (this.accent === on) {
+      this.applyAccentColor();
+      return;
+    }
     this.accent = on;
     if (this.el) this.el.dataset.accent = on ? 'true' : 'false';
+    this.applyAccentColor();
+  }
+
+  private applyAccentColor(): void {
+    if (!this.el) return;
+    // The default matches the stylesheet fallback, so clearing never leaves an empty
+    // custom property (which would make the border ‘invalid at computed-value time’).
+    this.el.style.setProperty('--if-ponder-accent', this.accentColor ?? PONDER_ACCENT_DEFAULT);
   }
 
   /** Hide the tooltip. */
@@ -203,6 +221,7 @@ export class TooltipController {
         dataset: { visible: 'false', accent: this.accent ? 'true' : 'false' },
       });
       this.el.style.setProperty('--if-tooltip-scale', String(this.scale));
+      this.applyAccentColor();
       this.doc.body.append(this.el);
     }
     return this.el;

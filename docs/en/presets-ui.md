@@ -164,6 +164,11 @@ those numbers as custom properties per part (`--if-x`, `--if-y`, `--if-w`,
 - **Item tabs page as a strip.** Ten item tabs are visible at a time; the page
   buttons above the stage page the strip (`n / m` label, disabled at the ends) and
   the tab strip itself is never scrolled by the wheel.
+- **Tab buttons describe themselves on hover.** Each item and persistent tab
+  registers its translated name with the document's `TooltipManager`, so hovering a
+  tab shows the hidden label (the tabs only paint an icon).
+- **A single tab page hides the pager.** When every item tab fits in one page, the
+  pager (label + arrows) is removed instead of showing a dead `1 / 1`.
 - **Each tab draws its own `icon`.** A canonical tab's `icon` field (an item id)
   wins over the tab's first catalogue item; a tab without one falls back to its
   first item. The icon is built at one slot size and lives inside the tab button.
