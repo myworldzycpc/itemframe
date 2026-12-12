@@ -152,3 +152,33 @@ describe('furnace progress widgets', () => {
     preset.dispose();
   });
 });
+
+describe('recipe ghost preview', () => {
+  test('paints over the slots without touching their contents', () => {
+    const shared = createSharedInventory([craftingTableScreen()]);
+    const preset = createScreenPreset(craftingTableScreen(), { inventory: shared });
+    shared.set('craft.0', { id: 'minecraft:oak_planks', count: 2 });
+
+    preset.showGhostRecipe([
+      { slotId: 'craft.0', item: { id: 'minecraft:iron_ingot', count: 1 } },
+      { slotId: 'craft.1', item: { id: 'minecraft:iron_ingot', count: 1 } },
+    ]);
+    const first = preset.view.slotElements.get('craft.0')!;
+    assert.equal(preset.view.widgetFor('craft.0')?.displayStack?.id, 'minecraft:iron_ingot');
+    assert.ok(first.classList.contains('if-ghost'), 'the ghost wash class is set');
+    // The real stack is untouched: the override is display-only.
+    assert.equal(shared.get('craft.0')?.id, 'minecraft:oak_planks');
+
+    // A screen repaint (e.g. the binding after a click) must keep the preview.
+    preset.view.refresh();
+    assert.equal(preset.view.widgetFor('craft.0')?.displayStack?.id, 'minecraft:iron_ingot');
+
+    // Clicking anywhere on the screen clears every ghost.
+    preset.view.el.dispatchEvent({ type: 'pointerdown' } as unknown as Event);
+    assert.equal(preset.view.widgetFor('craft.0')?.displayStack?.id, 'minecraft:oak_planks');
+    assert.ok(!first.classList.contains('if-ghost'));
+    assert.equal(shared.get('craft.0')?.id, 'minecraft:oak_planks');
+
+    preset.dispose();
+  });
+});

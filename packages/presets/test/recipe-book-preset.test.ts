@@ -786,13 +786,16 @@ test('recipe icons carry no count badge unless showCounts is on', async () => {
 
 test('uncraftable recipes are ghosted but still attempt placement', async () => {
   const filled: string[] = [];
+  const ghosts: (readonly { slotId: string; item: { id: string; count: number } }[] | null)[] = [];
   const { inventory, gridSlots } = createGridInventory(3);
   const preset = create({
     // Only the stick is craftable, so the crafting-table cell is the ghost.
     canCraft: (recipe) => recipe.id === 'minecraft:stick',
     inventory,
     gridSlots,
+    resultSlot: 'craft.result',
     onFill: (recipe) => filled.push(recipe.id),
+    onGhostRecipe: (placements) => ghosts.push(placements),
   });
   await flush();
 
@@ -833,6 +836,16 @@ test('uncraftable recipes are ghosted but still attempt placement', async () => 
   // refuses all-or-nothing because storage is empty — nothing placed, no onFill.
   table.dispatchEvent({ type: 'click' });
   assert.deepEqual(filled, [], 'the failed placement does not report success');
+  // The grid ghost: every ingredient slot plus the result, as display-only items.
+  const ghost = ghosts.at(-1);
+  assert.ok(ghost, 'the failed click asks the host to paint a ghost');
+  assert.deepEqual(
+    ghost.map((entry) => entry.slotId),
+    ['craft.0', 'craft.1', 'craft.3', 'craft.4', 'craft.result'],
+  );
+  const gridGhosts = ghost.filter((entry) => entry.slotId !== 'craft.result');
+  for (const entry of gridGhosts) assert.equal(entry.item.id, 'minecraft:oak_planks');
+  assert.equal(ghost.at(-1)?.item.id, 'minecraft:crafting_table');
   for (const slotId of gridSlots) {
     assert.equal(inventory.get(slotId), null, `${slotId} stayed empty`);
   }

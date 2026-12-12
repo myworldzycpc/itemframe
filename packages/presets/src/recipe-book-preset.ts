@@ -84,6 +84,7 @@ import type { InventoryState, SlotId } from '@itemframe/inventory';
 import {
   canPlaceRecipe,
   matchRecipe,
+  placeRecipe,
   type Ingredient,
   type Recipe,
   type RecipeGrid,
@@ -423,6 +424,17 @@ export const DEFAULT_RECIPE_BOOK_TABS: readonly RecipeBookTab[] = [
 
 // ---------------------------------------------------------------- options
 
+/**
+ * One slot of a ghost preview.
+ *
+ * The host paints `item` over `slotId` and marks the slot as a ghost; the real
+ * grid contents stay untouched, so the preview disappears on the first click.
+ */
+export interface GhostPlacement {
+  readonly slotId: SlotId;
+  readonly item: ItemStack;
+}
+
 /** Options for {@link createRecipeBookPreset}. */
 export interface RecipeBookPresetOptions {
   /** Recipe data to browse. */
@@ -463,6 +475,16 @@ export interface RecipeBookPresetOptions {
    * not once per internal step.
    */
   onFill?(recipe: Recipe): void;
+
+  /**
+   * Ghost preview of a recipe the player cannot craft.
+   *
+   * Called with the slot/item list when placement fails for want of materials, and
+   * with `null` whenever the preview should be cleared (a successful placement, a
+   * different recipe, or disposal). The host paints it over its own crafting screen
+   * (`ScreenPreset.showGhostRecipe`); clicking a slot clears it.
+   */
+  onGhostRecipe?(placements: readonly GhostPlacement[] | null): void;
   /**
    * Draw the output count as a badge on recipe icons.
    *
@@ -524,6 +546,13 @@ export interface RecipeBookPresetOptions {
    * default.
    */
   readonly gridSlots?: readonly SlotId[];
+  /**
+   * The crafting result slot.
+   *
+   * Included in the ghost preview when the recipe cannot be crafted; the real
+   * result slot is unaffected.
+   */
+  readonly resultSlot?: SlotId;
   /**
    * Slots that count as storage when the `'preset'` policy consumes ingredients
    * or returns displaced grid items.
@@ -1121,6 +1150,45 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
    * that point, so a shortage leaves the returned items in storage and nothing in
    * the grid — the same end state as the original's failed placement.
    */
+  /**
+   * Slot-by-slot plan of a recipe, ignoring what the player owns.
+   *
+   * Replays `placeRecipe` on a virtual grid with unlimited availability: placement
+   * then resolves tags and multi-option ingredients exactly like a real fill would,
+   * and the writes are the ghost preview.
+   */
+  function ghostPlan(recipe: Recipe): GhostPlacement[] | null {
+    if (!placementGridSlots || placementGridSlots.length === 0) return null;
+    const shape = inferRecipeGrid(placementGridSlots.length);
+    const cells = new Map<string, ItemStack>();
+    const tags = options.tags ?? options.index.tags;
+    placeRecipe({
+      recipe,
+      grid: shape,
+      getStack: (x, y) => cells.get(`${x},${y}`) ?? null,
+      setStack: (x, y, stack) => {
+        const key = `${x},${y}`;
+        if (stack) cells.set(key, { id: stack.id, count: stack.count });
+        else cells.delete(key);
+      },
+      tags,
+      // Everything "exists" so the plan is the ideal layout, not the shortfall.
+      countItem: () => 64,
+      consume: (id, count) => count,
+      ...(options.stackLimit ? { stackLimit: options.stackLimit } : {}),
+    });
+    const entries: GhostPlacement[] = [];
+    for (const [key, item] of cells) {
+      const [x, y] = key.split(',').map(Number) as [number, number];
+      const slotId = placementGridSlots[y * shape.width + x];
+      if (slotId) entries.push({ slotId, item });
+    }
+    const output = recipe.outputs?.[0];
+    const resultSlot = options.resultSlot;
+    if (output && resultSlot) entries.push({ slotId: resultSlot, item: { id: output.id, count: output.count } });
+    return entries.length > 0 ? entries : null;
+  }
+
   function placeThroughPolicy(recipe: Recipe): boolean {
     const inventory = placementInventory;
     if (!inventory || !placementGridSlots) return false;
@@ -1140,9 +1208,16 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
       ...(options.stackLimit ? { stackLimit: options.stackLimit } : {}),
       countItem: storageCount,
     });
-    if (!canPlace) return false;
+    if (!canPlace) {
+      options.onGhostRecipe?.(ghostPlan(recipe));
+      return false;
+    }
     const result = model.placeInto(inventory, placementGridSlots, placementOptions());
-    return result?.placed === true;
+    if (result?.placed === true) {
+      options.onGhostRecipe?.(null);
+      return true;
+    }
+    return false;
   }
 
   /**

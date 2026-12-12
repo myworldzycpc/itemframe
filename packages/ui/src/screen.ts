@@ -152,6 +152,26 @@ export class ScreenView {
     for (const slotId of this.placements.keys()) this.setStack(slotId, this.getStack(slotId));
   }
 
+  /**
+   * Paint `stack` over a slot without touching its real contents.
+   *
+   * Used by the recipe book's ghost preview: the crafting grid keeps its contents,
+   * the widget shows the ingredients in red. Cleared by {@link clearDisplayStacks}
+   * (which the input binding calls on any click) or by `setDisplayStack(id, null)`.
+   */
+  setDisplayStack(
+    slotId: string,
+    stack: ItemStack | null,
+    options: { readonly ghost?: boolean } = {},
+  ): void {
+    this.slotWidgets.get(slotId)?.setDisplayStack(stack, options);
+  }
+
+  /** Drop every display override (and ghost wash) in this view. */
+  clearDisplayStacks(): void {
+    for (const widget of this.slotWidgets.values()) widget.clearDisplayStack();
+  }
+
   /** Update one slot's icon and count. */
   setStack(slotId: string, stack: ItemStack | null): void {
     const widget = this.slotWidgets.get(slotId);

@@ -115,6 +115,7 @@ export {
 export {
   DEFAULT_RECIPE_BOOK_TABS,
   createRecipeBookPreset,
+  type GhostPlacement,
   type RecipeBookPreset,
   type RecipeBookPresetOptions,
   type RecipeBookTab,

@@ -224,6 +224,22 @@
     clip-path: inset(calc((1 - var(--if-progress, 0)) * 100%) 0 0 0);
   }
 
+  /*
+   * Recipe-book ghost overlay: the slot keeps its real contents underneath, and the
+   * previewed item is washed red (like the original page's ".slot .ghost"). The
+   * overlay never intercepts pointer events, so the slot stays clickable.
+   */
+  .if-slot.if-ghost::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background:
+      rgba(255, 255, 255, 0.19),
+      rgba(255, 0, 0, 0.19);
+    pointer-events: none;
+    z-index: 3;
+  }
+
   .if-tooltip {
     position: fixed;
     left: var(--if-tooltip-x, 0px);

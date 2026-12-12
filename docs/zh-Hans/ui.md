@@ -69,12 +69,16 @@ const view = new ScreenView({
 | `fitTo(container, maxScale = 4)` | 两个方向都适配，夹紧到 `0.5 … maxScale`；容器宽度为 0 时返回当前缩放 |
 | `refresh()` | 从 `getStack` 重新读取每个槽位 |
 | `setStack(id, stack)` / `setHighlight(id \| null)` | 绘制单个槽位 / 悬停高亮 |
+| `setDisplayStack(id, stack, { ghost? })` | 覆盖绘制而不改动槽位内容（`null` 清除）；`ghost: true` 带上红色 `.if-ghost` 覆盖——配方书虚影用的就是它 |
+| `clearDisplayStacks()` | 清除整个视图的显示覆盖 |
 | `widgetFor(slotId)` | 某个槽位 id 对应的 `SlotWidget`（未知 id 返回 `undefined`） |
 | `slotFromEvent(event)` | 事件目标下的槽位 id |
 | `placement(id)` / `widget(id)` | 编写好的槽位元数据 / 挂件元素 |
 | `setProgress(id, value)` / `progress(id)` | 见下文 |
 | `setIconFactory(factory)` | 切换图标后端而不重建 DOM |
 | `dispose()` | 移除 `el` 并释放每个图标 |
+
+`SlotWidget` 把**显示**与库存分开：`setStack` 是真实堆叠，`setDisplayStack(stack, { ghost })` / `clearDisplayStack()` 覆盖绘制内容（覆盖会跨过 `refresh()` 与 `setStack` 保留，绑定的重绘不会抹掉虚影）。`displayStack`/`isGhost` 读取当前状态；虚影会加上 `is-ghost`（`if-ghost`）与 `data-ghost="true"`，由样式表用 `::after` 画红+白水洗，且不拦截点击。
 
 `ScreenViewOptions` 为 `{ definition, environment?, getStack?, scale?, widgetFactory?, tooltipFor? }`。`widgetFactory` 必须返回 `SlotWidget`（或其子类）；`tooltipFor` 是交给默认控件的工具提示提供者，因此没有 `SlotBinding` 的宿主仍可以把 `view.widgetFor(id)?.tooltip()` 注册到自己的管理器上。
 

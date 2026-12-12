@@ -440,13 +440,18 @@ edge, and `el` is `role="dialog"` with `data-preset="recipe-book"`.
   `gui.recipebook.moreRecipes` hint. A single-recipe result shows neither. The
   alternatives popup options describe the same result and carry the same two
   lines.
-- **Uncraftable recipes become ghosts.** When the craftable-only filter is off,
-  cells whose `canCraft` is `false` stay visible but receive the static
-  `__recipe-uncraftable` class (`data-craftable="false"`): the stylesheet dims
-  them (`opacity` + `grayscale`), matching the original page's faded recipe.
-  They are still buttons — a click runs placement, which may legitimately fail
-  when the materials are missing. With the craftable-only filter on they are
-  hidden instead of ghosted.
+- **Uncraftable recipes are dimmed in the list, and the *grid* shows the ghost.**
+  With the craftable-only filter off, cells whose `canCraft` is `false` stay
+  visible with the static `__recipe-uncraftable` class (`data-craftable="false"`);
+  the stylesheet dims them. That dimming is only an indicator. The actual ghost
+  preview (the original page's `showGhost`) happens on click: when placement fails
+  for want of materials, the preset calls `onGhostRecipe(placements)` with the
+  slot/item list of the recipe (grid slots plus `resultSlot`), and `null` when a
+  later placement succeeds or the preview must be dropped. The host paints it with
+  `ScreenPreset.showGhostRecipe`, which uses `ScreenView.setDisplayStack(...)`:
+  the slot keeps its real contents, shows the previewed item and gets
+  `.if-slot.is-ghost` (red + white wash). Any pointer-down on the screen clears
+  every ghost (`clearGhostRecipe`).
 - **Click to place.** Left click selects the recipe (the preset calls
   `model.select`) and then either calls `onFill(recipe)` (host placement) or runs
   the placement policy (preset placement). There is **no long-press gesture** and

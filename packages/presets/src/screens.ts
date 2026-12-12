@@ -26,9 +26,11 @@ import {
   type InventoryResultProvider,
   type QuickMoveRule,
   type SlotDefinition,
+  type SlotId,
 } from '@itemframe/inventory';
 import { findRecipes, type RecipeGrid, type RecipeIndex } from '@itemframe/recipes';
 import { ScreenView, SlotBinding, type PonderPrompt, type ScreenDefinition, type UiEnvironment } from '@itemframe/ui';
+import type { GhostPlacement } from './recipe-book-preset.ts';
 import {
   COOKING_KINDS,
   FurnaceSimulation,
@@ -146,6 +148,16 @@ export interface ScreenPreset extends ScreenModel {
   readonly menu: Menu;
   /** Reflect the linked recipe book's open state on the toggle button. */
   setRecipeBookOpen(open: boolean): void;
+  /**
+   * Paint a recipe ghost over the slots.
+   *
+   * The real grid contents are untouched: each entry is drawn in its slot with the
+   * `is-ghost` wash. Used by the recipe book when the player cannot craft a recipe;
+   * any click on the screen clears all ghosts.
+   */
+  showGhostRecipe(placements: readonly GhostPlacement[]): void;
+  /** Drop every ghost preview. */
+  clearGhostRecipe(): void;
 }
 
 /** A furnace preset always has its simulation. */
@@ -673,6 +685,24 @@ export function createScreenPreset(
   };
   syncProgress();
 
+  // A ghost preview is display-only: paint it over the widgets and never touch the
+  // inventory. A pointer-down anywhere on the screen clears it (the original cleared
+  // ghosts on any crafting-GUI pointer-down).
+  const ghostSlots: SlotId[] = [];
+  const clearGhostRecipe = (): void => {
+    if (ghostSlots.length === 0) return;
+    ghostSlots.length = 0;
+    view.clearDisplayStacks();
+  };
+  const showGhostRecipe = (placements: readonly GhostPlacement[]): void => {
+    clearGhostRecipe();
+    for (const entry of placements) {
+      view.setDisplayStack(entry.slotId, entry.item, { ghost: true });
+      ghostSlots.push(entry.slotId);
+    }
+  };
+  view.el.addEventListener('pointerdown', clearGhostRecipe);
+
   return {
     definition,
     inventory: model.inventory,
@@ -683,6 +713,8 @@ export function createScreenPreset(
     resultProvider: model.resultProvider,
     menu,
     setRecipeBookOpen: (open: boolean) => recipeBookButton?.setOpen(open),
+    showGhostRecipe,
+    clearGhostRecipe,
     tick: (ticks = 1): boolean => {
       const changed = model.tick(ticks);
       // Output slots are virtual: a simulation tick can change them without an

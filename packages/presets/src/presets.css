@@ -17,7 +17,7 @@
    *
    * The menu is authored in GUI pixels and scaled with a transform. A transformed
    * child does not contribute its *scaled* size to normal document flow, so the
-   * root has to reserve width × scale itself �?the same contract as the shared
+   * root has to reserve width × scale itself �?the same contract as the shared
    * .if-screen. Without it a static page that stacks the menu under other content
    * overlaps it as soon as the scale is not 1.
    */
@@ -57,7 +57,7 @@
     height: 216px;
   }
 
-  /* .creative-pager { width: 195px; height: 24px } �?above the stage. */
+  /* .creative-pager { width: 195px; height: 24px } �?above the stage. */
   .if-preset-creative .if-preset-creative__pager {
     position: absolute;
     left: 0;
@@ -97,7 +97,7 @@
     height: 18px;
     box-sizing: border-box;
     padding: 0;
-    border: 3px solid transparent;
+    border: 1px solid transparent;
     border-image-source: var(--if-texture, none);
     border-image-slice: 3 fill;
     border-image-repeat: stretch;
@@ -136,7 +136,7 @@
     outline-offset: 1px;
   }
 
-  /* .creative-stage { width: 195px; height: 192px } �?tabs attach to the stage. */
+  /* .creative-stage { width: 195px; height: 192px } �?tabs attach to the stage. */
   .if-preset-creative .if-preset-creative__stage {
     position: absolute;
     left: 0;
@@ -226,11 +226,11 @@
   }
 
   /*
-   * The "只显示已有物�? (show only unlocked) toggle.
+   * The "只显示已有物�? (show only unlocked) toggle.
    *
    * Placement is the original page's `.creative-only-toggle`: left 94px / top 5px
    * on the item tabs, moved to x=174 on the search tab (where the search field
-   * occupies 82�?62) with its label collapsed to the checkbox, and hidden on the
+   * occupies 82�?62) with its label collapsed to the checkbox, and hidden on the
    * survival-inventory tab. `unlockable: false` never creates the element at all.
    */
   .if-preset-creative .if-preset-creative__only-toggle {
@@ -312,7 +312,7 @@
    * load-bearing, not cosmetic: a full-panel overlay box would sit on top of the
    * grid and swallow every pointer event (the original page's bug). With
    * 'contents' the layer generates no box at all, so the only hit targets are the
-   * slot widgets �?and no ancestor opts out of hit testing.
+   * slot widgets �?and no ancestor opts out of hit testing.
    */
   .if-preset-creative .if-preset-creative__grid,
   .if-preset-creative .if-preset-creative__main {
@@ -765,7 +765,7 @@
    * Uncraftable recipes stay visible when the craftable toggle is off, but the
    * player cannot make them: the cell reads as a dimmed "ghost" (the original
    * site's `.recipe-button.uncraftable` slot). The class is the only state, so
-   * the look is static CSS �?no per-render overlay element is created.
+   * the look is static CSS �?no per-render overlay element is created.
    */
   .if-preset-recipe-book__recipe-uncraftable {
     opacity: 0.55;

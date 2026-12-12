@@ -88,6 +88,8 @@ const view = new ScreenView({
 | `fitTo(container, maxScale = 4)` | fit both axes, clamped to `0.5 … maxScale`; returns the current scale for a zero-width container |
 | `refresh()` | re-read every slot from `getStack` |
 | `setStack(id, stack)` / `setHighlight(id \| null)` | paint one slot / hover |
+| `setDisplayStack(id, stack, { ghost? })` | paint over a slot without touching its contents (`null` clears it); `ghost: true` adds the red `.if-ghost` wash — the recipe-book preview uses this |
+| `clearDisplayStacks()` | drop every display override in the view |
 | `widgetFor(slotId)` | the `SlotWidget` for a slot id (`undefined` for unknown ids) |
 | `slotFromEvent(event)` | slot id under an event target |
 | `placement(id)` / `widget(id)` | authored placement metadata / widget element |
@@ -100,6 +102,8 @@ widgetFactory?, tooltipFor? }`. `widgetFactory` must return a `SlotWidget` (or a
 subclass); `tooltipFor` is the tooltip provider handed to the default widget, so a
 host without a `SlotBinding` can still register
 `view.widgetFor(id)?.tooltip()` with its own manager.
+
+`SlotWidget` keeps the *displayed* item separate from the inventory: `setStack` is the real stack, while `setDisplayStack(stack, { ghost })` / `clearDisplayStack()` override what is painted (the override survives `refresh()` and `setStack`, so a binding repaint cannot wipe a ghost). `displayStack` and `isGhost` read the current state; the ghost adds `is-ghost` (`if-ghost`) plus `data-ghost="true"` and the stylesheet draws the red + white wash with a `::after` overlay that never intercepts clicks.
 
 When `ScreenDefinition.title` is set, `ScreenView` draws it as an automatic window
 title above the panel. Set `titleHidden: true` to skip that title: vanilla draws

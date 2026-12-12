@@ -62,6 +62,15 @@ export class SlotWidget {
   private readonly size: number;
   private stackValue: ItemStack | null = null;
   /**
+   * Item drawn instead of the slot's real stack (recipe-book ghosts).
+   *
+   * The real stack keeps living in `Menu`/`InventoryState`; this only overrides what
+   * the widget paints, so the next `ScreenView.refresh()` does not wipe it.
+   */
+  private displayOverride: ItemStack | null = null;
+  /** True while the displayed item is a ghost preview (red wash). */
+  private ghost = false;
+  /**
    * True while the icon is the "empty slot" placeholder.
    *
    * A placeholder handle cannot paint a real item (it only prints initials), so the
@@ -102,9 +111,47 @@ export class SlotWidget {
   /** Show `stack` (or clear the slot). */
   setStack(stack: ItemStack | null): void {
     if (this.disposed) return;
-    const wasEmpty = this.stackValue === null;
     this.stackValue = stack ? { ...stack } : null;
-    if (stack && wasEmpty && this.placeholderIcon && this.environment.createIcon) {
+    this.paint();
+  }
+
+  /**
+   * Draw `stack` instead of the slot's real item, without touching the inventory.
+   *
+   * The recipe book uses this for the "ghost" preview of a recipe the player cannot
+   * craft: the grid keeps its real contents while the widget paints the ingredients
+   * in red. `ghost: false` keeps the override but drops the red wash.
+   */
+  setDisplayStack(stack: ItemStack | null, options: { readonly ghost?: boolean } = {}): void {
+    if (this.disposed) return;
+    this.displayOverride = stack ? { ...stack } : null;
+    this.ghost = stack !== null && options.ghost === true;
+    this.paint();
+  }
+
+  /** Drop the display override and the ghost wash. */
+  clearDisplayStack(): void {
+    if (this.disposed) return;
+    this.displayOverride = null;
+    this.ghost = false;
+    this.paint();
+  }
+
+  /** The item this widget currently paints (override first, real stack otherwise). */
+  get displayStack(): ItemStack | null {
+    return this.displayOverride ?? this.stackValue;
+  }
+
+  /** True while a ghost preview is painted over this slot. */
+  get isGhost(): boolean {
+    return this.ghost;
+  }
+
+  /** Paint the effective stack and the ghost state. */
+  private paint(): void {
+    const stack = this.displayStack;
+    const wasEmpty = this.placeholderIcon;
+    if (stack && wasEmpty && this.environment.createIcon) {
       this.swapIcon(stack);
     } else {
       this.icon.setStack(stack);
@@ -112,6 +159,9 @@ export class SlotWidget {
     const label = !stack || stack.count <= 1 ? '' : String(stack.count);
     this.countEl.textContent = label;
     this.countEl.style.display = label ? '' : 'none';
+    this.el.classList.toggle(cls('ghost'), this.ghost);
+    if (this.ghost) this.el.dataset.ghost = 'true';
+    else delete this.el.dataset.ghost;
     this.el.setAttribute('aria-label', stack ? `${stack.id} × ${stack.count}` : 'empty slot');
   }
 
