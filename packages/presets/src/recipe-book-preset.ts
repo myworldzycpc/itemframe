@@ -783,6 +783,22 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
     return (recipe) => baseFilter(recipe) && canCraft(recipe);
   }
 
+  /**
+   * The recipes a visible slot offers right now.
+   *
+   * This is the same predicate the model applies to decide what a grouped slot
+   * rotates through: with "only craftable" on, a group is narrowed to its craftable
+   * entries, and the count, the tooltip and the right-click popup all follow that
+   * narrowed list. A group that narrows to one entry behaves like a single recipe.
+   */
+  function visibleEntries(collection: RecipeCollection | null | undefined): readonly Recipe[] {
+    if (!collection) return [];
+    const filter = combinedFilter();
+    if (filter === null) return collection.entries;
+    const passing = collection.entries.filter((candidate) => filter(candidate));
+    return passing.length > 0 ? passing : collection.entries;
+  }
+
   const model = new RecipeBookModel({
     index: options.index,
     station,
@@ -1493,8 +1509,6 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
   const cellRecipes: (Recipe | null)[] = new Array(cellCount).fill(null);
   /** Collection behind each cell, for the aggregated tooltip count and cycling. */
   const cellCollections: (RecipeCollection | null)[] = new Array(cellCount).fill(null);
-  /** Output id → number of recipes producing it; repainted with the page. */
-  const variantCounts = new Map<string, number>();
 
   /**
    * The two extra tooltip lines for an item produced by several recipes.
@@ -1543,10 +1557,7 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
     const recipe = cellRecipes[index];
     const output = recipe?.outputs[0];
     if (!recipe || !output) return null;
-    const variants = Math.max(
-      cellCollections[index]?.entries.length ?? 1,
-      variantCounts.get(output.id) ?? 1,
-    );
+    const variants = Math.max(1, visibleEntries(cellCollections[index]).length);
     return {
       stack: {
         id: output.id,
@@ -1838,9 +1849,12 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
   function openAlternatives(recipe: Recipe, anchorLeft: number, anchorTop: number): void {
     const output = recipe.outputs[0];
     if (!output) return;
-    const variants = model.recipes
-      .filter((candidate) => candidate.outputs[0]?.id === output.id)
-      .slice();
+    // The popup lists every recipe in the slot's group — not just the recipes that
+    // produce the same item — narrowed by the active filter. A group that narrows to
+    // one entry is a single recipe and has no popup at all.
+    const collection =
+      model.collections.find((candidate) => candidate.entries.includes(recipe)) ?? null;
+    const variants = (collection ? visibleEntries(collection) : [recipe]).slice();
     if (variants.length <= 1) return;
 
     closeAlternatives();
@@ -1986,11 +2000,6 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
       // `data-page` lets a host (or a test) tell what the book is showing
       // without reaching into the model.
       root.dataset.page = String(model.page);
-      variantCounts.clear();
-      for (const candidate of model.recipes) {
-        const id = candidate.outputs[0]?.id;
-        if (id) variantCounts.set(id, (variantCounts.get(id) ?? 0) + 1);
-      }
 
       for (let index = 0; index < cells.length; index++) {
         const cell = cells[index];
@@ -2008,9 +2017,7 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
         }
         const output = recipe.outputs[0] ?? null;
         const craftable = canCraft(recipe);
-        const many =
-          (collection?.entries.length ?? 1) > 1 ||
-          (output ? (variantCounts.get(output.id) ?? 1) > 1 : false);
+        const many = visibleEntries(collection).length > 1;
         const sprite = spriteFor(craftable, many);
         if (sprite) {
           // The frame sprite is a custom property; the stylesheet decides how it

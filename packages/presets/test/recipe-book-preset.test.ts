@@ -117,6 +117,27 @@ function stickVariant(): Recipe {
   };
 }
 
+/**
+ * Two stick recipes that share a vanilla `group` (shaped first, shapeless second),
+ * so they aggregate into one rotating slot.
+ */
+function groupedSticks(): Recipe[] {
+  return [
+    {
+      id: 'mymod:stick_group_shaped',
+      station: 'minecraft:crafting_table',
+      kind: 'shaped',
+      ingredients: [{ options: ['#minecraft:planks'], count: 2 }],
+      outputs: [{ id: 'minecraft:stick', count: 4 }],
+      layout: [['P'], ['P']],
+      key: { P: { options: ['#minecraft:planks'], count: 1 } },
+      category: 'misc',
+      group: 'stick_group',
+    },
+    { ...stickVariant(), id: 'mymod:stick_group_shapeless', group: 'stick_group' },
+  ];
+}
+
 /** Build a preset with the shared test index unless the test needs another. */
 function create(overrides: Partial<Parameters<typeof createRecipeBookPreset>[0]> = {}): RecipeBookPreset {
   return createRecipeBookPreset({
@@ -647,8 +668,9 @@ test('tooltip copy resolves to English for en_us and Chinese for zh_cn', async (
 
   for (const expected of cases) {
     const preset = create({
-      index: createTestIndex([...fillerRecipes(), stickVariant()]),
+      index: createTestIndex(groupedSticks()),
       environment: testEnvironment(new Locale({ locale: expected.locale })),
+      now: () => 0,
     });
     await flush();
 
@@ -669,7 +691,7 @@ test('tooltip copy resolves to English for en_us and Chinese for zh_cn', async (
 
     // A multi-recipe cell appends the gray count line and the white vanilla hint
     // from the same locale: both keys fall back to the requested language.
-    const cell = find(preset.el, '[data-recipe="minecraft:stick"]');
+    const cell = find(preset.el, '[data-recipe="mymod:stick_group_shaped"]');
     cell.dispatchEvent({ type: 'pointerover', clientX: 10, clientY: 10 });
     assert.ok(tooltipElement()!.textContent!.includes(expected.count), `count: ${expected.locale}`);
     assert.ok(tooltipElement()!.textContent!.includes(expected.more), `more: ${expected.locale}`);
@@ -719,7 +741,7 @@ test('grouped recipes share one rotating slot', async () => {
 });
 
 test('a multi-recipe tooltip shows the gray count line above the white hint', async () => {
-  const preset = create({ index: createTestIndex([stickVariant()]) });
+  const preset = create({ index: createTestIndex(groupedSticks()), now: () => 0 });
   await flush();
 
   // A unique result shows only the item's own tooltip (the manager draws no
@@ -730,8 +752,8 @@ test('a multi-recipe tooltip shows the gray count line above the white hint', as
   assert.deepEqual(tooltipLines(), [], 'no extra lines for a single-recipe item');
   unique.dispatchEvent({ type: 'pointerout' });
 
-  // `minecraft:stick` has two recipes: count line first, then the hint.
-  const cell = find(preset.el, '[data-recipe="minecraft:stick"]');
+  // The grouped sticks share one slot: count line first, then the hint.
+  const cell = find(preset.el, '[data-recipe="mymod:stick_group_shaped"]');
   cell.dispatchEvent({ type: 'pointerover', clientX: 10, clientY: 10 });
   const lines = tooltipLines();
   const texts = lines.map((line) => line.textContent);
@@ -747,7 +769,7 @@ test('a multi-recipe tooltip shows the gray count line above the white hint', as
   // when the item has several recipes.
   cell.dispatchEvent({ type: 'contextmenu' });
   const options = findAll(preset.el, `.${BLOCK}__alternatives-option`);
-  assert.ok(options.length > 1, 'the popup offers both stick recipes');
+  assert.ok(options.length > 1, 'the popup offers every recipe in the group');
   options[0].dispatchEvent({ type: 'pointerover', clientX: 10, clientY: 10 });
   const overlayText = tooltipElement()!.textContent!;
   assert.ok(overlayText.includes('2 recipes'), 'the alternatives cell names the count');
@@ -889,12 +911,13 @@ test('uncraftable recipes are ghosted but still attempt placement', async () => 
 test('right-click shows each alternative as a 3×3 crafting-grid preview', async () => {
   const filled: string[] = [];
   const preset = create({
-    index: createTestIndex([stickVariant()]),
+    index: createTestIndex(groupedSticks()),
+    now: () => 0,
     onFill: (recipe) => filled.push(recipe.id),
   });
   await flush();
 
-  const cell = find(preset.el, '[data-recipe="minecraft:stick"]');
+  const cell = find(preset.el, '[data-recipe="mymod:stick_group_shaped"]');
   cell.dispatchEvent({ type: 'contextmenu' });
 
   const overlay = find(preset.el, '[data-overlay="alternatives"]');
@@ -907,7 +930,7 @@ test('right-click shows each alternative as a 3×3 crafting-grid preview', async
   assert.equal(property(overlay, '--if-h'), '33px', 'one row: 25 + 8px padding');
 
   const options = findAll(preset.el, `.${BLOCK}__alternatives-option`);
-  assert.equal(options.length, 2, 'both stick recipes are offered');
+  assert.equal(options.length, 2, 'both group recipes are offered');
   // `.recipe-overlay-button` geometry: native 24×24, 25px pitch, 1px first row.
   assert.equal(property(options[0], '--if-w'), '24px');
   assert.equal(property(options[0], '--if-h'), '24px');
@@ -1165,5 +1188,29 @@ test('dispose detaches the element, disposes icons and seals the model', async (
   assert.equal(preset.el.parentNode, null);
   assert.throws(() => preset.model.setQuery('anything'), /disposed/);
   // Idempotent: a second dispose must not throw.
+  preset.dispose();
+});
+
+test('a group filtered to one craftable recipe behaves like a single recipe', async () => {
+  // "Only craftable" narrows a group to the entries the player can make; when just
+  // one survives, the slot reads as a normal single-recipe slot (no count lines and
+  // no right-click popup).
+  const preset = create({
+    index: createTestIndex(groupedSticks()),
+    now: () => 0,
+    canCraft: (recipe) => recipe.id === 'mymod:stick_group_shapeless',
+  });
+  await flush();
+
+  const cell = find(preset.el, '[data-recipe="mymod:stick_group_shapeless"]');
+  assert.equal(cell.dataset.many, 'false', 'one surviving entry is not "many"');
+  cell.dispatchEvent({ type: 'pointerover', clientX: 10, clientY: 10 });
+  assert.deepEqual(tooltipLines(), [], 'no count/hint lines for a one-entry group');
+  cell.dispatchEvent({ type: 'pointerout' });
+
+  cell.dispatchEvent({ type: 'contextmenu' });
+  const overlay = preset.el.querySelector('[data-overlay="alternatives"]') as unknown as FakeElement | null;
+  assert.ok(overlay);
+  assert.equal(overlay.hidden, true, 'the popup stays closed for a single recipe');
   preset.dispose();
 });
