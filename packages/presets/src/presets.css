@@ -235,7 +235,7 @@
    */
   .if-preset-creative .if-preset-creative__only-toggle {
     position: absolute;
-    left: 116px;
+    left: 96px;
     top: 5px;
     z-index: 6;
     display: flex;
@@ -538,7 +538,6 @@
     -webkit-user-select: none;
     color: #ffffff;
     font: 9px/9px Minecraft, Unifont, monospace;
-    background-color: #3f3f3f;
   }
 
   /*
@@ -759,22 +758,6 @@
   /* 26.4 has no slot*_highlighted sprite; hover is the legacy brightness treatment. */
   .if-preset-recipe-book__recipe:hover {
     filter: brightness(1.12);
-  }
-
-  /*
-   * Uncraftable recipes stay visible when the craftable toggle is off, but the
-   * player cannot make them: the cell reads as a dimmed "ghost" (the original
-   * site's `.recipe-button.uncraftable` slot). The class is the only state, so
-   * the look is static CSS �?no per-render overlay element is created.
-   */
-  .if-preset-recipe-book__recipe-uncraftable {
-    opacity: 0.55;
-    filter: grayscale(0.6) brightness(0.75);
-  }
-
-  /* Keep the ghost legible on hover instead of letting the brightness rule win. */
-  .if-preset-recipe-book__recipe-uncraftable:hover {
-    filter: grayscale(0.6) brightness(0.9);
   }
 
   .if-preset-recipe-book__recipe-icon {

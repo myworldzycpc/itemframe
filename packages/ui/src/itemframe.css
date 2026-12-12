@@ -229,15 +229,12 @@
    * previewed item is washed red (like the original page's ".slot .ghost"). The
    * overlay never intercepts pointer events, so the slot stays clickable.
    */
-  .if-slot.if-ghost::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background:
-      rgba(255, 255, 255, 0.19),
-      rgba(255, 0, 0, 0.19);
-    pointer-events: none;
-    z-index: 3;
+  .if-slot.if-ghost {
+    background: rgba(255, 0, 0, 0.19);
+  }
+
+  .if-slot.if-ghost .if-icon{
+    opacity: 0.5;
   }
 
   .if-tooltip {

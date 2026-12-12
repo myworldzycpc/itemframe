@@ -428,6 +428,8 @@ export interface CreativeInventoryPresetOptions {
   readonly mode?: 'unlocked' | 'all';
   /** Predicate for `mode: 'unlocked'`. Defaults to "everything is unlocked". */
   readonly isUnlocked?: (id: string) => boolean;
+  /** Predicate for `mode: 'unlocked'`. Defaults to "everything is obtainable". */
+  readonly isObtainable?: (id: string) => boolean;
   /**
    * Enables the "只显示已有物品" (show only unlocked) filter of the original page.
    *
