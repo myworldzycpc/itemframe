@@ -477,6 +477,33 @@ describe('tab strip', () => {
     assert.match(styleVar(inventory, '--if-texture'), /tab_bottom_unselected_7/);
   });
 
+  it('treats an op tab as the admin catalogue', (t) => {
+    // The canonical creative-tab format reserves `op` for the operator items: they
+    // are the admin tab's catalogue and must not appear in the player tabs.
+    const preset = create(
+      makeOptions({
+        tabs: [
+          { id: 'building_blocks', title: 'Building', items: ['minecraft:stone'] },
+          { id: 'op', title: 'itemGroup.op', items: ['minecraft:barrier', 'minecraft:command_block'] },
+        ],
+      }),
+    );
+    t.after(() => preset.dispose());
+
+    // The player model has one tab; the op tab is not one of them.
+    assert.equal(preset.model.tabs.length, 1);
+    assert.equal(preset.model.tabs[0]?.id, 'building_blocks');
+    // The admin persistent tab is laid out because op items exist.
+    const admin = tabButton(preset, 'admin');
+    assert.ok(admin, 'the admin tab is shown when the pack lists op items');
+    assert.equal(admin.dataset.visible, 'true');
+
+    // Selecting it shows the op catalogue, not an empty grid.
+    (admin as unknown as { dispatchEvent(event: unknown): void }).dispatchEvent({ type: 'click' });
+    assert.equal(gridSlot(preset, 0).dataset.item, 'minecraft:barrier');
+    assert.equal(gridSlot(preset, 1).dataset.item, 'minecraft:command_block');
+  });
+
   it('renders exactly the persistent tabs the page asks for', (t) => {
     // The real page passes this list explicitly; it is also the default set.
     const preset = create(

@@ -1498,7 +1498,12 @@ export function createCreativeInventoryPreset(
       case 'search':
         return ensureSearchModel().filteredItems;
       case 'admin':
-        return [];
+      // The reserved op catalogue paints here instead of an empty grid.
+      return adminPool().map((item) =>
+        typeof item === 'string'
+          ? { id: item.includes(':') ? item : `minecraft:${item}`, count: 1 }
+          : { ...item },
+      );
       default:
         return null;
     }
