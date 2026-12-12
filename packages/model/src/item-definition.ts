@@ -14,6 +14,8 @@
  */
 
 import { getCustomModelData, getDamage, getMaxDamage, idPath, type ItemStack } from '@itemframe/core';
+
+import type { RawTransformation } from './transform.ts';
 import { parseTintSource, type TintSource } from './tint.ts';
 
 /** One node of an item model definition graph. */
@@ -25,6 +27,11 @@ export interface RawModelDefinitionNode {
   readonly tints?: readonly unknown[];
   /** Children of `minecraft:composite`. */
   readonly models?: readonly RawModelDefinitionNode[];
+  /**
+   * Model-space transform attached to this node (`minecraft:model` and
+   * `minecraft:composite` children). See `transform.ts`.
+   */
+  readonly transformation?: RawTransformation;
   /** Property driving `range_dispatch` / `select` / `condition`. */
   readonly property?: string;
   readonly scale?: number;
@@ -49,6 +56,8 @@ export interface RawItemDefinition {
 export interface ItemModelChoice {
   readonly modelId: string;
   readonly tints: readonly TintSource[];
+  /** Transform to apply to this choice's model before display (see `transform.ts`). */
+  readonly transformation?: RawTransformation;
 }
 
 /** Context needed to evaluate a definition. */
@@ -87,7 +96,13 @@ export function evaluateModelDefinition(
     case 'model': {
       if (!node.model) return [];
       const tints = Array.isArray(node.tints) ? node.tints.map(parseTintSource) : [];
-      return [{ modelId: normalizeModelId(node.model), tints }];
+      return [
+        {
+          modelId: normalizeModelId(node.model),
+          tints,
+          ...(node.transformation ? { transformation: node.transformation } : {}),
+        },
+      ];
     }
 
     case 'special': {
@@ -100,6 +115,9 @@ export function evaluateModelDefinition(
       // lists the main pack's models and filters overlay-only ids out.
       const stack = context.stack;
       if (!stack) return [];
+      // The node's `transformation` is authored against vanilla's entity-model
+      // space, but the overlay model replaces that entity entirely and is already
+      // authored in item space, so it must not be applied again here.
       return [{ modelId: normalizeModelId(`item/${idPath(stack.id)}`), tints: [] }];
     }
 

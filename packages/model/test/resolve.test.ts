@@ -193,3 +193,46 @@ describe('custom namespaces', () => {
     assert.equal(ir!.quads.length, 6);
   });
 });
+
+describe('composite transformations', () => {
+  it('offsets the translated half instead of drawing both at the origin', async () => {
+    // The bed item's shape: a composite of two block models, the foot translated one
+    // block along +Z. Without the transformation both halves overlap.
+    const half = {
+      textures: { all: 'minecraft:block/stone' },
+      elements: [
+        {
+          from: [0, 0, 0],
+          to: [16, 1, 1],
+          faces: { up: { texture: '#all' } },
+        },
+      ],
+    };
+    const reader = await readerOf([
+      {
+        'assets/minecraft/items/widget.json': json({
+          model: {
+            type: 'minecraft:composite',
+            models: [
+              { type: 'minecraft:model', model: 'minecraft:block/widget_head' },
+              {
+                type: 'minecraft:model',
+                model: 'minecraft:block/widget_foot',
+                transformation: { translation: [0, 0, 1] },
+              },
+            ],
+          },
+        }),
+        'assets/minecraft/models/block/widget_head.json': json(half),
+        'assets/minecraft/models/block/widget_foot.json': json(half),
+      },
+    ]);
+    const resolver = new ModelResolver({ reader });
+    const ir = await resolver.bakeItem({ id: 'minecraft:widget', count: 1 });
+    assert.ok(ir);
+    assert.equal(ir.kind, 'model');
+    const zs = new Set(ir.quads.flatMap((quad) => quad.positions.map((position) => position[2])));
+    assert.deepEqual([...zs].sort((a, b) => a - b), [0, 1, 16, 17]);
+    assert.equal(ir.bounds?.max[2], 17, 'the foot half sits one block further along Z');
+  });
+});

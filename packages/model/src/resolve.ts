@@ -34,6 +34,7 @@ import {
   type RawItemDefinition,
 } from './item-definition.ts';
 import { LEGACY_ITEM_TINTS, type TintSource } from './tint.ts';
+import { parseTransformation } from './transform.ts';
 import type { ModelIR, RawModel, ResolvedModel } from './types.ts';
 
 /** Diagnostic emitted while resolving models. */
@@ -74,6 +75,14 @@ export interface ItemResolution {
   /** Concrete model ids, in draw order. */
   readonly choices: readonly ItemModelChoice[];
   readonly models: readonly ResolvedModel[];
+  /**
+   * Choices paired with the model each resolved to.
+   *
+   * `models` skips undrawable choices, so it is not index-aligned with `choices`;
+   * baking needs the pairing to carry each choice's `transformation` (the bed's
+   * composite translates its foot half one block).
+   */
+  readonly parts: readonly { readonly choice: ItemModelChoice; readonly model: ResolvedModel }[];
   /** Tint list for `tintindex` lookups. */
   readonly tints: readonly TintSource[];
   readonly definition: RawItemDefinition | null;
@@ -313,12 +322,13 @@ export class ModelResolver {
     if (definition && definition.model) {
       const choices = evaluateModelDefinition(definition.model, { stack });
       if (choices.length > 0) {
-        const models = await this.loadChoices(choices);
+        const { models, parts } = await this.loadChoices(choices);
         if (models.length > 0) {
           return {
             itemId: id,
             choices,
             models,
+            parts,
             tints: choices[0].tints,
             definition,
             fallback: false,
@@ -341,6 +351,12 @@ export class ModelResolver {
               itemId: id,
               choices: [{ modelId: chosenId, tints: legacyTintsFor(id) }],
               models: [overridden.model],
+              parts: [
+                {
+                  choice: { modelId: chosenId, tints: legacyTintsFor(id) },
+                  model: overridden.model,
+                },
+              ],
               tints: legacyTintsFor(id),
               definition,
               fallback: false,
@@ -352,6 +368,7 @@ export class ModelResolver {
         itemId: id,
         choices: [{ modelId: chosenId, tints: legacyTintsFor(id) }],
         models: [legacy.model],
+        parts: [{ choice: { modelId: chosenId, tints: legacyTintsFor(id) }, model: legacy.model }],
         tints: legacyTintsFor(id),
         definition,
         fallback: false,
@@ -367,6 +384,9 @@ export class ModelResolver {
           itemId: id,
           choices: [{ modelId: resolved.model.id, tints: legacyTintsFor(id) }],
           models: [resolved.model],
+          parts: [
+            { choice: { modelId: resolved.model.id, tints: legacyTintsFor(id) }, model: resolved.model },
+          ],
           tints: legacyTintsFor(id),
           definition,
           fallback: false,
@@ -382,6 +402,9 @@ export class ModelResolver {
           itemId: id,
           choices: [{ modelId: resolved.model.id, tints: legacyTintsFor(id) }],
           models: [resolved.model],
+          parts: [
+            { choice: { modelId: resolved.model.id, tints: legacyTintsFor(id) }, model: resolved.model },
+          ],
           tints: legacyTintsFor(id),
           definition,
           fallback: false,
@@ -396,6 +419,12 @@ export class ModelResolver {
         itemId: id,
         choices: [{ modelId: `itemframe:generated/${path}`, tints: legacyTintsFor(id) }],
         models: [generatedSpriteModel(id, sprite)],
+        parts: [
+          {
+            choice: { modelId: `itemframe:generated/${path}`, tints: legacyTintsFor(id) },
+            model: generatedSpriteModel(id, sprite),
+          },
+        ],
         tints: legacyTintsFor(id),
         definition,
         fallback: true,
@@ -406,13 +435,22 @@ export class ModelResolver {
     return null;
   }
 
-  private async loadChoices(choices: readonly ItemModelChoice[]): Promise<ResolvedModel[]> {
+  private async loadChoices(
+    choices: readonly ItemModelChoice[],
+  ): Promise<{
+    readonly models: ResolvedModel[];
+    readonly parts: { choice: ItemModelChoice; model: ResolvedModel }[];
+  }> {
     const models: ResolvedModel[] = [];
+    const parts: { choice: ItemModelChoice; model: ResolvedModel }[] = [];
     for (const choice of choices) {
       const resolved = await this.resolveDrawable(choice.modelId);
-      if (resolved) models.push(resolved.model);
+      if (resolved) {
+        models.push(resolved.model);
+        parts.push({ choice, model: resolved.model });
+      }
     }
-    return models;
+    return { models, parts };
   }
 
   /**
@@ -455,7 +493,13 @@ export class ModelResolver {
     const resolution = await this.resolveItem(stack);
     if (!resolution) return null;
     const bakeOptions = this.bakeOptions(options);
-    const irs = resolution.models.map((model) => bakeModel(model, bakeOptions));
+    // Bake per choice so a definition's `transformation` travels with its model: a
+    // composite's parts each carry their own placement (the bed's foot half is
+    // translated one block).
+    const irs: ModelIR[] = resolution.parts.map((part) => {
+      const transformation = parseTransformation(part.choice.transformation);
+      return bakeModel(part.model, transformation ? { ...bakeOptions, transformation } : bakeOptions);
+    });
     if (irs.length === 0) return null;
     if (irs.length === 1) return irs[0];
 

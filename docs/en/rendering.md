@@ -71,6 +71,21 @@ normal's z component (`0.4 + 0.6 * clamp(z, 0, 1)`), so a face that turns toward
 the viewer brightens. The painter sort is ascending `depth` (far first), ties broken
 by element index, so repeated calls deep-equal and snapshot tests are stable.
 
+Item-model `transformation` fields are applied at bake time, before display and
+camera: a modern item definition may attach one to any `minecraft:model` node (and
+therefore to a `composite` child). The bed item is the motivating case — its head and
+foot halves are two block models and the foot carries `translation: [0, 0, 1]`;
+ignoring it draws both halves on top of one another. Both spellings from the wiki are
+parsed: a 16-float row-major matrix (its translation row has no effect and the 16th
+value divides the first twelve), or the decomposed form
+`T · R_left · S · R_right` with quaternion / axis-angle rotations; a non-unit
+quaternion scales the model by `|q|²`. Decomposed translations are authored in
+blocks, so they are multiplied by 16 to reach model units. Normals go through the
+cofactor matrix so mirrored transformations keep their faces culled correctly. The
+`transformation` of a `minecraft:special` node is deliberately left alone: it is
+written against vanilla's entity-model space, while the entity-model overlay replaces
+that entity with a model already authored in item space.
+
 Per-colour banner faces are aliased during projection: the entity-model overlay
 references `entity/banner/<colour>`, but vanilla ships one white
 `entity/banner/banner_base` sheet that is tinted with the dye colour. The draw-list entry

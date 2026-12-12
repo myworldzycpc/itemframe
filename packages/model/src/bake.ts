@@ -18,6 +18,12 @@
 
 import { boundsOf, type Vec2, type Vec3 } from '@itemframe/core';
 import {
+  isIdentityTransform,
+  transformNormal,
+  transformPoint,
+  type ItemModelTransform,
+} from './transform.ts';
+import {
   FACES,
   FACE_NORMALS,
   FACE_SHADE,
@@ -197,6 +203,14 @@ export interface BakeOptions {
   readonly onMissingTexture?: (reference: string, modelId: string) => void;
   /** Mark textures as animated so renderers can schedule updates up front. */
   readonly isAnimated?: (textureId: string) => boolean;
+  /**
+   * Model-space transform from the item model definition (`transformation`).
+   *
+   * Applied to every baked vertex and normal after element rotation — the bed item
+   * is a `composite` whose foot half is translated one block, so without this the
+   * two halves overlap.
+   */
+  readonly transformation?: ItemModelTransform | null;
 }
 
 /**
@@ -230,6 +244,8 @@ export function bakeModel(model: ResolvedModel, options: BakeOptions = {}): Mode
     };
   }
 
+  const transform = options.transformation ?? null;
+  const applyTransform = !isIdentityTransform(transform);
   const quads: Quad[] = [];
   const points: Vec3[] = [];
 
@@ -250,8 +266,12 @@ export function bakeModel(model: ResolvedModel, options: BakeOptions = {}): Mode
       }
 
       const corners = FACE_CORNERS[face](x0, y0, z0, x1, y1, z1);
-      const screenOrder = corners.map((corner) => rotatePoint(corner, rotation));
-      const normal = rotateNormal(FACE_NORMALS[face], rotation);
+      let screenOrder = corners.map((corner) => rotatePoint(corner, rotation));
+      let normal = rotateNormal(FACE_NORMALS[face], rotation);
+      if (applyTransform && transform) {
+        screenOrder = screenOrder.map((point) => transformPoint(transform, point));
+        normal = transformNormal(transform, normal);
+      }
       const uvs = faceUVs(definition, face, element.from, element.to);
 
       for (const point of screenOrder) points.push(point);

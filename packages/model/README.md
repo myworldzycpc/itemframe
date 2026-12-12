@@ -110,6 +110,7 @@ including `display_context`, through `ItemModelContext.properties`.
 | `resolveDisplay`, `displayMatrix` | apply vanilla's per-context transforms |
 | `resolveTint`, `parseTintSource` | resolve tint colours from components and biome |
 | `evaluateModelDefinition`, `evaluateOverrides` | choose a model for a stack |
+| `parseTransformation`, `ItemModelTransform` | parse an item-model `transformation` (matrix or decomposed) |
 | `blockstateModels` | pick a representative model for a blockstate |
 | `FACE_NORMALS`, `FACE_SHADE`, `FACES` | the geometry constants both backends share |
 
