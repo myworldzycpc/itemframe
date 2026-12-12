@@ -1214,3 +1214,34 @@ test('a group filtered to one craftable recipe behaves like a single recipe', as
   assert.equal(overlay.hidden, true, 'the popup stays closed for a single recipe');
   preset.dispose();
 });
+
+test('marks uncraftable popup options with the disabled frame', async () => {
+  // Turn the craftable filter off so the group keeps both entries, then make only
+  // the shaped one craftable: the popup still lists both, but the frames differ.
+  const preset = create({
+    index: createTestIndex(groupedSticks()),
+    now: () => 0,
+    canCraft: (recipe) => recipe.id === 'mymod:stick_group_shaped',
+  });
+  await flush();
+  preset.setCraftableOnly(false);
+  await flush();
+
+  const cell = find(preset.el, '[data-recipe="mymod:stick_group_shaped"]');
+  cell.dispatchEvent({ type: 'contextmenu' });
+
+  const options = findAll(preset.el, `.${BLOCK}__alternatives-option`);
+  assert.equal(options.length, 2, 'the popup lists the whole group');
+  const byId = new Map(options.map((option) => [option.dataset.recipe, option]));
+  const craftable = byId.get('mymod:stick_group_shaped')!;
+  const uncraftable = byId.get('mymod:stick_group_shapeless')!;
+
+  assert.equal(craftable.dataset.craftable, 'true');
+  assert.ok(usesSprite(property(craftable, '--if-texture'), 'crafting_overlay'));
+  assert.equal(uncraftable.dataset.craftable, 'false');
+  assert.ok(
+    usesSprite(property(uncraftable, '--if-texture'), 'crafting_overlay_disabled'),
+    'an uncraftable option uses the greyed-out overlay sprite',
+  );
+  preset.dispose();
+});

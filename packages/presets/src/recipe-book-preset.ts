@@ -249,6 +249,7 @@ const SPRITES = {
     'minecraft:gui/sprites/recipe_book/furnace_filter_disabled_highlighted',
   /** Recipe-alternatives button backgrounds, one per recipe family. */
   craftingOverlay: 'minecraft:gui/sprites/recipe_book/crafting_overlay',
+  craftingOverlayDisabled: 'minecraft:gui/sprites/recipe_book/crafting_overlay_disabled',
   furnaceOverlay: 'minecraft:gui/sprites/recipe_book/furnace_overlay',
   overlayRecipe: 'minecraft:gui/sprites/recipe_book/overlay_recipe',
   /** 26.4 name first, legacy name second (older packs only had the latter). */
@@ -1742,6 +1743,7 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
 
   let overlayRecipeUrl: string | null = null;
   let craftingOverlayUrl: string | null = null;
+  let craftingOverlayDisabledUrl: string | null = null;
   let furnaceOverlayUrl: string | null = null;
   const overlayIcons: IconHandle[] = [];
   /** Tooltip registrations for the open options; lives exactly as long as the popup. */
@@ -1897,7 +1899,15 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
       setPx(option, '--if-h', LAYOUT.overlay.buttonSize);
       const title = recipeTitle(variant, environment);
       option.setAttribute('aria-label', title);
-      const url = isCookingRecipe(variant) ? furnaceOverlayUrl : craftingOverlayUrl;
+      // The popup shows every recipe in the group, craftable or not: mark the state
+      // and draw the greyed-out frame so the two are distinguishable at a glance.
+      const craftable = canCraft(variant);
+      option.dataset.craftable = String(craftable);
+      const url = isCookingRecipe(variant)
+        ? furnaceOverlayUrl
+        : craftable
+          ? craftingOverlayUrl
+          : (craftingOverlayDisabledUrl ?? craftingOverlayUrl);
       if (url) {
         setVar(option, '--if-texture', `url("${url}")`);
         option.dataset.fallback = 'sprite';
@@ -2219,6 +2229,9 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
     }),
     imageUrl(SPRITES.craftingOverlay).then((url) => {
       craftingOverlayUrl = url;
+    }),
+    imageUrl(SPRITES.craftingOverlayDisabled).then((url) => {
+      craftingOverlayDisabledUrl = url;
     }),
     imageUrl(SPRITES.furnaceOverlay).then((url) => {
       furnaceOverlayUrl = url;
