@@ -7,7 +7,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { describe, test } from 'node:test';
 
 import { InventoryState, playerInventoryWithHotbar } from '@itemframe/inventory';
 import type { Recipe } from '@itemframe/recipes';
@@ -322,4 +322,74 @@ test('constructor validates its inputs and dispose seals the model', () => {
   const book = new RecipeBookModel({ index: createTestIndex() });
   book.dispose();
   assert.throws(() => book.setQuery('x'), /disposed/);
+});
+
+describe('recipe collections (grouped rotation)', () => {
+  // A private station keeps the fixture isolated from the shared test index's own
+  // crafting-table recipes.
+  const station = 'mymod:boat_station';
+  const boat = (wood: string, group = 'boat'): Recipe => ({
+    id: `minecraft:${wood}_boat`,
+    station,
+    kind: 'shaped',
+    ingredients: [
+      { options: ['#minecraft:planks'], count: 5 },
+    ],
+    outputs: [{ id: `minecraft:${wood}_boat`, count: 1 }],
+    group,
+  });
+
+  test('aggregates recipes that share a group and a category', () => {
+    const index = createTestIndex([boat('oak'), boat('birch'), boat('spruce', 'other')]);
+    const book = new RecipeBookModel({ index, station });
+    // One slot for the boat group (2 entries) plus one for the different group.
+    assert.equal(book.collections.length, 2);
+    assert.deepEqual(
+      book.collections.map((collection) => [collection.group, collection.entries.length]),
+      [['boat', 2], ['other', 1]],
+    );
+  });
+
+  test('rotates the displayed recipe with the clock', () => {
+    let time = 0;
+    const index = createTestIndex([boat('oak'), boat('birch')]);
+    const book = new RecipeBookModel({
+      index,
+      station,
+      now: () => time,
+      cycleMs: 1500,
+    });
+    const group = book.collections[0]!;
+    assert.equal(book.displayedRecipe(group)?.id, 'minecraft:oak_boat');
+    time = 1500;
+    assert.equal(book.displayedRecipe(group)?.id, 'minecraft:birch_boat');
+    time = 3000;
+    assert.equal(book.displayedRecipe(group)?.id, 'minecraft:oak_boat');
+  });
+
+  test('cycles only filter-passing entries and hides empty collections', () => {
+    let time = 0;
+    const index = createTestIndex([boat('oak'), boat('birch')]);
+    const book = new RecipeBookModel({
+      index,
+      station,
+      now: () => time,
+      filter: (recipe) => recipe.id === 'minecraft:birch_boat',
+    });
+    const group = book.collections[0]!;
+    for (const step of [0, 1500, 3000]) {
+      time = step;
+      assert.equal(book.displayedRecipe(group)?.id, 'minecraft:birch_boat');
+    }
+    assert.equal(book.visibleCollections.length, 1);
+  });
+
+  test('never merges the same group across categories', () => {
+    const index = createTestIndex([
+      { ...boat('oak'), category: 'misc' },
+      { ...boat('birch', 'boat'), category: 'building' },
+    ]);
+    const book = new RecipeBookModel({ index, station });
+    assert.equal(book.collections.length, 2);
+  });
 });

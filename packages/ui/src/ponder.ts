@@ -92,6 +92,8 @@ export interface PonderPromptOptions {
   readonly keyLabel?: string;
   /** Hold duration in milliseconds. Defaults to 1000. */
   readonly holdMs?: number;
+  /** How long a released bar takes to decay to zero. Defaults to 2000. */
+  readonly decayMs?: number;
   /** Segments drawn in the bar. Defaults to 40. */
   readonly segments?: number;
   readonly locale?: Locale;
@@ -107,11 +109,19 @@ export interface PonderPromptOptions {
  * the tooltip can draw the bar without this module knowing about the DOM around it.
  */
 export class PonderPrompt implements Disposable {
-  /** Progress events, forwarded from the hold: `{ itemId, value, segments }`. */
+  /**
+   * Progress events, forwarded from the hold: `{ itemId, value, segments }`.
+   *
+   * They keep coming after the key is released while the bar decays, so the tooltip
+   * can show the shrinking bar; `drained` fires once it reaches zero (the moment the
+   * host may restore the "hold to ponder" line).
+   */
   readonly events = new Emitter<{
     readonly progress: { readonly itemId: string; readonly value: number; readonly segments: readonly HoldPonderSegment[] };
     readonly start: { readonly itemId: string };
     readonly cancel: { readonly itemId: string };
+    readonly drained: { readonly itemId: string };
+    readonly reset: { readonly itemId: string };
   }>();
 
   /** Registry this prompt speaks for; bind its `complete` event to react. */
@@ -131,26 +141,41 @@ export class PonderPrompt implements Disposable {
     const target = doc?.createElement('div') ?? fallbackElement();
     this.hold = new HoldPonder(target, {
       holdMs: options.holdMs ?? 1000,
+      ...(options.decayMs !== undefined ? { decayMs: options.decayMs } : {}),
       // Accelerating fill: the original site eased the hold quadratically, so the bar
-      // crawls at first and rushes at the end.
+      // crawls at first and rushes at the end. Release decays the shown value
+      // linearly, and resuming continues from there.
       curve: (raw) => raw * raw,
+      invert: (progress) => Math.sqrt(progress),
       ...(options.document ? { document: options.document } : {}),
       segments: options.segments ?? 40,
       onProgress: (value, segments) => {
         const current = this.current;
-        if (!current || !this.holding) return;
-        this.events.emit('progress', { itemId: current.itemId, value, segments });
+        if (!current) return;
+        if (this.holding || value > 0) {
+          this.events.emit('progress', { itemId: current.itemId, value, segments });
+          return;
+        }
+        // The bar finished draining: this is when the prompt line may come back.
+        this.current = null;
+        this.events.emit('progress', { itemId: current.itemId, value: 0, segments });
+        this.events.emit('drained', { itemId: current.itemId });
       },
     });
     this.subscriptions.push(
       this.hold.events.on('complete', () => {
         const current = this.current;
         this.holding = false;
+        this.current = null;
         if (!current) return;
         this.registry.events.emit('complete', {
           itemId: current.itemId,
           ...(current.slotId !== undefined ? { slotId: current.slotId } : {}),
         });
+      }),
+      this.hold.events.on('reset', () => {
+        this.holding = false;
+        this.current = null;
       }),
     );
   }
@@ -169,6 +194,7 @@ export class PonderPrompt implements Disposable {
   /** Begin holding for the hovered item. Returns false when there is nothing to ponder. */
   start(itemId: string, slotId?: string): boolean {
     if (this.holding || !this.registry.has(itemId)) return false;
+    if (this.current && this.current.itemId !== itemId) this.hold.reset();
     this.current = { itemId, ...(slotId !== undefined ? { slotId } : {}) };
     this.holding = true;
     this.hold.begin();
@@ -176,13 +202,22 @@ export class PonderPrompt implements Disposable {
     return true;
   }
 
-  /** Release the hold (cancel or complete are decided by the hold's own progress). */
+  /** Release the hold; the bar keeps decaying and `drained` fires at zero. */
   stop(): void {
     if (!this.holding) return;
     this.holding = false;
     this.hold.release();
     const current = this.current;
     if (current) this.events.emit('cancel', { itemId: current.itemId });
+  }
+
+  /** Drop the bar immediately (the tooltip moved to another item). */
+  reset(): void {
+    if (!this.current && !this.holding) return;
+    const current = this.current;
+    this.holding = false;
+    this.hold.reset();
+    if (current) this.events.emit('reset', { itemId: current.itemId });
   }
 
   dispose(): void {

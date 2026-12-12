@@ -390,8 +390,11 @@ With a `ponder` prompt attached, the binding owns the key state and the
    and written into `--if-ponder-accent` every frame.
 4. Completing only emits `registry.events.emit('complete', { itemId, slotId? })`;
    the binding clears the bar and prompt line, and the host decides what happens
-   (open a link, a dialog, nothing). Releasing early cancels and restores the
-   prompt line; leaving the view cancels the hold, and Escape hides the tooltip.
+   (open a link, a dialog, nothing). Releasing early does **not** restore the
+   prompt line immediately: the bar keeps decaying in place (linearly), forwarding
+   progress events, and `drained` fires when it reaches zero — that is when the
+   "hold to ponder" line comes back. Hovering another slot or leaving the view
+   resets the bar immediately; Escape hides the tooltip.
 
 ## Floating layers
 

@@ -86,6 +86,7 @@ export {
 // Recipe book -----------------------------------------------------------------
 export {
   RecipeBookModel,
+  type RecipeCollection,
   categoryOfRecipe,
   categoryTitle,
   inferRecipeGrid,

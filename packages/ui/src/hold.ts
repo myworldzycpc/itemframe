@@ -30,6 +30,8 @@ export type HoldPonderEventMap = {
   readonly progress: { readonly value: number; readonly segments: readonly HoldPonderSegment[] };
   /** The bar filled: the host should open the explanation. */
   readonly complete: Record<string, never>;
+  /** The fill was dropped without completing (a different item took over). */
+  readonly reset: Record<string, never>;
   /** The pointer left (or the button came up) before the bar filled. */
   readonly interrupt: { readonly value: number };
 };
@@ -52,6 +54,8 @@ export interface HoldPonderOptions {
    * raw value, so the hold duration does not change.
    */
   readonly curve?: (raw: number) => number;
+  /** Inverse of {@link curve}, used to resume a decayed bar from its progress. */
+  readonly invert?: (progress: number) => number;
   /** Document used for frame callbacks; defaults to the global one. */
   readonly document?: Document;
 }
@@ -73,9 +77,13 @@ export class HoldPonder implements Disposable {
   private readonly segmentCount: number;
   private readonly onProgress?: (value: number, segments: readonly HoldPonderSegment[]) => void;
   private readonly curve: (raw: number) => number;
+  private readonly invert: (progress: number) => number;
   private readonly target: HTMLElement;
 
-  private value = 0;
+  /** Milliseconds the button has been down for the current hold. */
+  private holdElapsed = 0;
+  /** Reported fill, 0..1. Decays linearly on screen after release. */
+  private progressValue = 0;
   private holding = false;
   private completed = false;
   private frame: number | null = null;
@@ -91,6 +99,7 @@ export class HoldPonder implements Disposable {
     this.segmentCount = Math.max(1, Math.floor(options.segments ?? 40));
     this.onProgress = options.onProgress;
     this.curve = options.curve ?? ((raw) => raw);
+    this.invert = options.invert ?? ((progress) => progress);
 
     const onDown = (event: PointerEvent) => {
       if (event.button !== 0) return;
@@ -113,7 +122,7 @@ export class HoldPonder implements Disposable {
 
   /** Current reported fill, 0..1 (after {@link HoldPonderOptions.curve}). */
   get progress(): number {
-    return clamp01(this.curve(this.value));
+    return this.progressValue;
   }
 
   /** Segment layout for the current fill. */
@@ -126,9 +135,22 @@ export class HoldPonder implements Disposable {
     if (this.disposed || this.holding) return;
     this.holding = true;
     this.completed = false;
+    // Resuming a decayed bar continues from where it is instead of restarting.
+    this.holdElapsed = this.invert(this.progressValue) * this.holdMs;
     this.lastTime = now(this.doc);
     this.events.emit('start', { segments: this.segmentCount });
     this.tick();
+  }
+
+  /** Drop the fill immediately (a different item took over the tooltip). */
+  reset(): void {
+    if (this.disposed) return;
+    this.holding = false;
+    this.completed = false;
+    this.holdElapsed = 0;
+    this.progressValue = 0;
+    this.events.emit('progress', { value: 0, segments: this.layout() });
+    this.events.emit('reset', {});
   }
 
   /** Release the hold; the bar decays from wherever it is. */
@@ -157,12 +179,14 @@ export class HoldPonder implements Disposable {
     this.lastTime = time;
 
     if (this.holding) {
-      this.value = clamp01(this.value + delta / this.holdMs);
+      this.holdElapsed += delta;
+      this.progressValue = clamp01(this.curve(this.holdElapsed / this.holdMs));
     } else {
-      this.value = clamp01(this.value - delta / this.decayMs);
+      // Decay the *displayed* value linearly, like the original page.
+      this.progressValue = clamp01(this.progressValue - delta / this.decayMs);
     }
 
-    if (this.holding && this.value >= 1 && !this.completed) {
+    if (this.holding && this.progressValue >= 1 && !this.completed) {
       this.completed = true;
       this.emitProgress();
       this.events.emit('complete', {});
@@ -172,12 +196,12 @@ export class HoldPonder implements Disposable {
       this.emitProgress();
     }
 
-    if (this.value > 0 || this.holding) {
+    if (this.progressValue > 0 || this.holding) {
       // Keep the loop alive while the button is down even at 0%: the first frame
       // always has zero elapsed time, so stopping here would freeze the gesture.
       this.frame = this.doc.defaultView?.requestAnimationFrame(this.tick) ?? null;
     } else {
-      this.value = 0;
+      this.progressValue = 0;
     }
   };
 

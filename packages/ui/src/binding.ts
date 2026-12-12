@@ -118,9 +118,14 @@ export class SlotBinding implements Disposable {
         this.ponder.events.on('progress', ({ value, segments }) =>
           this.tooltips.setHold(segments, true, ponderAccentColor(value)),
         ),
-        this.ponder.events.on('cancel', () => {
+        // Releasing no longer clears the bar: it decays in place and the prompt
+        // line only comes back when the bar reaches zero (`drained`).
+        this.ponder.events.on('drained', () => {
           this.tooltips.setHold(null);
           this.syncPonderPrompt();
+        }),
+        this.ponder.events.on('reset', () => {
+          this.tooltips.setHold(null);
         }),
         this.ponder.registry.events.on('complete', () => {
           this.tooltips.setHold(null);
@@ -202,6 +207,8 @@ export class SlotBinding implements Disposable {
       if (slotId === this.hoverSlot) return;
       this.hoverSlot = slotId;
       this.view.setHighlight(slotId);
+      this.ponder?.stop();
+      this.ponder?.reset();
       this.syncPonderPrompt();
       if (slotId && this.dragging) {
         this.menu.dragOver(slotId);
@@ -213,6 +220,7 @@ export class SlotBinding implements Disposable {
       this.hoverSlot = null;
       this.view.setHighlight(null);
       this.ponder?.stop();
+      this.ponder?.reset();
       this.tooltips.setPrompt(null);
       this.tooltips.hide();
     };

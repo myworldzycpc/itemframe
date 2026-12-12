@@ -147,6 +147,30 @@ describe('ponder prompt', () => {
     registry.dispose();
   });
 
+  it('keeps decaying after release and only ends when drained', () => {
+    const registry = new PonderRegistry();
+    registry.register('minecraft:chest');
+    const clock = controlledDocument();
+    const prompt = new PonderPrompt({ registry, holdMs: 100, decayMs: 400, document: clock.doc });
+    const values: number[] = [];
+    const drained: string[] = [];
+    prompt.events.on('progress', ({ value }) => values.push(value));
+    prompt.events.on('drained', ({ itemId }) => drained.push(itemId));
+    prompt.start('minecraft:chest');
+    clock.advance(50);
+    assert.ok(Math.abs((values.at(-1) ?? 0) - 0.25) < 1e-6);
+    prompt.stop();
+    assert.equal(drained.length, 0, 'releasing does not end the preview yet');
+    clock.advance(20);
+    const mid = values.at(-1) ?? 0;
+    assert.ok(mid > 0 && mid < 0.25, `the bar is decaying (${mid})`);
+    clock.advance(200);
+    assert.equal(values.at(-1), 0, 'the bar reaches zero');
+    assert.deepEqual(drained, ['minecraft:chest'], 'drained fires once the bar is empty');
+    prompt.dispose();
+    registry.dispose();
+  });
+
   it('cancelling before the bar fills does not complete', () => {
     const registry = new PonderRegistry();
     registry.register('minecraft:chest');

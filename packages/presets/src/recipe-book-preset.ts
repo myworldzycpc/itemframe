@@ -103,7 +103,7 @@ import {
   type UiTextSpec,
 } from '@itemframe/ui';
 
-import { RecipeBookModel, inferRecipeGrid } from './recipe-book.ts';
+import { RecipeBookModel, inferRecipeGrid, type RecipeCollection } from './recipe-book.ts';
 
 // --------------------------------------------------------------- geometry
 
@@ -464,6 +464,10 @@ export interface RecipeBookPresetOptions {
   readonly tags?: TagMap;
   /** Extra predicate applied before pagination, in addition to the craftable toggle. */
   readonly filter?: (recipe: Recipe) => boolean;
+  /** Rotation period for grouped recipes (vanilla `group`), in ms. Defaults to 1500. */
+  readonly cycleMs?: number;
+  /** Clock for the rotation; defaults to `Date.now`. Injectable for tests. */
+  readonly now?: () => number;
   /** Whether the player can craft a recipe; drives the toggle and the slot frames. */
   readonly canCraft?: (recipe: Recipe) => boolean;
   /**
@@ -784,6 +788,8 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
     station,
     columns,
     rows,
+    ...(options.cycleMs !== undefined ? { cycleMs: options.cycleMs } : {}),
+    ...(options.now ? { now: options.now } : {}),
     // `RecipeBookOptions.filter` is optional, not nullable; `null` is the
     // model's "no predicate" sentinel only on `setFilter`.
     filter: combinedFilter() ?? undefined,
@@ -1485,6 +1491,8 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
   const cellCount = columns * rows;
   const cells: RecipeCell[] = [];
   const cellRecipes: (Recipe | null)[] = new Array(cellCount).fill(null);
+  /** Collection behind each cell, for the aggregated tooltip count and cycling. */
+  const cellCollections: (RecipeCollection | null)[] = new Array(cellCount).fill(null);
   /** Output id → number of recipes producing it; repainted with the page. */
   const variantCounts = new Map<string, number>();
 
@@ -1535,7 +1543,10 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
     const recipe = cellRecipes[index];
     const output = recipe?.outputs[0];
     if (!recipe || !output) return null;
-    const variants = variantCounts.get(output.id) ?? 1;
+    const variants = Math.max(
+      cellCollections[index]?.entries.length ?? 1,
+      variantCounts.get(output.id) ?? 1,
+    );
     return {
       stack: {
         id: output.id,
@@ -1970,7 +1981,8 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
     const flush = (): void => {
       renderQueued = false;
       if (disposed) return;
-      const pageRecipes = model.pageRecipes;
+      const pageCollections = model.pageCollections;
+      lastCycleIndex = model.currentCycleIndex;
       // `data-page` lets a host (or a test) tell what the book is showing
       // without reaching into the model.
       root.dataset.page = String(model.page);
@@ -1982,7 +1994,9 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
 
       for (let index = 0; index < cells.length; index++) {
         const cell = cells[index];
-        const recipe = pageRecipes[index] ?? null;
+        const collection = pageCollections[index] ?? null;
+        const recipe = collection ? model.displayedRecipe(collection) : null;
+        cellCollections[index] = collection;
         cellRecipes[index] = recipe;
         if (!recipe) {
           cell.button.hidden = true;
@@ -1994,7 +2008,9 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
         }
         const output = recipe.outputs[0] ?? null;
         const craftable = canCraft(recipe);
-        const many = output ? (variantCounts.get(output.id) ?? 1) > 1 : false;
+        const many =
+          (collection?.entries.length ?? 1) > 1 ||
+          (output ? (variantCounts.get(output.id) ?? 1) > 1 : false);
         const sprite = spriteFor(craftable, many);
         if (sprite) {
           // The frame sprite is a custom property; the stylesheet decides how it
@@ -2037,6 +2053,35 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
     // A microtask keeps the first paint after construction and coalesces the
     // burst of events a tab switch can produce (category + filter).
     void Promise.resolve().then(flush);
+  }
+
+  // ------------------------------------------------------------- rotation
+
+  /**
+   * Re-paint when the rotation index advances.
+   *
+   * Grouped recipes (vanilla `group`, e.g. every boat wood) share one slot and rotate;
+   * the original page polled every 250 ms and repainted only when the 1.5 s index
+   * changed, which is cheap because a repaint updates existing buttons in place.
+   */
+  let lastCycleIndex = model.currentCycleIndex;
+  let cycleTimer: ReturnType<typeof setInterval> | null = null;
+  {
+    const view = doc.defaultView;
+    const schedule = view?.setInterval ?? (typeof setInterval === 'function' ? setInterval : null);
+    if (schedule) {
+      const timer = schedule(() => {
+        if (disposed) return;
+        const next = model.currentCycleIndex;
+        if (next === lastCycleIndex) return;
+        lastCycleIndex = next;
+        render();
+      }, 250);
+      // Node's timer would otherwise keep a test process alive after the book is
+      // disposed; browsers return a number without `unref`.
+      (timer as { unref?: () => void }).unref?.();
+      cycleTimer = timer;
+    }
   }
 
   // ------------------------------------------------------------ tab switching

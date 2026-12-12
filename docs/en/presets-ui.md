@@ -458,6 +458,14 @@ edge, and `el` is `role="dialog"` with `data-preset="recipe-book"`.
   the slot keeps its real contents, shows the previewed item and gets
   `.if-slot.is-ghost` (red + white wash). Any pointer-down on the screen clears
   every ghost (`clearGhostRecipe`).
+- **Recipes sharing a `group` share one rotating slot.** The pack's `group` field
+  (`boat`, `planks`, `wooden_door`, …) aggregates recipes into one collection per
+  category, in first-seen order; the slot shows one entry at a time and rotates
+  every `cycleMs` (default 1500 ms, clock injectable via `now`). The cell tooltip's
+  "共 X 个配方" line counts the whole group, and with the craftable-only filter on
+  the rotation only cycles the entries that pass. `RecipeBookModel.collections` /
+  `visibleCollections` / `pageCollections` / `displayedRecipe` expose the model
+  behind it; `pageRecipes` stays the flat recipe view.
 - **Click to place.** Left click selects the recipe (the preset calls
   `model.select`) and then either calls `onFill(recipe)` (host placement) or runs
   the placement policy (preset placement). There is **no long-press gesture** and

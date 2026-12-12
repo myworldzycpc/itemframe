@@ -678,6 +678,46 @@ test('tooltip copy resolves to English for en_us and Chinese for zh_cn', async (
   }
 });
 
+test('grouped recipes share one rotating slot', async () => {
+  // Vanilla \`group\` aggregates recipes (every boat wood, every wool colour) into one
+  // slot that rotates; the recipe button shows the current entry of the group.
+  const station = 'mymod:boat_station';
+  const boat = (wood: string): Recipe => ({
+    id: `minecraft:${wood}_boat`,
+    station,
+    kind: 'shaped',
+    ingredients: [{ options: ['#minecraft:planks'], count: 5 }],
+    outputs: [{ id: `minecraft:${wood}_boat`, count: 1 }],
+    group: 'boat',
+  });
+  let time = 0;
+  const preset = create({
+    index: createTestIndex([boat('oak'), boat('birch')]),
+    station,
+    now: () => time,
+    cycleMs: 1500,
+  });
+  await flush();
+
+  // One cell for the group instead of two separate recipes.
+  assert.ok(findAll(preset.el, '[data-recipe="minecraft:oak_boat"]').length === 1);
+  assert.equal(findAll(preset.el, '[data-recipe="minecraft:birch_boat"]').length, 0);
+
+  // The tooltip counts the whole group.
+  const cell = find(preset.el, '[data-recipe="minecraft:oak_boat"]');
+  cell.dispatchEvent({ type: 'pointerover', clientX: 10, clientY: 10 });
+  assert.match(tooltipElement()!.textContent ?? '', /(2 个配方|2 recipes)/);
+  cell.dispatchEvent({ type: 'pointerout' });
+
+  // Advancing the clock rotates the slot to the next entry.
+  time = 1500;
+  preset.refresh();
+  await flush();
+  assert.equal(findAll(preset.el, '[data-recipe="minecraft:oak_boat"]').length, 0);
+  assert.equal(findAll(preset.el, '[data-recipe="minecraft:birch_boat"]').length, 1);
+  preset.dispose();
+});
+
 test('a multi-recipe tooltip shows the gray count line above the white hint', async () => {
   const preset = create({ index: createTestIndex([stickVariant()]) });
   await flush();

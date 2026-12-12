@@ -17,6 +17,17 @@ import { Emitter, humanizePath, idPath, tryNormalizeId, type TextComponent } fro
 import type { InventoryState, SlotId } from '@itemframe/inventory';
 import { placeRecipe, type PlaceResult, type Recipe, type RecipeIndex, type TagMap } from '@itemframe/recipes';
 
+/** One slot of the recipe book: a recipe, or a `group` of recipes that rotate. */
+export interface RecipeCollection {
+  /** Stable id: the group when the recipes share one, else the first recipe's id. */
+  readonly id: string;
+  /** Vanilla recipe `group`, or `null` for a single-recipe collection. */
+  readonly group: string | null;
+  readonly category: string;
+  /** Every recipe in this slot, in index order. */
+  readonly entries: readonly Recipe[];
+}
+
 /** One derived recipe-book category. */
 export interface RecipeBookCategory {
   /** Category id: the recipe's `category`, else its `group`, else its station path. */
@@ -71,6 +82,15 @@ export interface RecipeBookOptions {
    * to contain nothing craftable looking empty.
    */
   readonly filter?: (recipe: Recipe) => boolean;
+  /**
+   * Rotation period for grouped recipes, in milliseconds.
+   *
+   * The vanilla book groups recipes that share a `group` (all boat woods, all wool
+   * colours, …) into a single slot and rotates through them. Defaults to 1500 ms.
+   */
+  readonly cycleMs?: number;
+  /** Clock used for the rotation; defaults to `Date.now`. Injectable for tests. */
+  readonly now?: () => number;
 }
 
 /** Options for {@link RecipeBookModel.placeInto}. */
@@ -177,6 +197,10 @@ export class RecipeBookModel {
   private categoryCache: readonly RecipeBookCategory[] | null = null;
   /** Fully filtered list cache. */
   private filteredCache: readonly Recipe[] | null = null;
+  /** Aggregated collections cache (one per group, in first-seen order). */
+  private collectionCache: readonly RecipeCollection[] | null = null;
+  private readonly cycleMs: number;
+  private readonly clock: () => number;
   /** Caller-supplied predicate, applied before pagination. */
   private filterFn: ((recipe: Recipe) => boolean) | null = null;
   private disposed = false;
@@ -191,6 +215,8 @@ export class RecipeBookModel {
     this.pageSize = this.columns * this.rows;
     this.stationFilter = normalizeStation(options.station);
     this.filterFn = options.filter ?? null;
+    this.cycleMs = Math.max(1, Math.floor(options.cycleMs ?? 1500));
+    this.clock = options.now ?? (() => Date.now());
     if (options.initialQuery) this.searchQuery = options.initialQuery.trim();
     if (options.initialCategory) {
       // Validate against the station scope so a stale bookmark cannot leave the
@@ -239,7 +265,7 @@ export class RecipeBookModel {
 
   /** Highest valid page index; `0` for an empty list. */
   get maxPage(): number {
-    const count = this.recipes.length;
+    const count = this.visibleCollections.length;
     return count === 0 ? 0 : Math.ceil(count / this.pageSize) - 1;
   }
 
@@ -273,6 +299,78 @@ export class RecipeBookModel {
     return this.filteredCache;
   }
 
+  /** Rotation index; advances with the clock so every slot rotates together. */
+  get currentCycleIndex(): number {
+    return Math.floor(this.clock() / this.cycleMs);
+  }
+
+  /**
+   * One slot per recipe, or per `group`.
+   *
+   * Recipes sharing a non-empty `group` and a category collapse into one collection
+   * (the legacy book's `buildCollections`), displayed in first-seen order. The
+   * caller-supplied filter is applied *inside* a collection: the slot stays visible
+   * while at least one entry passes, and the rotation only cycles through those.
+   */
+  get collections(): readonly RecipeCollection[] {
+    if (this.collectionCache) return this.collectionCache;
+    const collections: RecipeCollection[] = [];
+    const byGroup = new Map<string, RecipeCollection>();
+    for (const recipe of this.stationRecipes) {
+      const category = categoryOfRecipe(recipe);
+      if (this.categoryFilter !== null && category !== this.categoryFilter) continue;
+      const group = recipe.group?.trim() ?? '';
+      const key = group ? `${category}:group:${group}` : `recipe:${recipe.id}`;
+      const existing = byGroup.get(key);
+      if (existing) {
+        (existing.entries as Recipe[]).push(recipe);
+        continue;
+      }
+      const collection: RecipeCollection = {
+        id: group || recipe.id,
+        group: group || null,
+        category,
+        entries: [recipe],
+      };
+      byGroup.set(key, collection);
+      collections.push(collection);
+    }
+    this.collectionCache = collections;
+    return collections;
+  }
+
+  /** Collections matching the query and with at least one filter-passing entry. */
+  get visibleCollections(): readonly RecipeCollection[] {
+    const query = this.searchQuery.toLowerCase();
+    const filter = this.filterFn;
+    return this.collections.filter((collection) => {
+      if (filter !== null && !collection.entries.some((recipe) => filter(recipe))) return false;
+      if (query.length === 0) return true;
+      return collection.entries.some((recipe) => searchTextOf(recipe).includes(query));
+    });
+  }
+
+  /** Collections on the current page. */
+  get pageCollections(): readonly RecipeCollection[] {
+    const start = this.pageIndex * this.pageSize;
+    return this.visibleCollections.slice(start, start + this.pageSize);
+  }
+
+  /**
+   * The recipe a slot shows at the current rotation index.
+   *
+   * With a filter active only passing entries are cycled (falling back to the whole
+   * collection when nothing passes, like the legacy `displayedEntries`).
+   */
+  displayedRecipe(collection: RecipeCollection): Recipe | null {
+    const filter = this.filterFn;
+    const passing =
+      filter === null ? collection.entries : collection.entries.filter((recipe) => filter(recipe));
+    const pool = passing.length > 0 ? passing : collection.entries;
+    if (pool.length === 0) return null;
+    return pool[this.currentCycleIndex % pool.length] ?? null;
+  }
+
   /** Number of recipes matching the current filters. */
   get recipeCount(): number {
     return this.recipes.length;
@@ -300,6 +398,7 @@ export class RecipeBookModel {
     this.assertActive();
     this.filterFn = filter;
     this.filteredCache = null;
+    this.collectionCache = null;
     this.pageIndex = 0;
     this.emit('filter');
     return true;
@@ -316,6 +415,7 @@ export class RecipeBookModel {
   invalidateFilters(): void {
     this.assertActive();
     this.filteredCache = null;
+    this.collectionCache = null;
     const maxPage = this.maxPage;
     if (this.pageIndex > maxPage) this.pageIndex = maxPage;
     this.emit('filter');
@@ -329,6 +429,7 @@ export class RecipeBookModel {
     this.stationCache = null;
     this.categoryCache = null;
     this.filteredCache = null;
+    this.collectionCache = null;
     // Drop a category selection that no longer exists so the list cannot be
     // permanently empty for a reason the user cannot see.
     if (
@@ -350,6 +451,7 @@ export class RecipeBookModel {
     if (next === this.categoryFilter) return false;
     this.categoryFilter = next;
     this.filteredCache = null;
+    this.collectionCache = null;
     this.pageIndex = 0;
     this.emit('category');
     return true;
@@ -362,6 +464,7 @@ export class RecipeBookModel {
     if (next === this.searchQuery) return false;
     this.searchQuery = next;
     this.filteredCache = null;
+    this.collectionCache = null;
     this.pageIndex = 0;
     this.emit('query');
     return true;
