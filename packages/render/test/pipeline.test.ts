@@ -39,8 +39,8 @@ describe('projectQuads', () => {
     // 16 model units fill a 16 px viewport; model Y is up, screen Y is down.
     assert.deepEqual(entry.screen, [[0, 0], [0, 16], [16, 16], [16, 0]]);
     assert.deepEqual(entry.uv, [[0, 0], [0, 16], [16, 16], [16, 0]]);
-    // Side-lit south face uses the vanilla 0.4 directional shade.
-    assert.equal(entry.shade, 0.4);
+    // The view-space light lights the toward-viewer face fully (it faces the light).
+    assert.equal(entry.shade, 1);
     // Centre of the face sits half a block towards the camera.
     assert.ok(Math.abs(entry.depth - 0.5) < 1e-12, `depth was ${entry.depth}`);
     assert.equal(entry.texture.id, 'test:a');
@@ -237,37 +237,73 @@ describe('shade follows the authored face direction', () => {
     };
   }
 
-  it('keeps top and side brightness for every element rotation angle', () => {
+  it('shades by the view-space direction, not the authored face name', () => {
+    // The GUI camera is the isometric view icons use. In view space the east face lands
+    // on the screen-left side (bright, 0.7) and north on the screen-right side (dark,
+    // 0.4). A rotation turns the same authored face to a different side, and the shade
+    // has to follow the side — that is what keeps stairs and walls lit from the left
+    // when a blockstate variant rotates the model.
+    const rotated = (angle: number, texture: string) => ({
+      from: [0, 0, 0] as [number, number, number],
+      to: [16, 16, 16] as [number, number, number],
+      rotation: { axis: 'y' as const, angle, origin: [8, 8, 8] as [number, number, number] },
+      faces: { north: { texture } },
+    });
     const elements: RawElement[] = [
-      // Authored up faces, rotated so their geometry points at the identity camera.
-      rotatedElement('up', 30, '#a'),
-      rotatedElement('up', 90, '#a'),
-      rotatedElement('up', 150, '#a'),
-      // Authored north faces, same trick.
-      rotatedElement('north', 150, '#b'),
-      rotatedElement('north', 180, '#b'),
-      rotatedElement('north', 210, '#b'),
+      { from: [0, 0, 0], to: [16, 16, 16], faces: { up: { texture: '#top' } } },
+      { from: [0, 0, 0], to: [16, 16, 16], faces: { east: { texture: '#east' } } },
+      { from: [0, 0, 0], to: [16, 16, 16], faces: { north: { texture: '#north' } } },
+      // Authored north, turned to the bright side of the view.
+      rotated(270, '#rotated'),
     ];
-    const ir = bakeSynthetic(elements, { a: 'test:top', b: 'test:side' });
+    const ir = bakeSynthetic(elements, {
+      top: 'test:top',
+      east: 'test:east',
+      north: 'test:north',
+      rotated: 'test:rotated',
+    });
+    const drawList = projectQuads(ir, {
+      display: resolveDisplay(ir.display),
+      context: 'gui',
+      viewport: IDENTITY_VIEWPORT,
+    });
+    const shadeOf = (id: string): number | undefined =>
+      drawList.entries.find((entry) => entry.texture.id === id)?.shade;
+    // The light vector is rounded to three decimals, so allow a thousandth.
+    const near = (actual: number | undefined, expected: number): boolean =>
+      actual !== undefined && Math.abs(actual - expected) < 1e-3;
+    assert.ok(near(shadeOf('test:top'), 1), 'the top face is fully lit');
+    assert.ok(near(shadeOf('test:east'), 0.7), 'screen-left face is bright');
+    assert.ok(near(shadeOf('test:north'), 0.4), 'screen-right face is dark');
+    // Authored north is the dark side, but rotated to the bright side it renders bright.
+    assert.ok(
+      near(shadeOf('test:rotated'), 0.7),
+      `rotated face was ${shadeOf('test:rotated')}`,
+    );
+  });
+
+  it('keeps the top bright for every rotation about the view axis', () => {
+    // Rotations about Y do not move the top face in view space, so its shade stays 1.
+    const angles = [0, 30, 90, 150, 180, 210];
+    const elements: RawElement[] = angles.map((angle, index) => ({
+      from: [0, 0, 0] as [number, number, number],
+      to: [16, 16, 16] as [number, number, number],
+      rotation: { axis: 'y' as const, angle, origin: [8, 8, 8] as [number, number, number] },
+      faces: { up: { texture: `#t${index}` } },
+    }));
+    const textures = Object.fromEntries(angles.map((_, index) => [`t${index}`, `test:t${index}`]));
+    const ir = bakeSynthetic(elements, textures);
     const drawList = projectQuads(ir, {
       display: resolveDisplay(ir.display),
       context: 'fixed',
       viewport: IDENTITY_VIEWPORT,
     });
-    // Every geometry above is turned towards the identity camera, so all six
-    // quads survive culling; only their authored direction differs.
-    assert.equal(drawList.entries.length, 6);
-    const ups = drawList.entries.filter((entry) => entry.key.includes(':up:'));
-    const norths = drawList.entries.filter((entry) => entry.key.includes(':north:'));
-    assert.equal(ups.length, 3);
-    assert.equal(norths.length, 3);
-    // Vanilla's table: up = 1, north = 0.4. A rotation moves the quad but must
-    // not move it from one row of that table to another.
-    for (const entry of ups) assert.equal(entry.shade, 1);
-    for (const entry of norths) assert.equal(entry.shade, 0.4);
+    for (const entry of drawList.entries) {
+      assert.equal(entry.shade, 1, `${entry.texture.id} was shaded ${entry.shade}`);
+    }
   });
 
-  it('does not let element rotation change front-lit brightness', () => {
+  it('front lighting follows the view-space normal', () => {
     const elements: RawElement[] = [
       // Unrotated: the authored south face points at the identity camera.
       { from: [0, 0, 0], to: [16, 16, 16], faces: { south: { texture: '#a' } } },
@@ -302,11 +338,15 @@ describe('shade follows the authored face direction', () => {
     const shades = new Map(drawList.entries.map((entry) => [entry.texture.id, entry.shade]));
     const closeTo = (actual: number | undefined, expected: number): boolean =>
       actual !== undefined && Math.abs(actual - expected) < 1e-12;
-    // dot(authored south, viewer) = 1 both rotated and unrotated.
+    // Front lighting uses the view-space normal: an unrotated south face points at
+    // the viewer (1), a 45° rotation leans it away (0.4 + 0.6·cos45°) and the 90°
+    // rotation turns the authored up face towards the viewer (1).
     assert.ok(closeTo(shades.get('test:a'), 1), `unrotated south shade was ${shades.get('test:a')}`);
-    assert.ok(closeTo(shades.get('test:b'), 1), `rotated south shade was ${shades.get('test:b')}`);
-    // dot(authored up, viewer) = 0, so the 0.4 floor applies.
-    assert.equal(shades.get('test:c'), 0.4);
+    assert.ok(
+      closeTo(shades.get('test:b'), 0.4 + 0.6 * Math.SQRT1_2),
+      `45° south shade was ${shades.get('test:b')}`,
+    );
+    assert.ok(closeTo(shades.get('test:c'), 1), `rotated up shade was ${shades.get('test:c')}`);
   });
 });
 

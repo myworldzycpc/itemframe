@@ -40,7 +40,7 @@ const drawList = projectQuads(ir, {
 
 投影是**正交**的：`projection = min(viewport) * zoom`；一个点变成 `view = matrix * scale * (point - 8) + translation`，围绕视口中心映射。没有透视除法，意味着平面四边形按仿射映射，因此两个后端都不需要深度缓冲。`Camera` 是 `{ matrix, scale, translation, viewport, zoom? }`；想要转盘的宿主可以自己提供矩阵。`projectQuads` 随后为 `kind: 'flat'` 平铺填充视口（忽略相机，按 `depth` = 层索引保持层顺序，应用 `flatTint`），剔除背面，投影角点，着色，并做画家排序。剔除在视图空间进行：当 `applyMat3(camera.matrix, quad.normal)[2] > 1e-9` 时保留该四边形。
 
-着色使用**编写时的模型空间面朝向**，而不是旋转后的法线：`elements[].rotation` 或方块状态旋转会移动几何，但绝不能把顶面渲染成侧面。`flatShaded` 四边形，或 `shade: false` 的模型，明暗取 `1`；`gui_light: "side"` 使用按 `quad.face` 查的 `FACE_SHADE` 表（`up = 1`、`down/north/south = 0.4`、`east/west = 0.7`），这些是原版物品渲染的 GUI 光照值，而非世界光照。`gui_light: "front"` 把编写时的面法线与旋转**进模型空间**的观察方向做点积（`0.4 + 0.6 * clamp(dot, 0, 1)`），因此未旋转元素与旧的视图空间公式一致，旋转过的元素亮度不变。画家排序按 `depth` 升序（远的先画），平局按元素索引决定，因此重复调用的结果深度相等，快照测试稳定。
+着色在**视图空间**里按旋转后的法线计算：光照固定相对相机，所以图标左侧的面永远更亮、右侧永远更暗——无论模型（或方块状态变体）如何旋转。系数为 `0.4 + 0.6 * clamp(dot(viewNormal, L), 0, 1)`，`L = (-0.354, 0.689, 0.806)`，并用顶面的点积归一化，使 `up` 恰好为 `1`；该向量正好复现默认相机下的 GUI 物品光值（`up = 1`、`east = 0.7`、`north = 0.4`），即原版物品渲染的光照，而非世界光照。`flatShaded` 四边形或 `shade: false` 的模型取 `1`；`gui_light: "front"` 使用视图空间法线的 z 分量（`0.4 + 0.6 * clamp(z, 0, 1)`），朝向观察者的面会变亮。画家排序按 `depth` 升序（远的先画），平局按元素索引决定，因此重复调用的结果深度相等，快照测试稳定。
 
 逐颜色的旗帜面在投影阶段被别名：实体模型叠加层引用 `entity/banner/<colour>`，但原版只有一张白色的 `entity/banner_base` 图集，再按染料色染色。因此 draw-list 条目改为指向 `BANNER_BASE_TEXTURE`，并把 `BANNER_DYE_COLORS` 的取值作为 `tint` 携带，两个后端都对同一批纹素应用它。导出的辅助有 `BANNER_BASE_TEXTURE`、`BANNER_DYE_COLORS` 和 `bannerTextureAlias(id)`（返回 `{ texture, tint } | null`）。
 

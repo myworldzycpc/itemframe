@@ -162,48 +162,44 @@ const CULL_EPSILON = 1e-9;
 const FRONT_LIGHT_MIN = 0.4;
 
 /**
- * The viewer direction expressed in model space.
+ * The inventory item light, fixed in **view space**.
  *
- * `camera.matrix` is a pure rotation (every matrix `displayMatrix` produces is
- * one, and a host-supplied `Camera` is documented as a rotation too), so its
- * transpose is its inverse. `transpose(M) · (0,0,1)` selects the third *row* of
- * `M`, i.e. the direction the camera looks from, expressed in model space.
+ * Vanilla lights items from the camera's upper left: the face that ends up on the
+ * left of the icon is bright and the one on the right is dark, no matter how the
+ * model itself is rotated. Computing the shade from the model-space face direction
+ * instead makes the bright side follow the model — a staircase or a wall rotated by
+ * a blockstate variant then renders lit from the right.
  *
- * Rotating the light *into* the model — rather than rotating the geometry normal
- * *out* of it — is what makes the shade lookup below depend only on the quad's
- * authored `face` direction. An element rotation moves corners and normals; it
- * must not move the brightness.
+ * The vector is the one that reproduces the authored `FACE_SHADE` table for the
+ * default GUI camera: with the basis the camera produces (view-space up =
+ * (0, 0.866, 0.5), view-space east = (-0.707, -0.354, 0.612)), `up + 0.5 · east`
+ * gives `dot(up, L) = 1`, `dot(east, L) = 0.5` and `dot(north, L) = 0`, i.e.
+ * 1.0, 0.7 and 0.4 under the formula below.
  */
-function modelSpaceLight(matrix: Mat3): Vec3 {
-  return [matrix[2][0], matrix[2][1], matrix[2][2]];
-}
+const VIEW_LIGHT: Vec3 = [-0.354, 0.689, 0.806];
 
 /**
  * Brightness for one quad.
  *
- * Vanilla shades by the **model-space face direction** the author assigned
- * (`up`, `north`, …), not by that face's direction after `elements[].rotation`
- * or a blockstate rotation. Rotation moves geometry; the shade factor stays put.
- * `quad.normal` is the rotated direction and is only correct for culling, so the
- * lighting paths use `quad.face` (the unrotated direction) exclusively.
- *
  * - `flatShaded` quads and models with `shade: false` get `1`.
- * - Side-lit models use the authored `FACE_SHADE` table, keyed by `quad.face`.
- *   Deriving it here instead of trusting the baked `quad.shade` keeps the rule in
- *   one place: an IR produced by another baker with rotation-derived shades still
- *   renders with the vanilla values.
- * - Front-lit models dot the authored face normal with the viewer direction
- *   rotated into model space, which for an unrotated element is identical to the
- *   old view-space formula but no longer changes when the element is rotated.
+ * - Front-lit (`gui_light: "front"`) models are lit from the camera: the view-space
+ *   normal's z component is how much the face points at the viewer.
+ * - Side-lit models dot the **view-space** normal with the fixed {@link VIEW_LIGHT}.
+ *   The baked `quad.shade` and the authored `quad.face` are deliberately ignored:
+ *   both are model-space, so they rotate with the geometry.
  */
 function shadeFor(ir: ModelIR, quad: ModelIR['quads'][number], camera: Camera): number {
   if (quad.flatShaded || !ir.shade) return 1;
+  const viewNormal = applyMat3(camera.matrix, quad.normal);
   if (ir.guiLight === 'front') {
-    const light = modelSpaceLight(camera.matrix);
-    const towardsViewer = clamp(dot3(FACE_NORMALS[quad.face], light), 0, 1);
+    const towardsViewer = clamp(viewNormal[2], 0, 1);
     return FRONT_LIGHT_MIN + (1 - FRONT_LIGHT_MIN) * towardsViewer;
   }
-  return FACE_SHADE[quad.face];
+  // Normalise by the top face's dot product so `up` is exactly 1.0 for any camera
+  // orientation; the light itself stays fixed in view space.
+  const upView = applyMat3(camera.matrix, FACE_NORMALS.up);
+  const reference = Math.max(dot3(upView, VIEW_LIGHT), 1e-6);
+  return 0.4 + 0.6 * clamp(dot3(viewNormal, VIEW_LIGHT) / reference, 0, 1);
 }
 
 /** Build the default camera for one display context. */

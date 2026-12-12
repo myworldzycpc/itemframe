@@ -58,17 +58,18 @@ camera, keeping layer order from `depth` = layer index, applying `flatTint`),
 culls backfaces, projects corners, shades, and painter-sorts. Culling happens in
 view space: keep a quad when `applyMat3(camera.matrix, quad.normal)[2] > 1e-9`.
 
-Shading uses the **authored model-space face direction**, not the rotation-moved
-normal: an `elements[].rotation` or a blockstate rotation moves geometry but must
-never make a top face render as a side face. `flatShaded` quads, or a model with
-`shade: false`, get `1`; `gui_light: "side"` uses the `FACE_SHADE` table keyed by
-`quad.face` (`up = 1`, `down/north/south = 0.4`, `east/west = 0.7`), the GUI-light
-values from vanilla item rendering, not world lighting. `gui_light: "front"` dots
-the authored face normal against the viewer direction rotated *into* model space
-(`0.4 + 0.6 * clamp(dot, 0, 1)`), so an unrotated element matches the old
-view-space formula and a rotated one keeps the same brightness. The painter sort
-is ascending `depth` (far first), ties broken by element index, so repeated calls
-deep-equal and snapshot tests are stable.
+Shading is evaluated in **view space**, from the rotation-moved normal: the light
+is fixed relative to the camera, so the face on the left of the icon is always the
+bright one and the one on the right is always dark, no matter how the model (or a
+blockstate variant) is rotated. Shade factors are `0.4 + 0.6 * clamp(dot(viewNormal,
+L), 0, 1)` with `L = (-0.354, 0.689, 0.806)`, normalised by the top face's dot
+product so `up` is exactly `1`. That light is the vector which reproduces the GUI
+item values (`up = 1`, `east = 0.7`, `north = 0.4`) for the default camera, i.e. the
+GUI-light values from vanilla item rendering, not world lighting. `flatShaded` quad
+and models with `shade: false` get `1`; `gui_light: "front"` uses the view-space
+normal's z component (`0.4 + 0.6 * clamp(z, 0, 1)`), so a face that turns towards
+the viewer brightens. The painter sort is ascending `depth` (far first), ties broken
+by element index, so repeated calls deep-equal and snapshot tests are stable.
 
 Per-colour banner faces are aliased during projection: the entity-model overlay
 references `entity/banner/<colour>`, but vanilla ships one white
