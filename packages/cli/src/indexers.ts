@@ -235,8 +235,22 @@ export async function buildIndexes(
   const items = await collectItems(reader, models);
   if (verbose) log(`  items: ${items.length}`);
 
-  const names = (await reader.language('minecraft', locale)) ?? {};
-  if (verbose) log(`  names (${locale}): ${Object.keys(names).length}`);
+  // Translation tables are per namespace (`assets/<ns>/lang/<locale>.json`). Reading
+  // only `minecraft` silently drops every mod name — the item index still lists the
+  // mod item, so the UI falls back to the English id while the pack ships a proper
+  // `item.<ns>.<path>` translation.
+  const names: Record<string, string> = {};
+  let namespaces: string[] = ['minecraft'];
+  try {
+    namespaces = await reader.listNamespaces();
+  } catch {
+    // Older readers may not expose discovery; the vanilla table still works.
+  }
+  for (const namespace of namespaces) {
+    const table = await reader.language(namespace, locale);
+    if (table) Object.assign(names, table);
+  }
+  if (verbose) log(`  names (${locale}): ${Object.keys(names).length} (${namespaces.length} namespaces)`);
 
   const tags = await collectTags(reader);
   if (verbose) log(`  tags: ${Object.keys(tags).length}`);

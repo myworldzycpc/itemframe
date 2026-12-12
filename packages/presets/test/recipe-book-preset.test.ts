@@ -608,6 +608,22 @@ test('tabs, pager and filter show their hover text through the shared TooltipMan
   preset.dispose();
 });
 
+test('tooltip scale comes from the host, not from the preset box', async () => {
+  // The book sits inside a scaled layer and keeps scale 1; tooltips live outside that
+  // transform, so the host supplies the effective GUI scale. Without it the first
+  // hover after a reload draws a 1x tooltip over a 4x GUI.
+  const preset = create({ index: createTestIndex(fillerRecipes()), getTooltipScale: () => 4 });
+  await flush();
+  const next = find(preset.el, '[data-action="next"]');
+  next.dispatchEvent({ type: 'pointerover', clientX: 10, clientY: 10 });
+  const tooltip = tooltipElement();
+  assert.ok(tooltip, 'a tooltip is open');
+  assert.equal(tooltip.style.getPropertyValue('--if-tooltip-scale'), '4');
+  next.dispatchEvent({ type: 'pointerout' });
+  preset.dispose();
+});
+
+
 test('tooltip copy resolves to English for en_us and Chinese for zh_cn', async () => {
   const cases = [
     {

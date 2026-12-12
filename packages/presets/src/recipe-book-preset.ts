@@ -555,6 +555,15 @@ export interface RecipeBookPresetOptions {
   /** Initial uniform scale; defaults to `environment.scale ?? 1`. */
   readonly scale?: number;
   /**
+   * GUI scale for tooltips, when it differs from the preset's own scale.
+   *
+   * The book is often dropped into a scaled layer (`GuiLayer`) and keeps `scale: 1`
+   * because the layer's CSS transform does the scaling. Tooltips live on
+   * `document.body`, outside that transform, so they need the host's effective
+   * scale — otherwise the first hover after a reload draws a 1× tooltip over a 4× GUI.
+   */
+  readonly getTooltipScale?: () => number;
+  /**
    * Custom tab strip; defaults to {@link DEFAULT_RECIPE_BOOK_TABS}.
    *
    * The authored strip fits five 27px tabs (y = 3…138); more tabs would run into
@@ -696,7 +705,11 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
   const tooltips = TooltipManager.for(doc, environment.locale, environment);
   const tooltipRegistrations: { dispose(): void }[] = [];
   function registerTooltip(el: HTMLElement, provider: () => RecipeTooltip | null): void {
-    tooltipRegistrations.push(tooltips.register(el, provider));
+    tooltipRegistrations.push(
+      tooltips.register(el, provider, {
+        scale: () => options.getTooltipScale?.() ?? currentScale,
+      }),
+    );
   }
 
   /**
