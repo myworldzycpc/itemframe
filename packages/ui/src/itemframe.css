@@ -237,6 +237,105 @@
     opacity: 0.5;
   }
 
+  /*
+   * Search field.
+   *
+   * An <input> cannot draw Minecraft's split text shadow (1px for ASCII glyphs,
+   * 0.5px for Unifont), so the input's text is transparent and a mirror layer above
+   * it paints the value run by run. The wrapper owns position, border and padding;
+   * the input and the mirror both fill it, which keeps the caret and the painted
+   * text aligned.
+   */
+  .if-search-field {
+    position: absolute;
+    left: var(--if-x, 0px);
+    top: var(--if-y, 0px);
+    width: var(--if-w, 80px);
+    height: var(--if-h, 9px);
+  }
+
+  .if-search-field[data-visible="false"] {
+    display: none;
+  }
+
+  .if-search {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: inherit;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+    caret-color: #ffffff;
+    font: inherit;
+  }
+
+  .if-search::placeholder {
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+    text-shadow: none;
+  }
+
+  .if-search-mirror {
+    position: absolute;
+    inset: 0;
+    box-sizing: border-box;
+    padding: inherit;
+    overflow: hidden;
+    color: #ffffff;
+    font-family: var(--if-font);
+    font-size: 8px;
+    line-height: 9px;
+    white-space: pre;
+    pointer-events: none;
+  }
+
+  .if-search-mirror.if-search-mirror-placeholder {
+    color: #b0b0b0;
+  }
+
+  .if-search-mirror-text {
+    position: absolute;
+    left: 0;
+    top: 0;
+    white-space: pre;
+    will-change: transform;
+  }
+
+  .if-search-run-ascii {
+    font-family: var(--if-font);
+    text-shadow: 1px 1px 0 #3f3f3f;
+  }
+
+  .if-search-run-unicode {
+    font-family: "Unifont", "Unifont Upper", var(--if-font);
+    text-shadow: 0.5px 0.5px 0 #3f3f3f;
+  }
+
+  .if-search-mirror.if-search-mirror-placeholder .if-search-run-ascii {
+    text-shadow: 1px 1px 0 #2a2a2a;
+  }
+
+  .if-search-mirror.if-search-mirror-placeholder .if-search-run-unicode {
+    text-shadow: 0.5px 0.5px 0 #2a2a2a;
+  }
+
+  .if-search-measure {
+    position: absolute;
+    left: -10000px;
+    top: 0;
+    visibility: hidden;
+    white-space: pre;
+    font-family: var(--if-font);
+    font-size: 8px;
+    line-height: 9px;
+    pointer-events: none;
+  }
+
   .if-tooltip {
     position: fixed;
     left: var(--if-tooltip-x, 0px);

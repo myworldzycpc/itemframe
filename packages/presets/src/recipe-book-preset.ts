@@ -92,6 +92,7 @@ import {
   type TagMap,
 } from '@itemframe/recipes';
 import {
+  SearchInput,
   TooltipManager,
   UI_TEXT,
   cls,
@@ -1366,26 +1367,32 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
 
   // ---------------------------------------------------------------- search
 
-  const search = element('input', presetClass('search'));
-  place(search, LAYOUT.search.x, LAYOUT.search.y);
-  setPx(search, '--if-w', LAYOUT.search.width);
-  setPx(search, '--if-h', LAYOUT.search.height);
-  search.type = 'search';
-  search.placeholder = bookText(BOOK_TEXT.searchPlaceholder);
-  search.autocomplete = 'off';
-  search.spellcheck = false;
-  search.maxLength = 50;
-  search.setAttribute('aria-label', bookText(BOOK_TEXT.searchLabel));
-  search.addEventListener('input', () => {
-    closeAlternatives();
-    model.setQuery(search.value);
+  // The shared search field: transparent input plus the mirror layer that draws the
+  // Minecraft text shadow (an <input> cannot split ASCII/Unifont shadows).
+  const search = new SearchInput({
+    document: doc,
+    ...(environment.fonts ? { fonts: environment.fonts } : {}),
+    className: presetClass('search'),
+    x: LAYOUT.search.x,
+    y: LAYOUT.search.y,
+    width: LAYOUT.search.width,
+    height: LAYOUT.search.height,
+    placeholder: bookText(BOOK_TEXT.searchPlaceholder),
+    ariaLabel: bookText(BOOK_TEXT.searchLabel),
+    maxLength: 50,
+    onInput: (value) => {
+      closeAlternatives();
+      model.setQuery(value);
+    },
+    onEscape: () => {
+      model.setQuery('');
+    },
   });
-  search.addEventListener('keydown', (event) => {
-    if ((event as KeyboardEvent).key !== 'Escape') return;
-    search.value = '';
-    model.setQuery('');
-    search.blur();
-    event.stopPropagation();
+  search.el.addEventListener('focus', () => {
+    search.field.dataset.focused = 'true';
+  });
+  search.el.addEventListener('blur', () => {
+    search.field.dataset.focused = 'false';
   });
 
   let textFieldUrl: string | null = null;
@@ -1404,26 +1411,20 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
    */
   function applyTextField(): void {
     if (textFieldUrl) {
-      setVar(search, '--if-texture', `url("${textFieldUrl}")`);
-      search.dataset.border = 'image';
+      setVar(search.field, '--if-texture', `url("${textFieldUrl}")`);
+      search.field.dataset.border = 'image';
     } else {
-      search.dataset.border = 'plain';
+      search.field.dataset.border = 'plain';
     }
     if (textFieldHighlightedUrl) {
-      setVar(search, '--if-texture-highlighted', `url("${textFieldHighlightedUrl}")`);
+      setVar(search.field, '--if-texture-highlighted', `url("${textFieldHighlightedUrl}")`);
     }
   }
 
-  search.dataset.focused = 'false';
-  search.dataset.border = 'plain';
-  search.addEventListener('focus', () => {
-    search.dataset.focused = 'true';
-  });
-  search.addEventListener('blur', () => {
-    search.dataset.focused = 'false';
-  });
+  search.field.dataset.focused = 'false';
+  search.field.dataset.border = 'plain';
 
-  book.append(search);
+  book.append(search.field);
 
   // ------------------------------------------------------- filter + station
 

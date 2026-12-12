@@ -176,7 +176,8 @@ those numbers as custom properties per part (`--if-x`, `--if-y`, `--if-w`,
   four are laid out, except that `admin` appears only when the canonical tab data
   contains an `op` catalogue (the original page's `79a6341` removed a hardcoded
   admin tab; now the data decides).
-- **The search tab** shows the search field (focused on entry, Escape clears it)
+- **The search tab** shows the shared `SearchInput` field (mirrored text with the
+  Minecraft split shadow, focused on entry, Escape clears it)
   and reuses `CreativeInventoryModel` over a synthetic catalogue that is the union
   of every **player** tab's items (admin/`op` excluded), deduped in tab order, so
   the ranked prefix-then-substring search, row window and changes are the model's,

@@ -2,7 +2,7 @@ import { after, before, describe, it } from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 
-import { installDom, type FakeDocument } from './dom-shim.ts';
+import { installDom, type FakeDocument, type FakeElement } from './dom-shim.ts';
 import {
   HoldPonder,
   Modal,
@@ -21,6 +21,7 @@ import {
   plainTextOf,
   injectStylesheet,
   removeStylesheet,
+  SearchInput,
   textToFragment,
 } from '../src/index.ts';
 import type { ScreenDefinition } from '../src/types.ts';
@@ -410,5 +411,47 @@ describe('ponder scenes', () => {
     });
     assert.equal(scene.steps.length, 3);
     assert.equal(scene.steps[2].text, 'Done');
+  });
+});
+
+describe('SearchInput', () => {
+  it('paints the value in a mirror layer with per-font runs', () => {
+    const search = new SearchInput({
+      document: dom as unknown as Document,
+      placeholder: 'Search...',
+      x: 25,
+      y: 13,
+      width: 81,
+      height: 14,
+    });
+    // Empty: the mirror shows the placeholder in the muted style.
+    assert.equal(search.field.dataset.visible, 'true');
+    assert.equal(search.field.style.getPropertyValue('--if-x'), '25px');
+    assert.equal(search.field.style.getPropertyValue('--if-w'), '81px');
+    const mirrorEl = search.field.children[1] as unknown as FakeElement;
+    assert.ok(mirrorEl, 'the mirror is the second child (after the input)');
+    assert.equal(mirrorEl.classList.contains('if-search-mirror'), true);
+    assert.equal(mirrorEl.classList.contains('if-search-mirror-placeholder'), true);
+
+    search.value = 'abc 中文';
+    const mirrorText = mirrorEl.children[0] as unknown as FakeElement;
+    const runs = [...mirrorText.children] as unknown as FakeElement[];
+    // ASCII and non-ASCII runs get different classes, which is what gives each run
+    // its own shadow width in the stylesheet.
+    assert.ok(runs.some((run) => run.classList.contains('if-search-run-ascii')));
+    assert.ok(runs.some((run) => run.classList.contains('if-search-run-unicode')));
+    assert.equal(mirrorEl.classList.contains('if-search-mirror-placeholder'), false);
+    search.dispose();
+  });
+
+  it('keeps a document-level measure only while it is needed', () => {
+    const search = new SearchInput({ document: dom as unknown as Document, width: 40 });
+    assert.equal(dom.body.querySelector('.if-search-measure'), null, 'no measure for an empty field');
+    search.value = 'abcdefghijklmnop';
+    assert.ok(dom.body.querySelector('.if-search-measure'), 'the measure appears once there is text');
+    search.setVisible(false);
+    assert.equal(search.field.dataset.visible, 'false');
+    search.dispose();
+    assert.equal(dom.body.querySelector('.if-search-measure'), null, 'dispose removes the measure');
   });
 });

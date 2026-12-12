@@ -443,6 +443,36 @@ produced two `.if-held-layer` elements — the same stack painted twice. There i
 now exactly one layer per document, and a second binding attaches to the same
 cursor rather than adding a second mirror.
 
+### Search field
+
+`SearchInput` is the reusable single-line search box both presets use. An `<input>`
+cannot draw Minecraft's split text shadow (ASCII glyphs take a 1px shadow, Unifont
+0.5px), so the widget keeps the real input for focus/caret/selection but makes its
+text transparent and paints a mirror layer above it:
+
+```ts
+const search = new SearchInput({
+  document, fonts: environment.fonts,
+  className: presetClass('search'),   // positioned BEM class, applied to the wrapper
+  x: 25, y: 13, width: 81, height: 14, // authored box → --if-x/y/w/h
+  placeholder: 'Search...',
+  onInput: (value) => model.setQuery(value),
+  onEscape: () => model.setQuery(''),
+});
+book.append(search.field);
+```
+
+- `field` is the wrapper to position (border, padding and background live there);
+  `el` is the input, `value` reads/writes it, `focus()/blur()/setVisible()` are
+  forwarded, and `dispose()` removes the field and the document-level measurer.
+- The mirror re-renders on every keystroke (`.if-search-mirror`, muted
+  `.if-search-mirror-placeholder` while empty) with one span per font run
+  (`.if-search-run-ascii` / `.if-search-run-unicode`); the stylesheet owns the shadow
+  widths, so a host theme can restyle them.
+- Horizontal scrolling is mirrored: a hidden `.if-search-measure` node (created on
+  demand, appended to `document.body` so its width is in unscaled CSS pixels) measures
+  the prefix and `scrollLeft` is kept in sync with the painted text.
+
 ### Tooltips (`TooltipManager`)
 
 `TooltipManager` is the widget-facing layer over `TooltipController`: one tooltip

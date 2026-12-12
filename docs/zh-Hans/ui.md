@@ -320,6 +320,26 @@ attachment.dispose();       // 释放这个绑定的声明
 
 它消除的 bug 很具体：旧的“每个物品栏一份”实现为每个绑定创建一个层，于是在熔炉覆盖层之上拿起物品会产生两个 `.if-held-layer` 元素——同一个堆叠被画了两遍。现在每个 document 恰好一层，第二个绑定会附到同一个光标上，而不是增加第二个镜像。
 
+### 搜索框
+
+`SearchInput` 是两个预设共用的单行搜索框组件。`<input>` 无法绘制 Minecraft 的分字体阴影（ASCII 1px、Unifont 0.5px），所以组件保留真实输入框负责焦点/光标/选区，把输入文字设为透明，并在其上方用镜像层绘制文字：
+
+```ts
+const search = new SearchInput({
+  document, fonts: environment.fonts,
+  className: presetClass('search'),   // 预设的定位类，加在外层
+  x: 25, y: 13, width: 81, height: 14, // 写成 --if-x/y/w/h
+  placeholder: '搜索...',
+  onInput: (value) => model.setQuery(value),
+  onEscape: () => model.setQuery(''),
+});
+book.append(search.field);
+```
+
+- `field` 是要定位的外层（边框、内边距、背景都在它上面）；`el` 是输入框，`value` 读写值，`focus()/blur()/setVisible()` 转发到输入框，`dispose()` 会移除外层与文档级测量节点。
+- 每次输入都会重绘镜像（`.if-search-mirror`，为空时带 `.if-search-mirror-placeholder` 变灰），每个字体分段一个 span（`.if-search-run-ascii` / `.if-search-run-unicode`）；阴影宽度由样式表决定，宿主可主题化。
+- 横向滚动同步：隐藏的 `.if-search-measure` 节点（按需创建、挂在 `document.body` 上，保证宽度是未缩放的 CSS 像素）测量前缀宽度，再与 `scrollLeft` 对齐。
+
 ### 工具提示（`TooltipManager`）
 
 `TooltipManager` 是 `TooltipController` 之上面向控件的一层：每个 document 一个工具提示，每个元素一个注册，并且提供者在每次悬停时重新读取，因此槽位可以不重新注册就改变描述。

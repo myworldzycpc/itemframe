@@ -33,6 +33,8 @@ export {
 
 export { injectStylesheet, removeStylesheet } from './styles.ts';
 
+export { SearchInput, type SearchInputOptions } from './search.ts';
+
 export {
   plainTextOf,
   runsToFragment,

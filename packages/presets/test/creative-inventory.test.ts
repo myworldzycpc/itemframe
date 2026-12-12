@@ -566,14 +566,16 @@ describe('tab strip', () => {
     const preset = create(makeOptions({ environment }));
     t.after(() => preset.dispose());
 
-    const searchInputEl = element(preset, '[data-creative-search]');
-    const searchInput = searchInputEl as unknown as HTMLInputElement;
-    assert.equal(searchInputEl.dataset.visible, 'false', 'hidden outside the search tab');
+    // The field wrapper carries `data-creative-search`; the real input is its first
+    // child (the shared SearchInput paints the text through a mirror layer).
+    const searchFieldEl = element(preset, '[data-creative-search]');
+    const searchInput = searchFieldEl.children[0] as unknown as FakeElement & { value: string };
+    assert.equal(searchFieldEl.dataset.visible, 'false', 'hidden outside the search tab');
     assert.equal(searchInput.getAttribute('placeholder'), '搜索...');
 
     tabButton(preset, 'search').dispatchEvent({ type: 'click' });
-    assert.equal(searchInputEl.dataset.visible, 'true');
-    assert.equal(dom.activeElement, searchInputEl as unknown as FakeElement, 'the field is focused');
+    assert.equal(searchFieldEl.dataset.visible, 'true');
+    assert.equal(dom.activeElement, searchInput, 'the field is focused');
     assert.equal(element(preset, '[data-creative-title]').textContent, '搜索物品');
     await flush();
     assert.match(
@@ -582,7 +584,7 @@ describe('tab strip', () => {
     );
 
     searchInput.value = 'item_1_';
-    searchInputEl.dispatchEvent({ type: 'input' });
+    searchInput.dispatchEvent({ type: 'input' });
     assert.equal(gridSlot(preset, 0).dataset.item, 'minecraft:item_1_0');
     assert.equal(gridSlot(preset, 1).dataset.item, 'minecraft:item_1_1');
     assert.equal(gridSlot(preset, 2).dataset.item, 'minecraft:item_1_2');
@@ -590,7 +592,7 @@ describe('tab strip', () => {
 
     // Leaving the search tab restores the item grid.
     tabButton(preset, 'tab_0').dispatchEvent({ type: 'click' });
-    assert.equal(searchInputEl.dataset.visible, 'false');
+    assert.equal(searchFieldEl.dataset.visible, 'false');
     assert.equal(gridSlot(preset, 0).dataset.item, 'minecraft:item_0_0');
   });
 
@@ -1191,7 +1193,7 @@ describe('unlock support', () => {
     t.after(() => preset.dispose());
     const toggle = element(preset, '[data-creative-only-unlocked]');
     const css = creativeCss();
-    assert.match(css, /__only-toggle\s*\{[^}]*left: 116px;[^}]*top: 5px/);
+    assert.match(css, /__only-toggle\s*\{[^}]*left: 96px;[^}]*top: 5px/);
     assert.match(css, /__only-toggle\[data-mode="search"\]\s*\{\s*left: 174px;/);
     assert.match(
       css,
@@ -1428,7 +1430,7 @@ describe('stylesheet contract', () => {
       css,
       /__search\s*\{[\s\S]*?box-shadow:\s*[\s\S]*?inset 1px 1px 0 rgba\(0, 0, 0, 0\.55\)/,
     );
-    assert.match(css, /__search:focus\s*\{[\s\S]*?box-shadow:/);
+    assert.match(css, /__search:focus-within\s*\{[\s\S]*?box-shadow:/);
     const search = element(preset, '[data-creative-search]');
     assert.equal(search.style.getPropertyValue('box-shadow'), '', 'no inline shadow');
   });

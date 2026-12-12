@@ -194,12 +194,6 @@
     border: 0;
     outline: 0;
     background: transparent;
-    color: #ffffff;
-    caret-color: #ffffff;
-    font-family: "Minecraft", "Unifont", monospace;
-    font-size: 8px;
-    line-height: 9px;
-    text-shadow: 1px 1px 0 var(--if-shadow, #3f3f3f);
     z-index: 5;
     display: none;
     /*
@@ -218,7 +212,7 @@
     display: block;
   }
 
-  .if-preset-creative .if-preset-creative__search:focus {
+  .if-preset-creative .if-preset-creative__search:focus-within {
     outline: none;
     box-shadow:
       inset 1px 1px 0 rgba(0, 0, 0, 0.8),
@@ -648,16 +642,8 @@
     padding: 1px 3px;
     border: 1px solid #555555;
     background: transparent;
-    color: #ffffff;
-    outline: none;
-    font: 8px/12px Minecraft, Unifont, monospace;
     image-rendering: pixelated;
     z-index: 1;
-  }
-
-  /* The vanilla placeholder grey; the old inline version had to leave this out. */
-  .if-preset-recipe-book__search::placeholder {
-    color: #7f7f7f;
   }
 
   /*

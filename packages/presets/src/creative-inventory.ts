@@ -136,6 +136,7 @@ import {
 } from '@itemframe/inventory';
 import {
   DestroyItemSlotWidget,
+  SearchInput,
   ItemPickerSlotWidget,
   SlotWidget,
   TooltipManager,
@@ -916,21 +917,24 @@ export function createCreativeInventoryPreset(
     ? environment.locale.translate('itemframe.creative.search', undefined, { fallbackText: FALLBACK_SEARCH })
     : FALLBACK_SEARCH;
 
-  // The original painted a mirrored copy of the text (the site font could not
-  // display inside an `<input>`); a plain transparent-background input is enough
-  // for a library, and keeps the same authored box. Visibility is a data
-  // attribute because the stylesheet owns `display`.
-  const searchInput = h('input', {
+  // The original painted a mirrored copy of the text so the field could use the
+  // Minecraft font with its split shadow; that widget is `SearchInput` now, shared
+  // with the recipe book. The wrapper (`.if-preset-creative__search`) keeps the
+  // authored box, border and inset shadow; the input inside is transparent.
+  const searchField = new SearchInput({
+    document: presetDocument,
+    ...(environment.fonts ? { fonts: environment.fonts } : {}),
     className: part('search'),
-    dataset: { creativeSearch: '', visible: 'false' },
-    attrs: {
-      type: 'text',
-      autocomplete: 'off',
-      spellcheck: 'false',
-      placeholder: searchPlaceholder,
-      'aria-label': searchPlaceholder,
-    },
+    dataset: { creativeSearch: '' },
+    x: LAYOUT.search.x,
+    y: LAYOUT.search.y,
+    width: LAYOUT.search.width,
+    height: LAYOUT.search.height,
+    placeholder: searchPlaceholder,
+    ariaLabel: searchPlaceholder,
   });
+  searchField.setVisible(false);
+  const searchInput = searchField.el;
 
   /**
    * The "show only unlocked" toggle of the original page.
@@ -1013,7 +1017,7 @@ export function createCreativeInventoryPreset(
 
   panel.append(
     titleEl,
-    searchInput,
+    searchField.field,
     ...(onlyToggleEl ? [onlyToggleEl] : []),
     gridLayer,
     mainLayer,
@@ -1467,7 +1471,7 @@ export function createCreativeInventoryPreset(
     else if (viewMode !== 'inventory') heading = persistentFor(viewMode)?.title;
     renderTitle(heading);
 
-    setVisible(searchInput, showSearch);
+    searchField.setVisible(showSearch);
     // `display: contents` (stylesheet) keeps a layer from generating a hit-test
     // box over the panel; `data-visible` only records which layer is on.
     setVisible(gridLayer, showGrid);
@@ -1854,7 +1858,7 @@ export function createCreativeInventoryPreset(
   searchInput.addEventListener('input', () => {
     ensureSearchModel().setQuery(searchInput.value);
   });
-  searchInput.addEventListener('keydown', (event) => {
+  searchInput.addEventListener('keydown', (event: KeyboardEvent) => {
     const keyboard = event as KeyboardEvent;
     if (keyboard.key !== 'Escape') return;
     keyboard.preventDefault();
@@ -1941,6 +1945,8 @@ export function createCreativeInventoryPreset(
     if (ownsInventory) inventory.dispose();
     textureTokens.clear();
     textureUrls.clear();
+    // The search field owns a document-level measure node; drop it with the preset.
+    searchField.dispose();
     removeElement(el);
   }
 
