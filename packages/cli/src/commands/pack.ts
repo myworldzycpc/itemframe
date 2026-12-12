@@ -45,7 +45,7 @@ import {
   writeJson,
   writeText,
 } from '../fs-utils.ts';
-import { buildIndexes, type BuiltIndexes } from '../indexers.ts';
+import { buildIndexes, type BuiltIndexes, type CreativeTabInput } from '../indexers.ts';
 
 /** Options accepted by `pack build`. */
 export interface PackBuildOptions {
@@ -97,6 +97,15 @@ export interface PackBuildOptions {
    * (`diamond_sword`) and are normalised to `minecraft:diamond_sword`.
    */
   readonly stackLimits?: string;
+  /**
+   * Path to a curated creative-tab list.
+   *
+   * The file is a JSON array (or `{ tabs: [...] }`) of `{ id, title?, icon?, items }`
+   * entries; it replaces the heuristic classifier and is normalised to the canonical
+   * form (title defaults to `itemGroup.<id>`, icon to the first item, `op` items go to
+   * the `op` tab only).
+   */
+  readonly creativeTabs?: string;
   /** Skip recipe index generation. */
   readonly skipRecipes?: boolean;
   /** Delete `out` first. */
@@ -271,8 +280,15 @@ export async function buildPack(options: PackBuildOptions): Promise<PackBuildRep
   log(`  data: ${data.files} files (${formatBytes(data.bytes)})`);
 
   log('Building indexes...');
+  const curatedTabs = options.creativeTabs
+    ? await readJsonFile<unknown>(options.creativeTabs)
+    : undefined;
+  const creativeTabs = Array.isArray(curatedTabs)
+    ? (curatedTabs as CreativeTabInput[])
+    : (curatedTabs as { tabs?: CreativeTabInput[] } | null)?.tabs;
   const indexes = await buildIndexes(reader, {
     locale: options.locale,
+    ...(Array.isArray(creativeTabs) ? { creativeTabs } : {}),
     recipes: !options.skipRecipes,
     verbose: options.verbose,
     log,

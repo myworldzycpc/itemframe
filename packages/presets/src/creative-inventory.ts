@@ -626,7 +626,31 @@ export function createCreativeInventoryPreset(
   options: CreativeInventoryPresetOptions,
 ): CreativeInventoryPreset {
   const environment: UiEnvironment = options.environment ?? {};
-  const itemTabs = options.tabs;
+  /**
+   * The canonical creative-tab format reserves `op` for the operator items.
+   *
+   * Its items are the admin tab's catalogue and are deliberately kept out of the
+   * player-facing tabs (and out of the search union), which is what vanilla does.
+   * `admin` is accepted as an alias so a host that already renamed it keeps working.
+   */
+  const isAdminTabId = (id: string): boolean => id === 'op' || id === 'admin';
+  const itemTabs = options.tabs.filter((tab) => !isAdminTabId(tab.id));
+  const adminTabs = options.tabs.filter((tab) => isAdminTabId(tab.id));
+
+  /** Union of the admin tabs, deduped in authored order. */
+  function adminPool(): readonly (string | ItemStack)[] {
+    const seen = new Set<string>();
+    const pool: (string | ItemStack)[] = [];
+    for (const tab of adminTabs) {
+      for (const item of tab.items) {
+        const id = typeof item === 'string' ? item : item.id;
+        if (!id || id === 'air' || id === 'minecraft:air' || seen.has(id)) continue;
+        seen.add(id);
+        pool.push(item);
+      }
+    }
+    return pool;
+  }
   const mode = options.mode ?? 'all';
   const isUnlocked = options.isUnlocked ?? (() => true);
   const createIcon: IconFactory = environment.createIcon ?? placeholderIcon;
@@ -1329,8 +1353,10 @@ export function createCreativeInventoryPreset(
     : null;
   const persistentTabs = persistentDefinitions.filter((tab) => {
     if (requestedPersistent) return requestedPersistent.has(tab.id);
-    // Commit 79a6341: the admin tab exists but is not laid out.
-    return tab.kind !== 'admin';
+    // The admin tab is laid out only when the canonical data provided op items;
+    // otherwise keep the original page's behaviour (commit 79a6341 hid it).
+    if (tab.kind === 'admin') return adminPool().length > 0;
+    return true;
   });
 
   const persistentViews: TabButtonView[] = persistentTabs.map((tab) => {

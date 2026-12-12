@@ -13,6 +13,7 @@ import {
   resolveBuildSources,
   validatePack,
 } from '../src/index.ts';
+import { classifyCreativeTabs, normalizeCreativeTabs } from '../src/indexers.ts';
 import { parseArgs, run } from '../src/bin.ts';
 import { MemorySource, createHasherSource } from '@itemframe/assets';
 
@@ -978,5 +979,79 @@ describe('pack build filters', () => {
     // `--clean` must not have run: the previous good build is still there.
     const after = JSON.parse(await readFile(join(out, 'pack.json'), 'utf8')) as { schema: number };
     assert.equal(after.schema, before.schema);
+  });
+});
+
+describe('canonical creative tabs', () => {
+  const universe = [
+    'minecraft:stone',
+    'minecraft:oak_planks',
+    'minecraft:barrier',
+    'minecraft:command_block',
+    'minecraft:steel_pipe',
+  ];
+
+  it('fills defaults and keeps array order', () => {
+    const tabs = normalizeCreativeTabs(
+      [
+        {
+          id: 'building_blocks',
+          title: 'itemGroup.buildingBlocks',
+          icon: 'minecraft:stone',
+          items: ['minecraft:stone'],
+        },
+        { id: 'elements-plus.steel_pipe', items: ['minecraft:steel_pipe'] },
+      ],
+      universe,
+    );
+    assert.deepEqual(
+      tabs.map((tab) => [tab.id, tab.title, tab.icon, tab.items]),
+      [
+        ['building_blocks', 'itemGroup.buildingBlocks', 'minecraft:stone', ['minecraft:stone']],
+        // Default title rule: `itemGroup.<id>`; an omitted icon means "first item".
+        [
+          'elements-plus.steel_pipe',
+          'itemGroup.elements-plus.steel_pipe',
+          undefined,
+          ['minecraft:steel_pipe'],
+        ],
+        // Op items always end up in their own tab, appended last.
+        ['op', 'itemGroup.op', undefined, ['minecraft:barrier', 'minecraft:command_block']],
+      ],
+    );
+  });
+
+  it('never lets op items appear in a player tab', () => {
+    const tabs = normalizeCreativeTabs(
+      [{ id: 'building_blocks', items: ['minecraft:stone', 'minecraft:barrier'] }],
+      universe,
+    );
+    const building = tabs.find((tab) => tab.id === 'building_blocks');
+    assert.deepEqual(building?.items, ['minecraft:stone']);
+    const op = tabs.find((tab) => tab.id === 'op');
+    assert.ok(op && op.items.includes('minecraft:barrier'));
+  });
+
+  it('drops unknown items and empty tabs', () => {
+    const tabs = normalizeCreativeTabs(
+      [
+        { id: 'empty', items: ['minecraft:not_an_item'] },
+        { id: 'real', items: ['minecraft:stone'] },
+      ],
+      universe,
+    );
+    // The op tab is always present when the universe has operator items.
+    assert.deepEqual(tabs.map((tab) => tab.id), ['real', 'op']);
+  });
+
+  it('the heuristic classifier emits the same shape', () => {
+    const tabs = classifyCreativeTabs(['minecraft:stone', 'minecraft:barrier'], {});
+    assert.ok(tabs.length > 0);
+    for (const tab of tabs) {
+      assert.equal(typeof tab.id, 'string');
+      assert.equal(typeof tab.title, 'string');
+      assert.ok(Array.isArray(tab.items));
+    }
+    assert.ok(tabs.some((tab) => tab.id === 'op'));
   });
 });

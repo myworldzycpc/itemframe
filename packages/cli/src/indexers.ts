@@ -41,10 +41,31 @@ export interface BuiltIndexes {
   readonly creativeTabs: readonly CreativeTab[];
 }
 
-/** One creative-inventory tab. */
+/**
+ * One creative-inventory tab.
+ *
+ * This is the *only* creative-tab format: the CLI writes it to
+ * `index/creative-tabs.json` and a host may pass a curated list in the same shape.
+ * Display order is array order; the preset lays the tabs out top row then bottom row
+ * and paginates the overflow, so there are no row/column fields.
+ */
 export interface CreativeTab {
+  /** Stable id. `op` is reserved: its items are the admin tab's catalogue and are
+   * excluded from every other tab. */
   readonly id: string;
-  readonly name: string;
+  /** Translation key. Defaults to `itemGroup.<id>`. */
+  readonly title: string;
+  /** Icon item id. Omit to use the tab's first item. */
+  readonly icon?: string;
+  /** Catalogue, in authored order. */
+  readonly items: readonly string[];
+}
+
+/** Authored input for a curated tab list: `title` and `icon` are optional. */
+export interface CreativeTabInput {
+  readonly id: string;
+  readonly title?: string;
+  readonly icon?: string;
   readonly items: readonly string[];
 }
 
@@ -54,6 +75,13 @@ export interface BuildIndexOptions {
   readonly locale?: string;
   /** Include the recipe index. Defaults to `true`. */
   readonly recipes?: boolean;
+  /**
+   * Curated tab list, replacing the heuristic classifier.
+   *
+   * Entries follow the same canonical shape the index is written with; `title`
+   * defaults to `itemGroup.<id>` and `icon` defaults to the first item.
+   */
+  readonly creativeTabs?: readonly CreativeTabInput[];
   /** Emit progress lines. */
   readonly verbose?: boolean;
   readonly log?: (message: string) => void;
@@ -156,16 +184,109 @@ function extractMaxStackSize(definition: unknown): number | null {
 }
 
 /**
+ * Items that belong to the vanilla "Operator Utilities" tab.
+ *
+ * They are technically normal items, so a path heuristic would scatter them across
+ * the other tabs; vanilla hides them away instead. Matching them by id keeps them
+ * out of the player-facing tabs and in the `op` one.
+ */
+const OP_ITEM = /(^|\/)(command_block|chain_command_block|repeating_command_block|command_block_minecart|barrier|light|structure_block|structure_void|jigsaw|debug_stick|test_block|test_instance_block)$/;
+
+/** True when an item belongs to the operator tab. */
+export function isOpItem(itemId: string): boolean {
+  return OP_ITEM.test(idPath(itemId));
+}
+
+/**
+ * Normalise a tab list into the canonical format.
+ *
+ * Rules, in one place so the classifier and a host-supplied list behave identically:
+ *
+ * - known items only (unknown ids are dropped; the pack index is the item universe);
+ * - `title` defaults to `itemGroup.<id>`, `icon` defaults to the first item;
+ * - `op` items are collected into the `op` tab and removed from every other tab, so
+ *   nobody has to curate that twice;
+ * - the `op` tab is appended last (the admin tab sits at the end of the strip);
+ * - empty tabs are dropped (except nothing: an empty `op` tab is dropped too).
+ *
+ * Array order is display order: the preset fills the top row, then the bottom row,
+ * and paginates the overflow.
+ */
+export function normalizeCreativeTabs(
+  input: readonly CreativeTabInput[],
+  items: readonly string[],
+): CreativeTab[] {
+  const known = new Set(items);
+  const opItems = new Set<string>();
+  const pending: { id: string; title?: string; icon?: string; items: string[] }[] = [];
+
+  for (const entry of input) {
+    if (!entry || typeof entry.id !== 'string' || entry.id.length === 0) continue;
+    if (!Array.isArray(entry.items)) continue;
+    const ids: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of entry.items) {
+      if (typeof raw !== 'string' || raw.length === 0) continue;
+      const id = raw.includes(':') ? raw : `minecraft:${raw}`;
+      if (!known.has(id) || seen.has(id)) continue;
+      seen.add(id);
+      if (isOpItem(id)) opItems.add(id);
+      ids.push(id);
+    }
+    pending.push({
+      id: entry.id,
+      ...(entry.title !== undefined ? { title: entry.title } : {}),
+      ...(entry.icon !== undefined ? { icon: entry.icon } : {}),
+      items: ids,
+    });
+  }
+
+  // Operator items exist regardless of whether the authored list mentions them:
+  // vanilla always files them under the operator tab, never in a player-facing one.
+  for (const id of items) if (isOpItem(id)) opItems.add(id);
+
+  const out: CreativeTab[] = [];
+  for (const entry of pending) {
+    if (entry.id === 'op') continue;
+    // Op items never show up in a normal tab, even if the authored list repeated
+    // them there.
+    const ids = entry.items.filter((id) => !opItems.has(id));
+    if (ids.length === 0) continue;
+    out.push({
+      id: entry.id,
+      title: entry.title ?? `itemGroup.${entry.id}`,
+      ...(entry.icon !== undefined ? { icon: entry.icon } : {}),
+      items: ids,
+    });
+  }
+  const opList = [...opItems].sort();
+  if (opList.length > 0) {
+    const authored = pending.find((entry) => entry.id === 'op');
+    out.push({
+      id: 'op',
+      title: authored?.title ?? 'itemGroup.op',
+      ...(authored?.icon !== undefined ? { icon: authored.icon } : {}),
+      items: opList,
+    });
+  }
+  return out;
+}
+
+/**
  * Group items into tabs.
  *
- * Vanilla's creative tabs live in code, not data, so this cannot be exact. The
- * classification below is a deliberate, documented approximation based on id
- * patterns and tags; hosts that care about exact tabs should supply their own
- * `creative-tabs.json`, which the runtime prefers when present.
+ * Vanilla's creative tabs live in code, not data, so this is a deliberate,
+ * documented approximation based on id patterns and tags. It emits the canonical
+ * {@link CreativeTab} shape, so a pack built without a curated list still has the
+ * same file format as one built with `--creative-tabs`.
  */
-export function classifyCreativeTabs(items: readonly string[], tags: Readonly<Record<string, string[]>>): CreativeTab[] {
+export function classifyCreativeTabs(
+  items: readonly string[],
+  tags: Readonly<Record<string, string[]>>,
+): CreativeTab[] {
   const tabOf = (id: string): string => {
     const path = idPath(id);
+    if (isOpItem(id)) return 'op';
     if (/^(oak|spruce|birch|jungle|acacia|dark_oak|mangrove|cherry|pale_oak|bamboo|crimson|warped)_/.test(path)) return 'building_blocks';
     if (/(_stairs|_slab|_wall|_fence|_fence_gate|_door|_trapdoor|_button|_pressure_plate)$/.test(path)) return 'building_blocks';
     if (/(_planks|_log|_wood|_stem|_hyphae|_bricks|_block)$/.test(path)) return 'building_blocks';
@@ -197,27 +318,14 @@ export function classifyCreativeTabs(items: readonly string[], tags: Readonly<Re
     if (list) list.push(id);
     else grouped.set(tab, [id]);
   }
-  // The internal tab ids are heuristic buckets, but the labels must be the
-  // vanilla translation keys or every creative menu shows "itemGroup.misc".
-  // 26.4 has no misc tab (its contents were redistributed), so leftovers borrow
-  // the crafting-goods label rather than showing a raw key.
-  const TAB_LABELS: Readonly<Record<string, string>> = {
-    building_blocks: 'itemGroup.buildingBlocks',
-    natural: 'itemGroup.natural',
-    combat: 'itemGroup.combat',
-    food: 'itemGroup.foodAndDrink',
-    ingredients: 'itemGroup.ingredients',
-    redstone: 'itemGroup.redstone',
-    tools: 'itemGroup.tools',
-    misc: 'itemGroup.crafting',
-  };
-
-  const out: CreativeTab[] = [];
+  const authored: CreativeTabInput[] = [];
   for (const id of order) {
     const list = grouped.get(id);
-    if (list && list.length) out.push({ id, name: TAB_LABELS[id] ?? `itemGroup.${id}`, items: list.sort() });
+    if (list && list.length) authored.push({ id, items: list.sort() });
   }
-  return out;
+  const op = grouped.get('op');
+  if (op && op.length) authored.push({ id: 'op', items: op.sort() });
+  return normalizeCreativeTabs(authored, items);
 }
 
 /** Build every index the runtime can consume. */
@@ -252,6 +360,11 @@ export async function buildIndexes(
   }
   if (verbose) log(`  names (${locale}): ${Object.keys(names).length} (${namespaces.length} namespaces)`);
 
+  const creativeTabs = options.creativeTabs
+    ? normalizeCreativeTabs(options.creativeTabs, items)
+    : classifyCreativeTabs(items, await collectTags(reader));
+  if (verbose) log(`  creative tabs: ${creativeTabs.length}`);
+
   const tags = await collectTags(reader);
   if (verbose) log(`  tags: ${Object.keys(tags).length}`);
 
@@ -279,6 +392,6 @@ export async function buildIndexes(
     recipes,
     rawRecipes,
     stackLimits,
-    creativeTabs: classifyCreativeTabs(items, tags),
+    creativeTabs,
   };
 }

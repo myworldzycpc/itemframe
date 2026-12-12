@@ -218,6 +218,7 @@ export async function run(argv: readonly string[]): Promise<number> {
             version: stringFlag(parsed.flags, 'version'),
             locale: stringFlag(parsed.flags, 'locale'),
             stackLimits: stringFlag(parsed.flags, 'stack-limits'),
+            creativeTabs: stringFlag(parsed.flags, 'creative-tabs'),
             skipRecipes: boolFlag(parsed.flags, 'skip-recipes'),
             clean: boolFlag(parsed.flags, 'clean'),
             verbose,
