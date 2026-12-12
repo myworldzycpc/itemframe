@@ -1230,6 +1230,8 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
   function activateRecipe(recipe: Recipe): void {
     closeAlternatives();
     model.select(recipe);
+    // Any click starts from a clean preview: the failure path paints a new ghost.
+    options.onGhostRecipe?.(null);
     if (placementMode === 'preset') {
       if (!placeThroughPolicy(recipe)) return;
       onFill?.(recipe);
