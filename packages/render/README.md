@@ -20,9 +20,10 @@ ModelIR --projectQuads()--> DrawList --renderToSurface()--> PixelSurface
 ```
 
 - `src/pipeline.ts` — display transforms, view-space backface culling, painter sort,
-  front/side gui lighting, tint resolution. Shading keys off the **authored**
-  model-space face direction (`quad.face`), so an element/blockstate rotation moves
-  geometry but not brightness; culling still uses the rotation-moved normal.
+  front/side gui lighting, tint resolution. Shading is evaluated in **view space**
+  from the rotation-moved normal against a camera-relative light, so the left side of
+  an icon is always the bright one and the right side always dark, whatever an
+  element/blockstate rotation does; culling uses the same rotated normal.
 - `src/banner.ts` — `BANNER_BASE_TEXTURE`, `BANNER_DYE_COLORS`,
   `bannerTextureAlias()`: per-colour banner faces alias to the single white
   `entity/banner_base` sheet plus their dye tint during projection.
