@@ -17,7 +17,7 @@
    *
    * The menu is authored in GUI pixels and scaled with a transform. A transformed
    * child does not contribute its *scaled* size to normal document flow, so the
-   * root has to reserve width × scale itself �?the same contract as the shared
+   * root has to reserve width × scale itself the same contract as the shared
    * .if-screen. Without it a static page that stacks the menu under other content
    * overlaps it as soon as the scale is not 1.
    */
@@ -57,7 +57,7 @@
     height: 216px;
   }
 
-  /* .creative-pager { width: 195px; height: 24px } �?above the stage. */
+  /* .creative-pager { width: 195px; height: 24px } above the stage. */
   /* A single tab page has nothing to page through: the pager disappears entirely. */
   .if-preset-creative .if-preset-creative__pager[data-hidden="true"] {
     display: none;
@@ -141,7 +141,7 @@
     outline-offset: 1px;
   }
 
-  /* .creative-stage { width: 195px; height: 192px } �?tabs attach to the stage. */
+  /* .creative-stage { width: 195px; height: 192px } tabs attach to the stage. */
   .if-preset-creative .if-preset-creative__stage {
     position: absolute;
     left: 0;
@@ -201,16 +201,6 @@
     background: transparent;
     z-index: 5;
     display: none;
-    /*
-     * The sheet paints the field's groove, but at small scales the inset is all
-     * that separates the input from the panel. A static inset bevel (dark on the
-     * top-left, a faint light on the bottom-right) gives the field the sunken
-     * depth the original page's text field read as; the mirrored text layer adds
-     * the shadowed glyphs on top.
-     */
-    box-shadow:
-      inset 1px 1px 0 rgba(0, 0, 0, 0.55),
-      inset -1px -1px 0 rgba(255, 255, 255, 0.08);
   }
 
   .if-preset-creative .if-preset-creative__search[data-visible="true"] {
@@ -219,9 +209,6 @@
 
   .if-preset-creative .if-preset-creative__search:focus-within {
     outline: none;
-    box-shadow:
-      inset 1px 1px 0 rgba(0, 0, 0, 0.8),
-      inset -1px -1px 0 rgba(255, 255, 255, 0.14);
   }
 
   /*
@@ -311,7 +298,7 @@
    * load-bearing, not cosmetic: a full-panel overlay box would sit on top of the
    * grid and swallow every pointer event (the original page's bug). With
    * 'contents' the layer generates no box at all, so the only hit targets are the
-   * slot widgets �?and no ancestor opts out of hit testing.
+   * slot widgets and no ancestor opts out of hit testing.
    */
   .if-preset-creative .if-preset-creative__grid,
   .if-preset-creative .if-preset-creative__main {

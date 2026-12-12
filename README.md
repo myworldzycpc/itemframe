@@ -205,7 +205,7 @@ docs/         guides and design notes
 
 ### Tests
 
-795 tests across 135 suites, executed by Node's built-in runner against the
+794 tests across 135 suites, executed by Node's built-in runner against the
 TypeScript sources. There is no bundler in the test path, which keeps the feedback
 loop under a second and removes a whole class of "works in Vite, fails in CI"
 failures. `npm run typecheck` also typechecks the test files themselves.

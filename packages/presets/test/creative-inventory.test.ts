@@ -1418,23 +1418,6 @@ describe('stylesheet contract', () => {
     }
   });
 
-  it('gives the search field a static inset shadow, not an inline style', (t) => {
-    const { environment } = texturedEnvironment();
-    const preset = create(makeOptions({ environment }));
-    t.after(() => preset.dispose());
-
-    const css = creativeCss();
-    // A bevel reads the field as sunken text input; it lives in the stylesheet so
-    // a host can restyle or remove it without fighting an inline declaration.
-    assert.match(
-      css,
-      /__search\s*\{[\s\S]*?box-shadow:\s*[\s\S]*?inset 1px 1px 0 rgba\(0, 0, 0, 0\.55\)/,
-    );
-    assert.match(css, /__search:focus-within\s*\{[\s\S]*?box-shadow:/);
-    const search = element(preset, '[data-creative-search]');
-    assert.equal(search.style.getPropertyValue('box-shadow'), '', 'no inline shadow');
-  });
-
   it('leaves layout, sprites and state to the stylesheet', (t) => {
     const { environment } = texturedEnvironment();
     const preset = create(makeOptions({ environment }));
