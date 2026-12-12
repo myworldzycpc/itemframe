@@ -206,7 +206,11 @@ same plan, no timeouts.
 
 The library contains no Minecraft assets. `itemframe-cli` turns a client jar, mod
 jars and resource packs that *the user owns* into a `pack/` directory with a
-manifest and indexes. That directory is git-ignored and reproducible.
+manifest and indexes. That directory is git-ignored and reproducible. The generated
+`index/` is the runtime source of truth for precomputed data — including
+`index/creative-tabs.json`, the canonical `{ id, title?, icon?, items }` tab list
+the creative inventory reads; a site-specific `data/creative-tabs.json` is only a
+build-time input to `--creative-tabs`, not a runtime copy.
 
 This is both the legal position (see [legal.md](legal.md)) and the practical one:
 the original repos could not be updated to a new Minecraft version without the

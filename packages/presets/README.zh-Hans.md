@@ -60,7 +60,7 @@ model.inventory.get('furnace.output'); // { id: 'minecraft:iron_ingot', count: 1
 
 `createCreativeInventoryPreset({ tabs, environment, inventory?, unlockable?, onPick, ... })` 和 `createRecipeBookPreset({ index, environment, canCraft, onFill, showCounts?, placement?, ... })` 是建立在上述模型之上的自包含、可交互 DOM 面板。点击经由带共享 `Cursor` 的 `Menu` 路由，槽位是 `SlotWidget`，工具提示来自 document 级的 `TooltipManager`。创造菜单重建原站的 195×216 布局（可翻页标签条、按行滚动的物品网格、固定尺寸滚动条滑块、持久标签页、可绑定的生存/快捷栏行、创造模式选择槽点击矩阵、按标签页切换的快速移动提供者、销毁槽，以及可选的解锁模式和“只显示已有物品”过滤）；配方书重建 147×166 的书（五个分类标签页、5×4 网格、带高亮精灵与不可合成虚影的仅可合成开关、3×3 原料预览与两行多配方工具提示的备选配方弹窗、点击放置，以及同时提供 `inventory` + `gridSlots` 时默认 `'preset'` 的自我放置策略）。配方书没有长按手势：点击即选中并放置，所有文案（包括通过 `itemframe.recipe_book.category.*` 命名的标签页和原版 `gui.recipebook.moreRecipes` 提示）都走 `uiText`；数量角标通过 `showCounts` 选择加入（原页面不显示数量）。
 
-创造预设只接收 `CreativeTab[]`，自己不读取数据文件。若站点保留原页面的精选 `data/creative-tabs.json`（`tabs[].key/title/icon/items`），映射为 `key → id`、`title`（原版 `itemGroup.*` 分类键）→ 翻译后的 `title`、`icon → icon`、`items → items`。完整文档：`docs/zh-Hans/presets-ui.md`。
+创造预设只接收 `CreativeTab[]`，自己不读取数据文件。运行时的规范来源是包里的 `index/creative-tabs.json`（`{ id, title?, icon?, items }`，由 CLI 从精选的 `data/creative-tabs.json` 或启发式分类器写出）；把每个条目映射为 `{ id, title: { translate: title }, icon, items }`。`title` 是翻译键，默认 `itemGroup.<id>`；`icon` 默认第一个物品；`op` 是保留的管理员目录；数组顺序就是显示顺序。完整文档：`docs/zh-Hans/presets-ui.md`。
 
 ## 配方书与计算器
 

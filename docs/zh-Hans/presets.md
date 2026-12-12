@@ -173,7 +173,7 @@ import { FurnaceSimulation, createFuelLookup, createSmeltLookup } from '@itemfra
 
 `CreativeInventoryModel({ tabs, locale?, initialTab? })` 是一个标签条加上 9×5 分页、可搜索的目录。`CREATIVE_COLUMNS = 9`、`CREATIVE_ROWS = 5`、`CREATIVE_PAGE_SIZE = 45`；`tabs[i].items` 可以是 id 或堆叠，每个条目都会规范化为单个单位。对应的 DOM 面板是 `createCreativeInventoryPreset`，见 [presets-ui.md](presets-ui.md)。
 
-**站点**的精选创造标签页数据保留原页面的形状——`tabs[].key/title/icon/items`——而库接收的是 `CreativeTab[]`（`{ id, title, icon?, items }`）。映射是机械的：`key → id`、`title → { translate: 'itemGroup.<key>', fallback: <原标题> }`、`icon → icon`、`items → items`，于是分类通过原版 `itemGroup.*` 键翻译。CLI 生成的 `index/creative-tabs.json`（`[{ id, name, items }]`）是同一份数据，其中 `name` 已经是该 `itemGroup.*` 键。预设本身不读取任何文件：宿主把其中一个映射成 `CreativeTab[]`。见[创造模式物品栏预设](presets-ui.md#创造模式物品栏预设)。
+**规范**创造标签数据是包里的 `index/creative-tabs.json`（`{ id, title?, icon?, items }`）；`data/creative-tabs.json` 只是 `itemframe-cli pack build --creative-tabs <file>` 的可选构建时输入，形状相同。`title` 是翻译键，默认 `itemGroup.<id>`；`icon` 默认标签页首个物品；`items` 是物品 id；数组顺序就是显示顺序。`op` 保留给管理员物品并追加在最后；预设把它映射到管理员持久标签页。预设本身接收 `CreativeTab[]`（运行时类型的 `title` 是 `TextComponent`、`items` 是 `string | ItemStack`），因此宿主把 `title` → `{ translate: title }`、`icon` → 物品 id、`items` → id 列表。见[创造模式物品栏预设](presets-ui.md#创造模式物品栏预设)。
 
 ```ts
 import { CreativeInventoryModel } from '@itemframe/presets';

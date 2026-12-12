@@ -199,7 +199,7 @@ plain JSON, deterministic, and (per `pack.json.indexes`) referenced by name:
 | `index/names.<locale>.json` | `{ "translation.key": "text" }` | tooltips, recipe book |
 | `index/tags.json` | `{ "minecraft:planks": ["minecraft:oak_planks", ...] }` | recipe matching |
 | `index/stack-limits.json` | `{ "minecraft:ender_pearl": 16 }` | inventory stack sizes |
-| `index/creative-tabs.json` | `[{ "id", "name", "items": [...] }]` | creative inventory |
+| `index/creative-tabs.json` | `[{ "id", "title", "icon?", "items": [...] }]` — `title` is a translation key, `icon` an item id | creative inventory; the canonical tab list the creative overlay reads |
 | `index/recipes.json` | `{ "schema": 1, "recipes": { "<path>": <raw recipe JSON> }, "tags": {...} }` | recipe book, planner |
 
 `index/recipes.json` stores **raw** recipe JSON, not normalised recipes: the
@@ -211,13 +211,19 @@ Current runtime consumption should be stated plainly: `createItemFrame` reads
 `index/stack-limits.json`, `index/recipes.json` and `index/models.json`. The models
 index is passed to `ModelResolver` as `knownModels`, so the item fallback chain
 skips candidates the pack does not contain instead of requesting each one and
-paying a 404; packs without the index keep the old probing behaviour. The `items`,
-`tags` and `creative-tabs` indexes are produced and validated but not yet read by
-the bundled runtime; treat them as build artifacts/tooling inputs, and pass
-`items` into the preset models yourself if you want them. In `creative-tabs.json`
-each entry's `name` is a vanilla `itemGroup.*` translation key; map the array to
-`CreativeTab[]` yourself when building `createCreativeInventoryPreset` (see
-[presets-ui.md](presets-ui.md#creative-inventory-preset)).
+paying a 404; packs without the index keep the old probing behaviour. The
+`creative-tabs` index is the **canonical creative-tab source**: the creative
+inventory (the original site's overlay) reads it from the pack, and there is no
+separate host-fetched copy any more. `data/creative-tabs.json` is only an optional
+*build-time* input to `itemframe-cli pack build --creative-tabs <file>`; it has the
+same shape and the CLI normalises it (`title` defaults to `itemGroup.<id>`, `icon`
+to the first item, unknown items and empty tabs are dropped, `op` items move to the
+appended `op` tab). The preset itself still takes `CreativeTab[]` (its runtime TS
+type has a `TextComponent` title and `string | ItemStack` items), so the host maps
+each canonical entry to it: `title` → `{ translate: title }`, `icon` → that item
+id, `items` → the ids. The `items` and `tags` indexes are produced and validated
+but not read by `createItemFrame`; treat them as build artifacts/tooling inputs and
+pass `items` into the preset models yourself if you want them.
 
 Minecraft does not ship stack sizes as data (they live in item components, which
 are code), so a pack may have no useful `stack-limits` index. `createItemFrame`

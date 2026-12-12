@@ -36,6 +36,7 @@ itemframe-cli pack build [options]
   --version <string>      Minecraft version recorded in the manifest
   --locale <locale>       locale for the name index (default en_us)
   --stack-limits <json>   merge a JSON stack-size table into index/stack-limits.json
+  --creative-tabs <json>  normalise a curated creative-tab list into index/creative-tabs.json
   --skip-recipes          do not build the recipe index (build and merge)
   --clean                 delete the output directory first
   --verbose               print per-step counts
@@ -71,6 +72,52 @@ The heuristic is deliberately shallow: it does **not** walk dependencies, so a
 file that references the id under another name (an aliased texture, a shared
 language file, a parent model in a shared path) is not pulled in. Add an
 `--include-path` for those.
+
+### Creative tabs
+
+`index/creative-tabs.json` is the canonical creative-tab list the runtime reads;
+there is no separate host copy at runtime. `--creative-tabs <file>` replaces the
+heuristic classifier with a curated list at build time. The file is either a JSON
+array or `{ "tabs": [...] }`; each entry is `{ id, title?, icon?, items }`:
+
+```bash
+itemframe-cli pack build \
+  --client ~/.minecraft/versions/1.21.5/1.21.5.jar \
+  --creative-tabs data/creative-tabs.json \
+  --out ./packs/vanilla
+```
+
+The CLI normalises the input to the canonical shape, so the index format is the
+same whether you curated it or not:
+
+```json
+[
+  {
+    "id": "building_blocks",
+    "title": "itemGroup.buildingBlocks",
+    "icon": "bricks",
+    "items": ["minecraft:acacia_boat", "minecraft:acacia_button"]
+  }
+]
+```
+
+- `title` is a translation key and defaults to `itemGroup.<id>`.
+- `icon` is an item id and defaults to the tab's first item (the field is omitted).
+- `items` are item ids; bare ids are normalised to `minecraft:`.
+- Array order is display order: the preset fills the top row, then the bottom row,
+  then paginates the overflow with the strip pager. There are no row/column or
+  `alignedRight` fields.
+- `op` is a reserved id. The CLI collects every operator item (`isOpItem`:
+  command blocks, barrier, light, structure block/void, jigsaw, debug stick and
+  test blocks) into the `op` tab, removes them from every other tab, and appends
+  that tab last. The preset renders it as the fixed "管理员用品" admin tab, laid
+  out only when the pack has op items.
+- Unknown item ids and empty tabs are dropped.
+
+Without `--creative-tabs` the pattern classifier runs and emits the **same**
+canonical shape, so a pack's index never changes format. `pack merge` rebuilds the
+index with the classifier and does not take a curated list (curate the final build
+with `--creative-tabs` if needed).
 
 ### Minecraft's asset store
 
@@ -128,7 +175,7 @@ packs/vanilla-1.21.5/
     ├── names.<locale>.json   # translation table
     ├── tags.json             # tag id -> members
     ├── stack-limits.json     # item id -> max stack size
-    ├── creative-tabs.json    # presentation groups
+    ├── creative-tabs.json    # canonical tab list ([{ id, title, icon?, items }])
     └── recipes.json          # raw recipe JSON + tags
 ```
 
@@ -171,7 +218,7 @@ present when a filter was used, so unfiltered builds stay byte-comparable):
 | `names` | tooltips, recipe book | one fetch instead of per-namespace lang files |
 | `tags` | recipe matching | expands nested tags once, offline |
 | `stack-limits` | inventory | avoids walking every item definition |
-| `creative-tabs` | creative inventory | vanilla tabs live in code, not data; each entry's `name` is the `itemGroup.*` key a host maps to `CreativeTab[]` |
+| `creative-tabs` | creative inventory | canonical `[{ id, title, icon?, items }]` list; the runtime reads it as the single creative-tab source |
 | `recipes` | recipe book, planner | parsing 1,400 files at load is seconds |
 
 `index/recipes.json` stores the **raw** recipe JSON (plus tags), not normalised

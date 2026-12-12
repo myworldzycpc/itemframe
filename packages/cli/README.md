@@ -179,7 +179,7 @@ packs/site/
     ├── names.<locale>.json   # translation table
     ├── tags.json             # tag id -> members
     ├── stack-limits.json     # item id -> max stack size
-    ├── creative-tabs.json    # presentation groups (approximate; see below)
+    ├── creative-tabs.json    # canonical tabs ([{ id, title, icon?, items }])
     └── recipes.json          # raw recipe JSON + tags
 ```
 
@@ -187,9 +187,36 @@ packs/site/
 runtime re-parses them with the same parser the CLI used, so there is exactly one
 definition of what a recipe means.
 
-`creative-tabs.json` is an approximation — vanilla's creative tabs are defined in
-code, not data — so the classification is pattern based and documented. Hosts that
-need exact tabs can ship their own index; the runtime prefers it when present.
+### Creative tabs
+
+`index/creative-tabs.json` is the canonical creative-tab list and the runtime reads
+it directly; there is no separate host copy. Pass a curated list with
+`--creative-tabs <file>` (a JSON array or `{ "tabs": [...] }`); each entry is
+`{ id, title?, icon?, items }`:
+
+```bash
+npx itemframe-cli pack build \
+  --client ~/.minecraft/versions/1.21.5/1.21.5.jar \
+  --creative-tabs data/creative-tabs.json \
+  --out ./packs/vanilla
+```
+
+The CLI normalises the input, so curated and heuristic builds share one index
+format:
+
+- `title` is a translation key and defaults to `itemGroup.<id>`;
+- `icon` is an item id and defaults to the tab's first item;
+- `items` are item ids; bare ids become `minecraft:`;
+- array order is display order (top row → bottom row → strip pager), with no
+  row/column/`alignedRight` fields;
+- `op` is reserved: all operator items (`isOpItem`: command blocks, barrier,
+  light, structure block/void, jigsaw, debug stick, test blocks) move to an `op`
+  tab appended last, and are removed from every other tab;
+- unknown item ids and empty tabs are dropped.
+
+Without `--creative-tabs` the pattern classifier runs and emits the **same**
+canonical shape. `pack merge` rebuilds indexes with the classifier and does not
+accept a curated list, so curate the final `pack build` if needed.
 
 ## Reproducibility
 

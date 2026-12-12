@@ -113,10 +113,13 @@ click selects and places, and every string (including the tab names, via
 `gui.recipebook.moreRecipes` hint) goes through `uiText`; count badges are opt-in
 with `showCounts` (the original page shows no quantities).
 
-The creative preset takes `CreativeTab[]` and reads no data file itself. A site
-that keeps the original page's curated `data/creative-tabs.json`
-(`tabs[].key/title/icon/items`) maps `key → id`, `title` (a vanilla `itemGroup.*`
-category key) → a translated `title`, `icon → icon`, `items → items`. Full docs:
+The creative preset takes `CreativeTab[]` and reads no data file itself. The
+runtime's canonical source is the pack's `index/creative-tabs.json`
+(`{ id, title?, icon?, items }`, written by the CLI from a curated
+`data/creative-tabs.json` or from its heuristic classifier); map each entry to
+`{ id, title: { translate: title }, icon, items }`. `title` is a translation key
+defaulting to `itemGroup.<id>`, `icon` defaults to the first item, `op` is the
+reserved/admin catalogue, and array order is display order. Full docs:
 `docs/en/presets-ui.md`.
 
 ## Recipe book and calculator

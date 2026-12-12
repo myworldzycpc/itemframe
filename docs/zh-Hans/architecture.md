@@ -152,7 +152,7 @@ Canvas 和 CSS 3D 后端以有意思的方式不同：Canvas 是带画家排序�
 
 ### 4.4 数据是构建出来的，从不提交
 
-库中不包含任何 Minecraft 资源。`itemframe-cli` 把*用户自己拥有的*客户端 jar、模组 jar 和资源包变成带清单和索引的 `pack/` 目录。该目录被 git 忽略，且可复现。
+库中不包含任何 Minecraft 资源。`itemframe-cli` 把*用户自己拥有的*客户端 jar、模组 jar 和资源包变成带清单和索引的 `pack/` 目录。该目录被 git 忽略，且可复现。生成的 `index/` 是预计算数据的运行时唯一来源——包括 `index/creative-tabs.json`，即创造模式物品栏读取的规范 `{ id, title?, icon?, items }` 标签清单；站点自己的 `data/creative-tabs.json` 只是 `--creative-tabs` 的构建时输入，不是运行时副本。
 
 这既是合规立场（见 [legal.md](legal.md)），也是实际考虑：原来的仓库如果没有原作者的离线脚本，就无法更新到新的 Minecraft 版本。
 

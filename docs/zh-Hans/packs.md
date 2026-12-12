@@ -145,12 +145,12 @@ dataPath('recipe', 'minecraft:oak_planks', 'json');
 | `index/names.<locale>.json` | `{ "translation.key": "text" }` | 工具提示、配方书 |
 | `index/tags.json` | `{ "minecraft:planks": ["minecraft:oak_planks", ...] }` | 配方匹配 |
 | `index/stack-limits.json` | `{ "minecraft:ender_pearl": 16 }` | 物品栏堆叠上限 |
-| `index/creative-tabs.json` | `[{ "id", "name", "items": [...] }]` | 创造模式物品栏 |
+| `index/creative-tabs.json` | `[{ "id", "title", "icon?", "items": [...] }]`——`title` 是翻译键，`icon` 是物品 id | 创造模式物品栏；创造覆盖层读取的规范标签清单 |
 | `index/recipes.json` | `{ "schema": 1, "recipes": { "<path>": <raw recipe JSON> }, "tags": {...} }` | 配方书、规划器 |
 
 `index/recipes.json` 存的是**原始**配方 JSON，而非规范化后的配方：运行时用 `buildRecipeIndex` 重新解析，因此该文件永远不会冻结解析器的输出模型。
 
-当前运行时的消费情况应当直说：`createItemFrame` 会读取 `index/names.<locale>.json`（回退到按命名空间的 lang 文件）、`index/stack-limits.json`、`index/recipes.json` 和 `index/models.json`。模型索引会作为 `knownModels` 传给 `ModelResolver`，因此物品回退链会跳过包中不存在的候选，而不是逐个请求并付出 404 代价；没有索引的包保持旧的探测行为。`items`、`tags`、`creative-tabs` 索引会被生成和校验，但捆绑的运行时尚未读取；把它们当作构建产物/工具输入，如果你需要，就自己把 `items` 传给预设模型。`creative-tabs.json` 里每个条目的 `name` 是原版 `itemGroup.*` 翻译键；构建 `createCreativeInventoryPreset` 时自行把数组映射成 `CreativeTab[]`（见 [presets-ui.md](presets-ui.md#创造模式物品栏预设)）。
+当前运行时的消费情况应当直说：`createItemFrame` 会读取 `index/names.<locale>.json`（回退到按命名空间的 lang 文件）、`index/stack-limits.json`、`index/recipes.json` 和 `index/models.json`。模型索引会作为 `knownModels` 传给 `ModelResolver`，因此物品回退链会跳过包中不存在的候选，而不是逐个请求并付出 404 代价；没有索引的包保持旧的探测行为。`creative-tabs` 索引是**规范创造标签来源**：创造模式物品栏（原站点的覆盖层）从包中读取它，运行时不再有单独的宿主抓取副本。`data/creative-tabs.json` 只是 `itemframe-cli pack build --creative-tabs <file>` 的可选*构建时*输入；形状相同，CLI 会规范化它（`title` 默认 `itemGroup.<id>`、`icon` 默认首个物品、未知物品和空标签页丢弃、`op` 物品移到追加在最后的 `op` 标签页）。预设本身仍接收 `CreativeTab[]`（其运行时 TS 类型的 `title` 是 `TextComponent`、`items` 是 `string | ItemStack`），因此宿主把每个规范条目映射过去：`title` → `{ translate: title }`、`icon` → 该物品 id、`items` → id 列表。`items` 和 `tags` 索引会被生成和校验，但 `createItemFrame` 不读取；把它们当作构建产物/工具输入，如果你需要，就自己把 `items` 传给预设模型。
 
 Minecraft 不以数据形式提供堆叠上限（它们在物品组件里，也就是代码里），因此包可能没有有用的 `stack-limits` 索引。`createItemFrame` 接受一张宿主表叠加在索引之上：`createItemFrame({ stackLimits: { diamond_sword: 1, snowball: 16 } })` —— 键可以是裸 id，会补全为 `minecraft:<path>`，非正/非有限值被丢弃，同一 id 上宿主值覆盖索引值。`itemframe-cli pack build --stack-limits <json>` 则把同样的表写进索引。
 

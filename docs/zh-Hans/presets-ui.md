@@ -44,7 +44,7 @@ creative.scrollByRows(1);                     // 按行滚动目录
 | `isUnlocked` | `(id) => boolean`，默认“一切已解锁”；仅在预设 `unlockable`（或旧接口 `mode: 'unlocked'`）时生效 |
 | `unlockable` | `true` 加入“只显示已有物品”复选框，并让 `isUnlocked` 拒绝的物品不可拾取；默认 `false`（原版创造模式） |
 | `columns` / `rows` | 物品网格形状；默认编写的 `9` / `5`。行数计算为 `ceil(itemCount / columns) - rows` |
-| `showPersistentTabs` | 要显示的持久标签页 id；默认除 `admin` 外的全部 |
+| `showPersistentTabs` | 要显示的持久标签页 id；默认全部显示，但 `admin` 只有在规范标签数据包含 `op` 物品时才布局 |
 | `inventory` | 快捷栏行和生存物品栏标签页绑定的玩家 `InventoryState`；省略时预设拥有一个使用标准 `main.0…26` / `hotbar.0…8` id 的空状态 |
 | `onPick` | `(stack \| null, 'take' \| 'destroy') => void`，在目录或销毁槽动作已作用到光标后触发 |
 | `scale` | 初始缩放；默认 `environment.scale ?? 1` |
@@ -56,29 +56,24 @@ creative.scrollByRows(1);                     // 按行滚动目录
 
 ### 标签页数据
 
-预设只接收 `CreativeTab[]`，自己不读取任何数据文件。若站点保留原页面的精选 `data/creative-tabs.json`（`tabs[].key/title/icon/items`），逐项机械映射即可：
+预设只接收 `CreativeTab[]`，自己不读取任何数据文件。规范创造标签清单是包里的 `index/creative-tabs.json`，由 `itemframe-cli pack build` 写出（可选地通过 `--creative-tabs <file>` 从精选的 `data/creative-tabs.json` 生成）。条目是 `{ id, title?, icon?, items }`，宿主把它映射成预设的运行时 `CreativeTab`：
 
-| 原页面字段 | `CreativeTab` 字段 |
+| 索引字段 | `CreativeTab` 字段 |
 |---|---|
-| `key` | `id` |
-| `title` | 作为 `title`：`{ translate: 'itemGroup.<key>', fallback: <原标题> }` |
-| `icon` | `icon`（物品 id 或堆叠；可选） |
-| `items` | `items` |
+| `id` | `id` |
+| `title`——翻译键，默认 `itemGroup.<id>` | `title`，作为 `{ translate: title, fallback: <人性化 id> }` |
+| `icon`——物品 id，默认标签页第一个物品 | `icon`（物品 id；省略时回退到第一个物品） |
+| `items`——物品 id | `items` |
 
-分类键就是原版创造模式分组，因此标签名会随游戏自己的 `itemGroup.*` 键翻译。CLI 已经把同样的数据写成 `index/creative-tabs.json` 的 `[{ id, name, items }]`，其中 `name` 就是 `itemGroup.*` 键；这是宿主可以映射的另一份文件。`packages/cli/src/indexers.ts` 里的分类器目前会产出这些键：
+CLI 会规范化整份清单，因此无论精选还是启发式分类，索引格式都一致：
 
-| 桶 id | `name` |
-|---|---|
-| `building_blocks` | `itemGroup.buildingBlocks` |
-| `natural` | `itemGroup.natural` |
-| `combat` | `itemGroup.combat` |
-| `food` | `itemGroup.foodAndDrink` |
-| `ingredients` | `itemGroup.ingredients` |
-| `redstone` | `itemGroup.redstone` |
-| `tools` | `itemGroup.tools` |
-| `misc` | `itemGroup.crafting`（26.4 没有杂项标签页） |
+- **数组顺序就是显示顺序。** 预设先填顶行、再填底行，溢出部分由标签条翻页器分页。不再有 row/column 或 `alignedRight` 字段。
+- **`title` 默认 `itemGroup.<id>`**，**`icon` 默认标签页第一个物品**；裸物品 id 会规范化为 `minecraft:`。
+- **`op` 是保留 id。** CLI 把所有管理员物品（`isOpItem`：命令方块、屏障、光源、结构方块/空结构方块、拼图方块、调试棒和测试方块）收集进 `op` 标签页，从其他标签页移除，并把该标签页追加到最后。预设把它映射成固定的“管理员用品”管理员持久标签页，只有规范数据里存在 op 物品时才布局该标签页；运行时侧 `admin` 可作为 `op` 的别名。
+- **搜索标签页搜索所有玩家标签页的并集**，按标签页顺序去重（预设的 `searchPool()`）。管理员/op 目录不属于该并集。
+- **未知物品 id 和空标签页会被丢弃**（包括空的 `op` 标签页）。
 
-站点自己的精选列表才是真实分类的来源；把映射后的标签页传给 `createCreativeInventoryPreset({ tabs, … })`。
+不传 `--creative-tabs` 时 CLI 的模式分类器运行并输出同一套规范形状，因此没有精选清单的包保持相同索引格式；它的桶 id 和默认值只是分类器的近似，不代表原版代码内的标签页。
 
 ### 返回值
 
@@ -119,12 +114,12 @@ creative.scrollByRows(1);                     // 按行滚动目录
 ### 标签页
 
 - **物品标签页按条翻页。** 一次可见十个物品标签页；舞台上方的翻页按钮翻动标签条（`n / m` 标签，到两端时禁用），标签条本身不会被滚轮滚动。
-- **每个标签页绘制自己的 `icon`。** `CreativeTab.icon`（来自精选 `tabs[].icon`）优先于标签页的第一个目录物品；没有时回退到第一个物品。图标以一个槽位尺寸构建，并放在标签按钮内部。
-- **持久标签页是预设自带的界面装饰。** 四个内置标签页位于 `DEFAULT_PERSISTENT_TABS`：`hotbar`（顶行第 5 列）、`search`（顶行第 6 列）、`admin`（底行第 5 列）和 `inventory`（底行第 6 列）。标题是可翻译的（`itemframe.creative.*`，回退到原来的中文）。它们不参与翻页：只要被配置，就会在固定槽位中被布局（`display: block`）。`showPersistentTabs` 选择启用哪些；默认包含 `hotbar`、`search` 和 `inventory`，隐藏 `admin`——原站在 commit `79a6341` 中移除了管理员标签页。
-- **搜索标签页**显示搜索框（进入时聚焦，Escape 清空），并在一个由所有已提供标签页物品并集构成的合成目录上复用 `CreativeInventoryModel`，因此排序（前缀优先于子串）、行窗口和变更事件都是模型的，而不是第二套实现。
+- **每个标签页绘制自己的 `icon`。** 规范数据的 `icon` 字段（物品 id）优先于标签页的第一个目录物品；没有时回退到第一个物品。图标以一个槽位尺寸构建，并放在标签按钮内部。
+- **持久标签页是预设自带的界面装饰。** 四个内置标签页位于 `DEFAULT_PERSISTENT_TABS`：`hotbar`（顶行第 5 列）、`search`（顶行第 6 列）、`admin`（底行第 5 列）和 `inventory`（底行第 6 列）。标题是可翻译的（`itemframe.creative.*`，回退到原来的中文）。它们不参与翻页：只要被配置，就会在固定槽位中被布局（`display: block`）。`showPersistentTabs` 选择启用哪些；默认四个都会布局，只有 `admin` 例外——它仅在规范标签数据包含 `op` 目录时出现（原站在 commit `79a6341` 中移除了写死的管理员标签页；现在由数据决定）。
+- **搜索标签页**显示搜索框（进入时聚焦，Escape 清空），并在一个由所有**玩家**标签页物品并集（排除管理员/`op`）构成的合成目录上复用 `CreativeInventoryModel`，按标签页顺序去重，因此排序（前缀优先于子串）、行窗口和变更事件都是模型的，而不是第二套实现。
 - **生存物品栏标签页**显示 `tab_inventory` 面板图集、27 个 `main.*` 槽位、始终可见的快捷栏行和销毁槽；标题为空，因为原版图集本身带有标题。
 - **“已保存的快捷栏”标签页**显示 `tab_items` 图集和始终可见的快捷栏行，隐藏网格和主物品栏层。它没有自己的已保存快捷栏数据源（见[尚存的缺口](#尚存的缺口)）。
-- **管理员标签页**被配置时，是 9×5 的空选择槽网格，滚动条为禁用状态；没有管理员物品池。
+- **管理员标签页**是规范 `op` 标签页的归宿：只有数据里有 op 物品时才布局，是没有可滚动内容时滚动条禁用的 9×5 选择槽网格。op 目录目前只决定该标签页是否显示；选择槽网格本身还没有管理员物品池（和之前的缺口一样）。
 - **销毁槽保持为空。** 原版图集已经画了 X，因此预设包装了图标环境，让对 `null` 绘制回退图的工厂也无法在槽里放入物品；点击它仍会丢弃携带的堆叠。
 
 ### 逐行滚动

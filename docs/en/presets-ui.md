@@ -62,7 +62,7 @@ creative.scrollByRows(1);                     // row-based catalogue scrolling
 | `isUnlocked` | `(id) => boolean`, default "everything is unlocked"; only consulted when the preset is `unlockable` (or legacy `mode: 'unlocked'`) |
 | `unlockable` | `true` adds the "只显示已有物品" checkbox and makes items rejected by `isUnlocked` untakeable; default `false` (vanilla creative) |
 | `columns` / `rows` | item-grid shape; default the authored `9` / `5`. Row arithmetic is `ceil(itemCount / columns) - rows` |
-| `showPersistentTabs` | ids of the persistent tabs to show; default every tab except `admin` |
+| `showPersistentTabs` | ids of the persistent tabs to show; default all of them, except that `admin` is laid out only when the canonical tab data contains `op` items |
 | `inventory` | player `InventoryState` the hotbar row and survival-inventory tab bind to; omit it and the preset owns an empty one with the standard `main.0…26` / `hotbar.0…8` ids |
 | `onPick` | `(stack \| null, 'take' \| 'destroy') => void`, fired after a catalogue or destroy-slot action has been applied to the cursor |
 | `scale` | initial scale; default `environment.scale ?? 1` |
@@ -80,36 +80,43 @@ alone does not restrict anything — the `unlockable` switch is the opt-in.
 
 ### Tab data
 
-The preset takes `CreativeTab[]` and does not read any data file itself. A site
-that keeps the original page's curated `data/creative-tabs.json`
-(`tabs[].key/title/icon/items`) maps each entry mechanically:
+The preset takes `CreativeTab[]` and does not read a data file itself. The
+canonical creative-tab list is the pack's `index/creative-tabs.json`, written by
+`itemframe-cli pack build` (optionally from a curated `data/creative-tabs.json`
+passed with `--creative-tabs <file>`). Its entries are `{ id, title?, icon?, items }`
+and the host maps them to the preset's runtime `CreativeTab`:
 
-| Original page field | `CreativeTab` field |
+| Index field | `CreativeTab` field |
 |---|---|
-| `key` | `id` |
-| `title` | `title` as `{ translate: 'itemGroup.<key>', fallback: <original title> }` |
-| `icon` | `icon` (an item id or stack; optional) |
-| `items` | `items` |
+| `id` | `id` |
+| `title` — translation key, default `itemGroup.<id>` | `title` as `{ translate: title, fallback: <humanised id> }` |
+| `icon` — item id, default the tab's first item | `icon` (item id; omit to fall back to the first item) |
+| `items` — item ids | `items` |
 
-The category keys are the vanilla creative groups, so the tab labels translate
-with the game's own `itemGroup.*` keys. The CLI already writes the same data to
-`index/creative-tabs.json` as `[{ id, name, items }]`, with `name` set to the
-`itemGroup.*` key; that is the other file a host can map from. The classifier in
-`packages/cli/src/indexers.ts` currently emits these keys:
+The CLI normalises the whole list, so the index format is identical whether the
+data was curated or classified heuristically:
 
-| Bucket id | `name` |
-|---|---|
-| `building_blocks` | `itemGroup.buildingBlocks` |
-| `natural` | `itemGroup.natural` |
-| `combat` | `itemGroup.combat` |
-| `food` | `itemGroup.foodAndDrink` |
-| `ingredients` | `itemGroup.ingredients` |
-| `redstone` | `itemGroup.redstone` |
-| `tools` | `itemGroup.tools` |
-| `misc` | `itemGroup.crafting` (26.4 has no misc tab) |
+- **Array order is display order.** The preset fills the top row, then the bottom
+  row, then paginates the overflow with the tab-strip pager. There are no
+  row/column or `alignedRight` fields.
+- **`title` defaults to `itemGroup.<id>`** and **`icon` defaults to the tab's first
+  item**; bare item ids are normalised to `minecraft:`.
+- **`op` is a reserved id.** The CLI collects every operator item (`isOpItem`:
+  command blocks, barrier, light, structure block/void, jigsaw, debug stick and
+  test blocks) into the `op` tab, removes them from every other tab, and appends
+  that tab last. The preset maps it to its fixed “管理员用品” admin persistent tab and
+  lays that tab out only when the canonical data contains op items; `admin` is
+  accepted as an alias for `op` on the runtime side.
+- **The search tab searches the union of every player tab**, deduped in tab order,
+  in the order the tabs are listed (the preset's `searchPool()`). The admin/op
+  catalogue is not part of that union.
+- **Unknown item ids are dropped and empty tabs are dropped** (including an empty
+  `op` tab).
 
-The site's curated list is the source of truth for the real categories; pass its
-mapped tabs to `createCreativeInventoryPreset({ tabs, … })`.
+Without `--creative-tabs` the CLI's pattern classifier runs and emits the same
+canonical shape, so a pack built without a curated list keeps the same index
+format; its bucket ids and defaults are the classifier's approximation, not
+vanilla's in-code tabs.
 
 ### Result
 
@@ -157,30 +164,34 @@ those numbers as custom properties per part (`--if-x`, `--if-y`, `--if-w`,
 - **Item tabs page as a strip.** Ten item tabs are visible at a time; the page
   buttons above the stage page the strip (`n / m` label, disabled at the ends) and
   the tab strip itself is never scrolled by the wheel.
-- **Each tab draws its own `icon`.** `CreativeTab.icon` (from the curated
-  `tabs[].icon`) wins over the tab's first catalogue item; a tab without one falls
-  back to its first item. The icon is built at one slot size and lives inside the
-  tab button.
+- **Each tab draws its own `icon`.** A canonical tab's `icon` field (an item id)
+  wins over the tab's first catalogue item; a tab without one falls back to its
+  first item. The icon is built at one slot size and lives inside the tab button.
 - **Persistent tabs are preset chrome.** Four built-in tabs live in
   `DEFAULT_PERSISTENT_TABS`: `hotbar` (top row, column 5), `search` (top, 6),
   `admin` (bottom, 5) and `inventory` (bottom, 6). Their titles are translatable
   (`itemframe.creative.*` with the original Chinese fallbacks). They are not
   paged: whenever they are configured they are laid out (`display: block`) in
-  their fixed slot. `showPersistentTabs` selects which ones exist; the default
-  includes `hotbar`, `search` and `inventory`, and hides `admin` — the original
-  removed the admin tab in commit `79a6341`.
+  their fixed slot. `showPersistentTabs` selects which ones exist; by default all
+  four are laid out, except that `admin` appears only when the canonical tab data
+  contains an `op` catalogue (the original page's `79a6341` removed a hardcoded
+  admin tab; now the data decides).
 - **The search tab** shows the search field (focused on entry, Escape clears it)
   and reuses `CreativeInventoryModel` over a synthetic catalogue that is the union
-  of every supplied tab's items, so the ranked prefix-then-substring search, row
-  window and changes are the model's, not a second implementation.
+  of every **player** tab's items (admin/`op` excluded), deduped in tab order, so
+  the ranked prefix-then-substring search, row window and changes are the model's,
+  not a second implementation.
 - **The survival-inventory tab** shows the `tab_inventory` panel sheet, the 27
   `main.*` slots, the always-visible hotbar row and the destroy slot; its title is
   empty because the vanilla sheet carries it.
 - **The "saved hotbar" tab** shows the `tab_items` sheet and the always-visible
   hotbar row, with the grid and main layers hidden. It has no saved-hotbar data
   source of its own (see [Remaining gaps](#remaining-gaps)).
-- **The admin tab**, when configured, is a 9×5 grid of empty picker slots with the
-  disabled scrollbar; there is no admin item pool.
+- **The admin tab** is the canonical `op` tab's home: it is laid out only when the
+  data has op items, as a 9×5 grid of picker slots with a disabled scrollbar when
+  there is nothing to scroll. The op catalogue currently only decides whether the
+  tab is shown; the picker grid itself has no admin item pool yet (same gap as
+  before).
 - **The destroy slot stays empty.** The vanilla sheet already paints the X, so the
   preset wraps the icon environment so a factory that draws a fallback for `null`
   cannot put an item there; clicking it still discards the carried stack.

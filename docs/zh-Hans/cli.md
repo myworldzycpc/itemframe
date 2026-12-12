@@ -31,6 +31,7 @@ itemframe-cli pack build [options]
   --version <string>      在 manifest 中的 Minecraft 版本记录
   --locale <locale>       名称索引的语言（默认 en_us）
   --stack-limits <json>   把 JSON 堆叠上限表合并进 index/stack-limits.json
+  --creative-tabs <json>  把精选创造标签清单规范化进 index/creative-tabs.json
   --skip-recipes          不要构建配方索引（build 和 merge 都适用）
   --clean                 先删除输出目录
   --verbose               打印逐步计数
@@ -52,6 +53,39 @@ itemframe-cli pack build [options]
 `assets/<ns>/**/<path>.*`、`data/<ns>/**/<path>.*`，外加一个不带扩展名的模式，因此没有扩展名、名字恰好是该 id 的文件也会被保留（`**/` 片段可匹配零层目录，所以顶层的文件同样包含在内）。它覆盖以该 id 命名的模型、物品定义、blockstate、纹理、配方和标签，但不覆盖共享的 `lang/*.json`，也不覆盖文件名与 id 不同的纹理。
 
 这个启发式刻意很浅：它**不会**遍历依赖，因此以另一个名字引用该 id 的文件（改名纹理、共享语言文件、共享路径中的父模型）不会被一并带入。这类文件请用 `--include-path` 补充。
+
+### 创造栏标签
+
+`index/creative-tabs.json` 是运行时读取的规范创造标签清单；运行时不再有单独的宿主副本。`--creative-tabs <file>` 在构建时用精选清单替换启发式分类器。文件可以是 JSON 数组或 `{ "tabs": [...] }`，每个条目是 `{ id, title?, icon?, items }`：
+
+```bash
+itemframe-cli pack build \
+  --client ~/.minecraft/versions/1.21.5/1.21.5.jar \
+  --creative-tabs data/creative-tabs.json \
+  --out ./packs/vanilla
+```
+
+CLI 会把输入规范化成统一形状，因此无论是精选还是自动分类，索引格式都一致：
+
+```json
+[
+  {
+    "id": "building_blocks",
+    "title": "itemGroup.buildingBlocks",
+    "icon": "bricks",
+    "items": ["minecraft:acacia_boat", "minecraft:acacia_button"]
+  }
+]
+```
+
+- `title` 是翻译键，默认 `itemGroup.<id>`。
+- `icon` 是物品 id，默认标签页的第一个物品（此时字段省略）。
+- `items` 是物品 id；裸 id 会规范化为 `minecraft:`。
+- 数组顺序就是显示顺序：预设置先填顶行、再填底行，溢出部分由标签条翻页器分页。不再有 row/column 或 `alignedRight` 字段。
+- `op` 是保留 id。CLI 把所有管理员物品（`isOpItem`：命令方块、屏障、光源、结构方块/空结构方块、拼图方块、调试棒和测试方块）收集进 `op` 标签页，从其他标签页移除，并把它追加到最后。预设把它渲染成固定的“管理员用品”标签页，只有包里有 op 物品时才布局。
+- 未知物品 id 和空标签页会被丢弃。
+
+不传 `--creative-tabs` 时模式分类器运行，并输出**同一套**规范形状，因此包的索引格式永不改变。`pack merge` 会重新分类构建索引，不接受精选清单（需要时请用 `--creative-tabs` 重新构建最终包）。
 
 ### Minecraft 资源存储（asset store）
 
@@ -96,7 +130,7 @@ packs/vanilla-1.21.5/
     ├── names.<locale>.json   # 翻译表
     ├── tags.json             # 标签 ID -> 成员
     ├── stack-limits.json     # 物品 ID -> 最大堆叠
-    ├── creative-tabs.json    # 展示组
+    ├── creative-tabs.json    # 规范标签清单（[{ id, title, icon?, items }]）
     └── recipes.json          # 原始配方 JSON + 标签
 ```
 
@@ -138,7 +172,7 @@ packs/vanilla-1.21.5/
 | `names` | 工具提示、配方书 | 一次抓取，而不是逐个命名空间的 lang 文件 |
 | `tags` | 配方匹配 | 离线一次性展开嵌套标签 |
 | `stack-limits` | 物品栏 | 避免遍历每个物品定义 |
-| `creative-tabs` | 创造模式物品栏 | 原版标签页在代码里，不在数据里；每个条目的 `name` 是宿主映射成 `CreativeTab[]` 的 `itemGroup.*` 键 |
+| `creative-tabs` | 创造模式物品栏 | 规范 `[{ id, title, icon?, items }]` 清单；运行时把它当唯一的创造标签来源读取 |
 | `recipes` | 配方书、规划器 | 加载时解析 1,400 个文件要好几秒 |
 
 `index/recipes.json` 存储的是**原始**配方 JSON（外加标签），而不是规范化后的配方：运行时用 CLI 用过的同一个解析器重新解析它，因此“配方是什么”只有一个定义。

@@ -14,7 +14,7 @@ If a limitation blocks you, the workaround column is the intended path.
 | `builtin/entity` models (chests, beds, banners, heads, shields) have no vanilla geometry, so a pack alone renders them blank or flat | Icons for ~44 entity-rendered items are empty without extra content | Install the opt-in [`@itemframe/entity-models`](entity-models.md) overlay; it is a fallback layer, so your pack still wins wherever it has real geometry |
 | Transparent and cutout materials are blended with painter's sorting, not per-pixel depth | Two intersecting translucent surfaces can render in the wrong order | Rare for GUI item icons; the software and Canvas backends share the same limitation as the original implementation |
 | CSS 3D cannot interpolate animated textures | `interpolate: true` animations step instead of cross-fading in that backend | Use the Canvas backend when smooth animation matters |
-| `gui_light: 'front'` uses a documented approximation (`0.4 + 0.6·max(0, dot(authored normal, model-space viewer))`) | Front-lit models are shaded plausibly but not pixel-identically to the game; rotation no longer changes brightness | Override the shade via a custom backend if exact parity is required |
+| `gui_light: 'front'` uses a documented approximation (`0.4 + 0.6·clamp(viewNormal.z, 0, 1)`) | Front-lit models are shaded plausibly but not pixel-identically to the game; lighting is camera-relative, so rotation stays consistent | Override the shade via a custom backend if exact parity is required |
 | Canvas rasterisation is not tested in CI | No browser in the test environment; the software surface covers the same pipeline | `npm run demo` for manual verification |
 
 ## Models and data
@@ -24,7 +24,7 @@ If a limitation blocks you, the workaround column is the intended path.
 | `minecraft:select` / `range_dispatch` cover the properties an icon can know (`custom_model_data`, `damage`, `count`, `time`, `display_context` → `gui`) | Properties that need live game context (score, entity, dimension) always take the `fallback` model | Pass `properties` in `ItemModelContext` to inject values |
 | Blockstate support picks a *representative* variant, it does not evaluate world state | A block item shows its default appearance, not its placed state | Correct for inventory icons; use a full blockstate evaluator for world rendering |
 | Multi-part composite definitions that mix sprites and geometry keep only the geometry | A composite of a flat sprite over a 3D model loses the sprite | Rare; split the item into one model |
-| Creative-inventory tabs are pattern-classified by the CLI | Tab membership is approximate versus vanilla's in-code tabs | Ship your own curated data (the original page's `data/creative-tabs.json` format) and map it to `CreativeTab[]`; the bundled runtime does not read `index/creative-tabs.json` itself (see [presets-ui.md](presets-ui.md#creative-inventory-preset)) |
+| Creative-inventory tabs are pattern-classified by the CLI when no curated list is supplied | Tab membership is approximate versus vanilla's in-code tabs | Pass a canonical `data/creative-tabs.json` to `itemframe-cli pack build --creative-tabs <file>`; the CLI normalises it into `index/creative-tabs.json` (see [presets-ui.md](presets-ui.md#creative-inventory-preset)) |
 | Item names without a language entry fall back to a title-cased path | `minecraft:foo_bar` becomes `Foo Bar` | Provide `lang/en_us.json` in the pack |
 
 ## Inventory
@@ -60,7 +60,7 @@ If a limitation blocks you, the workaround column is the intended path.
 | Limitation | Impact | Workaround / plan |
 |---|---|---|
 | Only `@itemframe/assets`, `inventory`, `recipes`, `model`, `ui`, `render`, `cli`, `itemframe` are published with `source`+`dist` exports | Consuming the workspace requires Node 22.6+ or a bundler that honours the `source` condition | Build first (`npm run build`); the `import` condition then points at `dist/` |
-| The CLI writes `items`, `models`, `tags` and `creative-tabs` indexes that the bundled runtime does not read yet | Slightly larger packs than strictly necessary | They are used by planned features and are cheap to keep |
+| The CLI writes `items`, `models`, `tags` and `creative-tabs` indexes that not every consumer reads | `items` and `tags` are not read by `createItemFrame`; they are build artifacts/tooling inputs | `models` feeds `knownModels`, and `creative-tabs` is the canonical list the creative overlay reads; pass `items`/`tags` into preset models yourself |
 | `itemframe-cli atlas` is not implemented | Texture atlases are not packed, so a page with many icons issues many requests | Icons can be pre-rendered with `itemframe-cli icons` instead (see [cli.md](cli.md)) |
 | `--include-id` matches file names, not dependencies | A model that references an aliased texture or a shared `lang/*.json` does not pull it in | Add an `--include-path` for the shared files (see [cli.md](cli.md)) |
 | No WebGL backend | Very large icon grids are CPU-rasterised | The CSS 3D backend offloads compositing to the browser |

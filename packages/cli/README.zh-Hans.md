@@ -133,13 +133,33 @@ packs/site/
     ├── names.<locale>.json   # 翻译表
     ├── tags.json             # 标签 ID -> 成员
     ├── stack-limits.json     # 物品 ID -> 最大堆叠
-    ├── creative-tabs.json    # 展示组（近似；见下）
+    ├── creative-tabs.json    # 规范标签（[{ id, title, icon?, items }]）
     └── recipes.json          # 原始配方 JSON 和标签
 ```
 
 `index/recipes.json` 存的是*原始*配方文件，而不是规范化配方：运行时用与 CLI 相同的解析器重新解析它们，因此“配方是什么”只有一个定义。
 
-`creative-tabs.json` 是近似结果——原版的创造模式标签页定义在代码里，不在数据里——所以分类基于模式且有文档记录。需要精确标签页的宿主可以自带索引；存在时运行时会优先使用它。
+### 创造栏标签
+
+`index/creative-tabs.json` 是规范创造标签清单，运行时直接读取它；不再有单独的宿主副本。用 `--creative-tabs <file>` 传入精选清单（JSON 数组或 `{ "tabs": [...] }`），每个条目是 `{ id, title?, icon?, items }`：
+
+```bash
+npx itemframe-cli pack build \
+  --client ~/.minecraft/versions/1.21.5/1.21.5.jar \
+  --creative-tabs data/creative-tabs.json \
+  --out ./packs/vanilla
+```
+
+CLI 会规范化输入，因此精选构建和启发式构建共享同一种索引格式：
+
+- `title` 是翻译键，默认 `itemGroup.<id>`；
+- `icon` 是物品 id，默认标签页第一个物品；
+- `items` 是物品 id；裸 id 会变成 `minecraft:`；
+- 数组顺序就是显示顺序（顶行 → 底行 → 标签条翻页），不再有 row/column/`alignedRight` 字段；
+- `op` 是保留 id：所有管理员物品（`isOpItem`：命令方块、屏障、光源、结构方块/空结构方块、拼图方块、调试棒、测试方块）移动到追加在最后的 `op` 标签页，并从其他标签页移除；
+- 未知物品 id 和空标签页会被丢弃。
+
+不传 `--creative-tabs` 时模式分类器运行，并输出**同一套**规范形状。`pack merge` 用分类器重建索引，不接受精选清单，因此需要时请重新执行最终的 `pack build`。
 
 ## 可复现性
 

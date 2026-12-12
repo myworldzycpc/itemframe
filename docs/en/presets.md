@@ -290,15 +290,16 @@ Furnace definitions declare the two cropped-sprite `progress` widgets from
 stacks and every entry is normalised to a single unit. The matching DOM panel is
 `createCreativeInventoryPreset`, documented in [presets-ui.md](presets-ui.md).
 
-The **site's** curated creative-tab data keeps the original page's shape —
-`tabs[].key/title/icon/items` — while the library takes `CreativeTab[]`
-(`{ id, title, icon?, items }`). The mapping is mechanical: `key → id`,
-`title → { translate: 'itemGroup.<key>', fallback: <original title> }`,
-`icon → icon`, `items → items`, so the categories are translated by the vanilla
-`itemGroup.*` keys. The CLI's `index/creative-tabs.json` (`[{ id, name, items }]`)
-carries the same data with `name` already set to that `itemGroup.*` key. The
-preset reads neither file: the host maps one of them to `CreativeTab[]`. See the
-[creative inventory preset](presets-ui.md#creative-inventory-preset).
+The **canonical** creative-tab data is the pack's `index/creative-tabs.json`
+(`{ id, title?, icon?, items }`); `data/creative-tabs.json` is only an optional
+build-time input to `itemframe-cli pack build --creative-tabs <file>` and has the
+same shape. `title` is a translation key defaulting to `itemGroup.<id>`, `icon`
+defaults to the tab's first item, `items` are item ids, and array order is display
+order. `op` is reserved for operator items and is appended last; the preset maps it
+to its admin persistent tab. The preset itself takes `CreativeTab[]` (its runtime
+type has a `TextComponent` title and `string | ItemStack` items), so the host maps
+`title` → `{ translate: title }`, `icon` → the item id and `items` → the ids. See
+the [creative inventory preset](presets-ui.md#creative-inventory-preset).
 
 ```ts
 import { CreativeInventoryModel } from '@itemframe/presets';

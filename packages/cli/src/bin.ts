@@ -134,6 +134,7 @@ pack build:
   --version <string>     Minecraft version recorded in the manifest
   --locale <locale>      locale for the name index (default en_us)
   --stack-limits <json>  merge a JSON stack-size table into index/stack-limits.json
+  --creative-tabs <json> curated creative tabs ({ id, title?, icon?, items }[])
   --skip-recipes         do not build the recipe index (build/merge)
   --clean                delete the output directory first
 
