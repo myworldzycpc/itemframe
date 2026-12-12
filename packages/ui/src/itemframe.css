@@ -274,6 +274,12 @@
     font: inherit;
   }
 
+  .if-search::-webkit-search-cancel-button {
+    -webkit-appearance: none;
+    appearance: none;
+    display: none;
+  }
+
   .if-search::placeholder {
     color: transparent;
     -webkit-text-fill-color: transparent;
@@ -281,10 +287,6 @@
   }
 
   .if-search-mirror {
-    position: absolute;
-    inset: 0;
-    box-sizing: border-box;
-    padding: inherit;
     overflow: hidden;
     color: #ffffff;
     font-family: var(--if-font);
@@ -292,6 +294,10 @@
     line-height: 9px;
     white-space: pre;
     pointer-events: none;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
   }
 
   .if-search-mirror.if-search-mirror-placeholder {
@@ -299,9 +305,6 @@
   }
 
   .if-search-mirror-text {
-    position: absolute;
-    left: 0;
-    top: 0;
     white-space: pre;
     will-change: transform;
   }
@@ -438,16 +441,11 @@
 
   .if-search {
     position: absolute;
-    height: 16px;
-    border: 1px solid #000000;
-    background: #000000;
-    color: #ffffff;
     font-family: var(--if-font);
     font-size: 8px;
-    line-height: 16px;
-    padding: 0 2px;
     box-sizing: border-box;
     outline: none;
+    z-index: 2;
   }
 
   .if-search::placeholder {

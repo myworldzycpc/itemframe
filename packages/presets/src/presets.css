@@ -196,16 +196,6 @@
     background: transparent;
     z-index: 5;
     display: none;
-    /*
-     * The sheet paints the field's groove, but at small scales the inset is all
-     * that separates the input from the panel. A static inset bevel (dark on the
-     * top-left, a faint light on the bottom-right) gives the field the sunken
-     * depth the original page's text field read as; no inline style is involved,
-     * so a host can restyle the field from its own stylesheet.
-     */
-    box-shadow:
-      inset 1px 1px 0 rgba(0, 0, 0, 0.55),
-      inset -1px -1px 0 rgba(255, 255, 255, 0.08);
   }
 
   .if-preset-creative .if-preset-creative__search[data-visible="true"] {
@@ -214,9 +204,6 @@
 
   .if-preset-creative .if-preset-creative__search:focus-within {
     outline: none;
-    box-shadow:
-      inset 1px 1px 0 rgba(0, 0, 0, 0.8),
-      inset -1px -1px 0 rgba(255, 255, 255, 0.14);
   }
 
   /*
