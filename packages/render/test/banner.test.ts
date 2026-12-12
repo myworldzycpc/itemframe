@@ -59,6 +59,7 @@ describe('bannerTextureAlias', () => {
   });
 
   it('leaves unrelated textures and unknown colours alone', () => {
+    assert.equal(bannerTextureAlias('entity/banner/banner_base'), null);
     assert.equal(bannerTextureAlias('entity/banner_base'), null);
     assert.equal(bannerTextureAlias('minecraft:block/stone'), null);
     assert.equal(bannerTextureAlias('entity/banner/plaid'), null);
@@ -70,7 +71,7 @@ describe('red banner renders from the shared base sheet', () => {
   it('resolves against the entity-model overlay with the red tint and no not-found', async () => {
     const overlay = createEntityModelOverlay();
     const pack = createMemorySource({
-      'assets/minecraft/textures/entity/banner_base.png': await whiteSheet(),
+      'assets/minecraft/textures/entity/banner/banner_base.png': await whiteSheet(),
     });
     const reader = createPackReader({
       packs: [await createResourcePack(overlay), await createResourcePack(pack)],
@@ -139,5 +140,65 @@ describe('red banner renders from the shared base sheet', () => {
     // Resolution itself reported nothing either.
     assert.deepEqual(resolverDiagnostics, []);
     provider.dispose();
+  });
+});
+
+describe('legacy base sheet fallback', () => {
+  it('loads the old flat path when a pack predates the banner/banner_base move', async () => {
+    const pack = createMemorySource({
+      'assets/minecraft/textures/entity/banner_base.png': await whiteSheet(),
+    });
+    const reader = createPackReader({ packs: [await createResourcePack(pack)] });
+    const diagnostics: TextureDiagnostic[] = [];
+    const provider = new TextureProvider(reader, {
+      onDiagnostic: (diagnostic) => diagnostics.push(diagnostic),
+    });
+    const texture = await provider.load(BANNER_BASE_TEXTURE);
+    assert.ok(texture, 'the provider found the legacy sheet');
+    assert.equal(texture.id, BANNER_BASE_TEXTURE, 'the record keeps the requested id');
+    assert.deepEqual(diagnostics, [], 'no texture/not-found diagnostic');
+    provider.dispose();
+  });
+});
+
+describe('special item definitions', () => {
+  it('resolves through the entity-model overlay even when the pack index omits its model', async () => {
+    // This is the real 26.4 banner shape: `items/red_banner.json` is a
+    // `minecraft:special` definition ("drawn by an entity renderer"), the blockstate
+    // only points at the geometry-less `block/banner`, and the real geometry lives in
+    // the entity-model overlay as `models/item/red_banner.json`. The pack index does
+    // not list that overlay model, so the resolver must follow the `special` node
+    // instead of relying on the (index-filtered) legacy probe.
+    const overlay = createEntityModelOverlay();
+    const pack = createMemorySource({
+      'assets/minecraft/items/red_banner.json': JSON.stringify({
+        model: {
+          type: 'minecraft:special',
+          base: 'minecraft:item/template_banner',
+          model: { type: 'minecraft:banner', color: 'red' },
+        },
+      }),
+      'assets/minecraft/textures/entity/banner/banner_base.png': await whiteSheet(),
+    });
+    const reader = createPackReader({
+      packs: [await createResourcePack(overlay), await createResourcePack(pack)],
+    });
+    const resolved: string[] = [];
+    const resolver = new ModelResolver({
+      reader,
+      // An empty index is the worst case: every legacy probe is considered unknown.
+      knownModels: [],
+      onDiagnostic: (diagnostic) => resolved.push(diagnostic.message),
+    });
+    const ir = await resolver.bakeItem({ id: 'minecraft:red_banner', count: 1 });
+    assert.ok(ir, 'expected the banner to resolve');
+    assert.ok(ir.quads.length > 0, 'the overlay supplies the banner geometry');
+    const drawList = projectQuads(ir, {
+      display: resolveDisplay(ir.display),
+      context: 'gui',
+      viewport: { width: 16, height: 16 },
+    });
+    assert.deepEqual(drawListTextureIds(drawList), [BANNER_BASE_TEXTURE]);
+    assert.ok(drawList.entries.every((entry) => entry.tint === BANNER_DYE_COLORS.red));
   });
 });

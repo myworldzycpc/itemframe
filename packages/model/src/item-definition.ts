@@ -13,7 +13,7 @@
  * `minecraft:composite` legitimately stacks several models for one item.
  */
 
-import { getCustomModelData, getDamage, getMaxDamage, type ItemStack } from '@itemframe/core';
+import { getCustomModelData, getDamage, getMaxDamage, idPath, type ItemStack } from '@itemframe/core';
 import { parseTintSource, type TintSource } from './tint.ts';
 
 /** One node of an item model definition graph. */
@@ -88,6 +88,19 @@ export function evaluateModelDefinition(
       if (!node.model) return [];
       const tints = Array.isArray(node.tints) ? node.tints.map(parseTintSource) : [];
       return [{ modelId: normalizeModelId(node.model), tints }];
+    }
+
+    case 'special': {
+      // `minecraft:special` is vanilla's "this item is rendered by an entity
+      // renderer, not by a model": banners, beds, chests, shulker boxes, skulls and
+      // conduits. A web page has no entity renderer, so the entity-model overlay
+      // ships a hand-authored `models/item/<id>.json` for exactly those items.
+      // Pointing the definition at that id lets the resolver pick the overlay's
+      // geometry up — the normal legacy probe cannot, because the pack index only
+      // lists the main pack's models and filters overlay-only ids out.
+      const stack = context.stack;
+      if (!stack) return [];
+      return [{ modelId: normalizeModelId(`item/${idPath(stack.id)}`), tints: [] }];
     }
 
     case 'composite': {

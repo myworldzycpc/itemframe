@@ -26,7 +26,9 @@ ModelIR --projectQuads()--> DrawList --renderToSurface()--> PixelSurface
   element/blockstate rotation does; culling uses the same rotated normal.
 - `src/banner.ts` — `BANNER_BASE_TEXTURE`, `BANNER_DYE_COLORS`,
   `bannerTextureAlias()`: per-colour banner faces alias to the single white
-  `entity/banner_base` sheet plus their dye tint during projection.
+  `entity/banner/banner_base` sheet plus their dye tint during projection; a pack that
+  predates the 1.21.4 move (`entity/banner_base`) is still found through
+  `TextureProvider`'s fallback table.
 - `src/surface/` — the only rasterisation primitive: `drawImage({ image, sourceRect,
   matrix, clip, shade, tint })`. `SoftwareSurface` samples RGBA directly (node/CLI/tests);
   `Canvas2DSurface` caches shaded+tinted frame sprites and uses `clip`/`setTransform`.

@@ -25,6 +25,18 @@ import { decodePng } from './image/png.ts';
 import type { SurfaceImage } from './surface/types.ts';
 import { LruCache } from './util.ts';
 
+/**
+ * Texture ids whose asset moved between versions.
+ *
+ * 1.21.4 moved the banner cloth sheet from `entity/banner_base` to
+ * `entity/banner/banner_base`; the aliasing code always names the modern path, and a
+ * pack built for an older version only ships the flat one. Retrying the legacy id
+ * keeps both packs working without asking the caller which version it has.
+ */
+const TEXTURE_FALLBACKS: Readonly<Record<string, string>> = Object.freeze({
+  'entity/banner/banner_base': 'entity/banner_base',
+});
+
 /** Anything that can hand out texture bytes and `.png.mcmeta` JSON by id. */
 export interface TextureSource {
   /** PNG bytes for `namespace:path`, or `null` when the texture does not exist. */
@@ -378,6 +390,14 @@ export class TextureProvider {
       return null;
     }
     if (!bytes || bytes.length === 0) {
+      // Retry a moved asset once before reporting it as missing.
+      const bare = id.startsWith('minecraft:') ? id.slice('minecraft:'.length) : id;
+      const fallbackPath = TEXTURE_FALLBACKS[bare];
+      if (fallbackPath !== undefined && fallbackPath !== bare) {
+        const fallbackId = id.startsWith('minecraft:') ? `minecraft:${fallbackPath}` : fallbackPath;
+        const fallback = await this.loadInner(fallbackId);
+        if (fallback) return { ...fallback, id, key: id };
+      }
       this.report({ code: 'texture/not-found', message: `Texture "${id}" not found`, resource: id });
       return null;
     }

@@ -21,8 +21,17 @@
  * the `tintindex` resolution in `pipeline.ts`.
  */
 
-/** The single banner sheet vanilla ships. */
-export const BANNER_BASE_TEXTURE = 'minecraft:entity/banner_base';
+/**
+ * The single banner sheet vanilla ships.
+ *
+ * 1.21.4+ moved it to `entity/banner/banner_base`; older packs keep the flat
+ * `entity/banner_base`. The texture provider falls back to the legacy path when the
+ * modern one is absent, so the alias can always name the modern id.
+ */
+export const BANNER_BASE_TEXTURE = 'minecraft:entity/banner/banner_base';
+
+/** Pre-1.21.4 location of the same sheet. */
+export const BANNER_BASE_TEXTURE_LEGACY = 'minecraft:entity/banner_base';
 
 /** The sixteen dye colour names vanilla accepts for banners. */
 export type BannerColor =

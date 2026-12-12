@@ -54,14 +54,14 @@ const app = await createItemFrame({
 
 | 家族 | 数量 | 期望的纹理 |
 |---|---:|---|
-| 旗帜 | 16 | `entity/banner/<colour>`，渲染器将其别名到唯一的 `entity/banner_base` 图集并叠加染料染色 |
+| 旗帜 | 16 | `entity/banner/<colour>`，渲染器将其别名到唯一的 `entity/banner/banner_base` 图集并叠加染料染色 |
 | 床 | 16 | `block/<colour>_bed_*` 加上共享的 `block/bed_*` |
 | 箱子 | 7 | `entity/chest/{normal,trapped,ender,copper*}` |
 | 杂项 | 5 | `conduit`、`decorated_pot`、`shield`、`straw_bed`、`template_shulker_box_3d` |
 
 十六种颜色的**潜影盒**会作为副作用渲染：你包里的每个 `<colour>_shulker_box` 模型本来就以 `item/template_shulker_box_3d` 为父，因此叠加层只需提供那个模板。
 
-旗帜模型写的是逐颜色纹理路径，但原版没有这些文件：它只有一张白色的 `entity/banner_base`，再用染料色染色。`projectQuads` 会解析这一点（`bannerTextureAlias` → `BANNER_BASE_TEXTURE` + `BANNER_DYE_COLORS`），两个后端对同一批纹素染色，因此旗帜图标只需要你包里的基础纹理。
+旗帜模型写的是逐颜色纹理路径，但原版没有这些文件：它只有一张白色的 `entity/banner/banner_base`，再用染料色染色。`projectQuads` 会解析这一点（`bannerTextureAlias` → `BANNER_BASE_TEXTURE` + `BANNER_DYE_COLORS`），两个后端对同一批纹素染色，因此旗帜图标只需要你包里的基础纹理。
 
 ### 缺失纹理
 

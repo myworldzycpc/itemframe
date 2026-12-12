@@ -73,7 +73,7 @@ by element index, so repeated calls deep-equal and snapshot tests are stable.
 
 Per-colour banner faces are aliased during projection: the entity-model overlay
 references `entity/banner/<colour>`, but vanilla ships one white
-`entity/banner_base` sheet that is tinted with the dye colour. The draw-list entry
+`entity/banner/banner_base` sheet that is tinted with the dye colour. The draw-list entry
 therefore points at `BANNER_BASE_TEXTURE` and carries the `BANNER_DYE_COLORS`
 value as its `tint`, which every backend applies to the same texels. The exported
 helpers are `BANNER_BASE_TEXTURE`, `BANNER_DYE_COLORS` and

@@ -16,7 +16,7 @@ ModelIR --projectQuads()--> DrawList --renderToSurface()--> PixelSurface
 ```
 
 - `src/pipeline.ts` —— 显示变换、视图空间背面剔除、画家排序、front/side GUI 光照、染色解析。着色在**视图空间**里按旋转后的法线、对相机相对的光方向计算：图标左侧恒亮、右侧恒暗，元素/方块状态旋转不改变这一点；剔除同样使用旋转后的法线。
-- `src/banner.ts` —— `BANNER_BASE_TEXTURE`、`BANNER_DYE_COLORS`、`bannerTextureAlias()`：逐颜色旗帜面在投影时别名到唯一的白色 `entity/banner_base` 图集并携带染料染色。
+- `src/banner.ts` —— `BANNER_BASE_TEXTURE`、`BANNER_DYE_COLORS`、`bannerTextureAlias()`：逐颜色旗帜面在投影时别名到唯一的白色 `entity/banner/banner_base` 图集并携带染料染色；1.21.4 之前路径（`entity/banner_base`）由 `TextureProvider` 的回退表兜底。
 - `src/surface/` —— 唯一的光栅化原语：`drawImage({ image, sourceRect, matrix, clip, shade, tint })`。`SoftwareSurface` 直接采样 RGBA（node/CLI/测试）；`Canvas2DSurface` 缓存着色+染色后的帧精灵，并使用 `clip`/`setTransform`。
 - `src/texture.ts` —— `TextureProvider`，作用于结构化的 `{ texture(id), textureMeta(id) }` 来源（`PackReader` 满足它）、`.png.mcmeta` 动画、基于 tick 的帧选择和 `interpolate` 混合。`.mcmeta` 只为纵向条带纹理（`height > width`）请求；方形纹理按定义是静态的，因此旧版每张静态纹理一次 404 的开销消失了。
 - `src/image/png.ts` —— 无依赖的 PNG 解码/编码，通过 `DecompressionStream` / `CompressionStream`（8 位，颜色类型 0/2/3/4/6，`tRNS`）。
