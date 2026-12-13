@@ -1,22 +1,29 @@
 /**
  * `@itemframe/entity-models` — optional 3D stand-ins for entity-rendered items.
  *
- * A chest, bed, banner, shulker box or skull is not drawn from block geometry in
- * vanilla: the item is a `builtin/entity` placeholder and the client renders an
- * entity. A web page has no entity renderer, so those icons come out blank or
- * flat. This package supplies hand-authored cube geometry for exactly those
- * items, and **nothing else**.
+ * Vanilla does not draw chests, beds, banners, shulker boxes, skulls, conduits,
+ * decorated pots, shields or copper golem statues from block geometry: their item
+ * definitions are either a `builtin/entity` placeholder or a `type: "special"`
+ * node, and a client-side renderer draws an entity. A web page has no entity
+ * renderer, so those icons come out blank or flat. This package supplies
+ * hand-authored cube geometry for exactly those kinds, and **nothing else**.
+ *
+ * There is one base model per special renderer kind, not one per item. The item
+ * model definition carries the parameters (`color` for banners, `texture` for
+ * chests, shulkers and statues, `kind` for heads), and `@itemframe/model` combines
+ * the base with those values — so every waxed copper chest or dyed shulker box is
+ * covered by the same few models.
  *
  * Two properties make it safe to ship and to combine with any pack:
  *
- * 1. **Geometry only.** No textures, no sounds, no language files. The models
+ * 1. **Geometry only.** No textures, no sounds, no language files. The base models
  *    reference texture ids the user's own pack must provide (`entity/chest/*`,
- *    `block/<colour>_bed_*`, `entity/banner/*`).
+ *    `entity/banner/banner_base`, `entity/player/wide/steve`, …), with a
+ *    `\u0000texture\u0000` token where the definition supplies the path.
  * 2. **It is a fallback layer, not an override.** Mount it at the *bottom* of the
- *    pack stack. `ModelResolver.resolveDrawable` skips unrenderable placeholders,
- *    so the user's pack wins wherever it actually has geometry, and this package
- *    only fills the gaps. A resource pack that ships its own chest model keeps
- *    working untouched.
+ *    pack stack. `ModelResolver` skips unrenderable placeholders, and special
+ *    items resolve through this package only when they are `special` definitions.
+ *    A resource pack that ships its own geometry keeps working untouched.
  *
  * ```
  * packs: [createEntityModelOverlay(), userPack]   // overlay lowest priority
@@ -27,26 +34,28 @@
 
 import { MemorySource } from '@itemframe/assets';
 import type { PackSource } from '@itemframe/assets';
-import {
-  ENTITY_MODEL_FAMILIES,
-  ENTITY_MODEL_SINGLES,
-  type EntityModelFamily,
-  type EntityModelSingle,
-} from './models.generated.ts';
+import { SPECIAL_BASE_MODELS } from './special-bases.ts';
 
-export type { EntityModelFamily, EntityModelSingle, EntityModelVariant } from './models.generated.ts';
+export { SPECIAL_BASE_MODELS } from './special-bases.ts';
 
-/** Token used by the generator inside family templates. */
-const COLOUR_TOKEN = '\u0000colour\u0000';
+/** Token inside a base model's texture ids that the resolver substitutes. */
+export const BASE_TEXTURE_TOKEN = '\u0000texture\u0000';
+
+/** Namespace every base model lives under. */
+export const BASE_MODEL_NAMESPACE = 'itemframe';
 
 /** The prefix every emitted path lives under. */
-const MODEL_PREFIX = 'assets/minecraft/models/item/';
+const MODEL_PREFIX = `assets/${BASE_MODEL_NAMESPACE}/models/`;
 
 /** Options for {@link materializeEntityModels}. */
 export interface EntityModelOverlayOptions {
-  /** Restrict the overlay to these item ids (`red_bed`, `chest`, ...). */
+  /**
+   * Restrict the overlay to these base ids (`chest`, `head/skeleton`, …).
+   *
+   * Ids are the keys of {@link SPECIAL_BASE_MODELS} without the `special/` prefix.
+   */
   readonly include?: readonly string[];
-  /** Drop these item ids from the overlay. */
+  /** Drop these base ids from the overlay. */
   readonly exclude?: readonly string[];
   /** Source name shown in diagnostics. Defaults to `entity-models`. */
   readonly name?: string;
@@ -54,52 +63,36 @@ export interface EntityModelOverlayOptions {
   readonly pretty?: boolean;
 }
 
-/** Substitute the colour token throughout a value. */
-function detokenise(value: unknown, colour: string): unknown {
-  if (typeof value === 'string') return value.split(COLOUR_TOKEN).join(colour);
-  if (Array.isArray(value)) return value.map((entry) => detokenise(entry, colour));
-  if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(value)) out[key] = detokenise(entry, colour);
-    return out;
-  }
-  return value;
+/** Base id (`special/chest`) → filter id (`chest`). */
+function shortId(baseId: string): string {
+  return baseId.startsWith('special/') ? baseId.slice('special/'.length) : baseId;
 }
 
-/** True when `item` passes the include/exclude filters. */
-function selected(item: string, options: EntityModelOverlayOptions): boolean {
-  if (options.include && !options.include.includes(item)) return false;
-  if (options.exclude && options.exclude.includes(item)) return false;
+/** True when `baseId` passes the include/exclude filters. */
+function selected(baseId: string, options: EntityModelOverlayOptions): boolean {
+  const short = shortId(baseId);
+  if (options.include && !options.include.includes(short)) return false;
+  if (options.exclude && options.exclude.includes(short)) return false;
   return true;
 }
 
 /**
- * Expand the generated families into one model per item.
+ * The overlay's base models, keyed by model id inside `itemframe:`.
  *
- * Returned as a `Map` keyed by item id, so callers can inspect or transform the
- * models before turning them into a pack.
+ * Returned as a `Map`, so callers can inspect or transform the models before
+ * turning them into a pack.
  */
 export function materializeEntityModels(
   options: EntityModelOverlayOptions = {},
 ): Map<string, unknown> {
   const models = new Map<string, unknown>();
-
-  for (const family of ENTITY_MODEL_FAMILIES) {
-    for (const variant of family.variants) {
-      if (!selected(variant.item, options)) continue;
-      models.set(variant.item, detokenise(family.template, variant.colour));
-    }
+  for (const [baseId, model] of Object.entries(SPECIAL_BASE_MODELS)) {
+    if (selected(baseId, options)) models.set(baseId, model);
   }
-
-  for (const single of ENTITY_MODEL_SINGLES) {
-    if (!selected(single.item, options)) continue;
-    models.set(single.item, single.model);
-  }
-
   return models;
 }
 
-/** Every item id the overlay can provide, sorted. */
+/** Every base model id the overlay can provide, sorted. */
 export function entityModelItems(options: EntityModelOverlayOptions = {}): string[] {
   return [...materializeEntityModels(options).keys()].sort();
 }
@@ -110,8 +103,8 @@ export function entityModelItems(options: EntityModelOverlayOptions = {}): strin
  */
 export function entityModelFiles(options: EntityModelOverlayOptions = {}): Record<string, string> {
   const files: Record<string, string> = {};
-  for (const [item, model] of materializeEntityModels(options)) {
-    files[`${MODEL_PREFIX}${item}.json`] = options.pretty
+  for (const [baseId, model] of materializeEntityModels(options)) {
+    files[`${MODEL_PREFIX}${baseId}.json`] = options.pretty
       ? `${JSON.stringify(model, null, 2)}\n`
       : JSON.stringify(model);
   }
@@ -139,25 +132,23 @@ export function createEntityModelOverlay(
       name: 'ItemFrame entity model fallbacks',
       generator: 'itemframe/entity-models',
       features: ['models'],
-      namespaces: ['minecraft'],
+      namespaces: [BASE_MODEL_NAMESPACE],
     },
   });
 }
 
 /** Summary of what the overlay covers, for docs, CLIs and tests. */
 export function describeEntityModels(): {
-  readonly families: readonly { readonly family: string; readonly count: number }[];
-  readonly singles: readonly string[];
+  readonly bases: readonly { readonly id: string; readonly hasGeometry: boolean }[];
   readonly total: number;
 } {
-  return {
-    families: ENTITY_MODEL_FAMILIES.map((family) => ({
-      family: family.family,
-      count: family.variants.length,
-    })),
-    singles: ENTITY_MODEL_SINGLES.map((single) => single.item),
-    total:
-      ENTITY_MODEL_FAMILIES.reduce((sum, family) => sum + family.variants.length, 0) +
-      ENTITY_MODEL_SINGLES.length,
-  };
+  const bases = Object.entries(SPECIAL_BASE_MODELS).map(([baseId, model]) => ({
+    id: baseId,
+    hasGeometry:
+      Boolean(model) &&
+      typeof model === 'object' &&
+      Array.isArray((model as { elements?: unknown }).elements) &&
+      ((model as { elements: unknown[] }).elements.length > 0),
+  }));
+  return { bases, total: bases.length };
 }

@@ -35,34 +35,35 @@ const app = await createItemFrame({
 
 ## 覆盖范围
 
-| 家族 | 数量 | 备注 |
-|---|---:|---|
-| 旗帜 | 16 | 一套几何体；写的是 `entity/banner/<colour>`，由 `@itemframe/render` 别名到唯一的白色 `entity/banner_base` 并叠加染料染色 |
-| 床 | 16 | 一套几何体，`block/<colour>_bed_*` |
-| 箱子 | 7 | 普通、陷阱、末影、铜 ×4 个风化状态 |
-| 杂项 | 5 | `conduit`、`decorated_pot`、`shield`、`straw_bed`、`template_shulker_box_3d` |
+每种 special 渲染器一份**底模**。物品定义提供参数，因此少量模型即可覆盖所有变体：
 
-十六种颜色的**潜影盒**也会间接渲染：你包里的每个 `<colour>_shulker_box` 模型本来就以 `item/template_shulker_box_3d` 为父，而这个模板正是该包提供的。
+| 底模 | 覆盖 | 参数 |
+|---|---|---|
+| `special/banner` | 16 种旗帜 | `color` → 在 `entity/banner/banner_base` 上染色 |
+| `special/chest` | 箱子、陷阱箱、末影箱、7 种铜箱子（含涂蜡） | `texture` → `entity/chest/<texture>` |
+| `special/shulker_box` | 17 种潜影盒 | `texture` → `entity/shulker/<texture>` |
+| `special/copper_golem_statue` | 8 种铜傀儡像（含氧化/涂蜡） | `texture` 路径 |
+| `special/head/*` | 6 种生物头颅 + 玩家头颅 | `kind` |
+| `special/shield`、`special/decorated_pot`、`special/conduit` | 各一份 | — |
 
 ```ts
 import { describeEntityModels } from '@itemframe/entity-models';
 console.log(describeEntityModels());
-// { families: [{ family: 'banner', count: 16 }, { family: 'bed', count: 16 }],
-//   singles: ['chest', 'conduit', ...], total: 44 }
+// { bases: [{ id: 'special/banner', hasGeometry: true }, ...], total: 14 }
 ```
 
 ## 纹理归你
 
-这个包**不附带纹理**。模型引用诸如 `entity/chest/normal` 和 `block/red_bed_head_up` 的 id；这些必须来自你加载的包。客户端 jar 里有它们；只包含方块的资源包可能没有，此时该图标显示缺失纹理占位符。旗帜是例外：几何体写的是逐颜色路径，但原版只有一张白色 `entity/banner_base`，渲染时按染料色染色，因此你只需要提供那张基础纹理。
+这个包**不附带纹理**。模型引用诸如 `entity/chest/normal` 和 `entity/player/wide/steve` 的 id；这些必须来自你加载的包。客户端 jar 里有它们；只包含方块的资源包可能没有，此时该图标显示缺失纹理占位符。旗帜是例外：几何体写的是逐颜色路径，但原版只有一张白色 `entity/banner_base`，渲染时按染料色染色，因此你只需要提供那张基础纹理。
 
 ## 过滤
 
 ```ts
 // Only the items you care about.
-createEntityModelOverlay({ include: ['chest', 'trapped_chest', 'ender_chest'] });
+createEntityModelOverlay({ include: ['chest', 'head/skeleton'] });
 
 // Everything except beds.
-createEntityModelOverlay({ exclude: ['red_bed', 'blue_bed'] });
+createEntityModelOverlay({ exclude: ['decorated_pot'] });
 ```
 
 `entityModelFiles()` 返回原始的 `path → JSON` 映射，如果你更愿意写真实的包目录；`materializeEntityModels()` 给你解析后的对象。

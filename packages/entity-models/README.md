@@ -40,28 +40,28 @@ same application still renders chests when the pack does not.
 
 ## What it covers
 
-| Family | Count | Notes |
-|---|---:|---|
-| Banners | 16 | one geometry; names `entity/banner/<colour>`, aliased to the single white `entity/banner_base` + dye tint by `@itemframe/render` |
-| Beds | 16 | one geometry, `block/<colour>_bed_*` |
-| Chests | 7 | normal, trapped, ender, copper ×4 weathering states |
-| Misc | 5 | `conduit`, `decorated_pot`, `shield`, `straw_bed`, `template_shulker_box_3d` |
+One **base model per special renderer kind**. The item definition supplies the
+parameters, so a handful of models cover every item variant:
 
-The sixteen coloured **shulker boxes** render too, indirectly: each
-`<colour>_shulker_box` model in your pack already parents to
-`item/template_shulker_box_3d`, and that template is what this package supplies.
+| Base | Covers | Parameter |
+|---|---|---|
+| `special/banner` | 16 banners | `color` → dye tint over `entity/banner/banner_base` |
+| `special/chest` | chest, trapped, ender, 7 copper chests (incl. waxed) | `texture` → `entity/chest/<texture>` |
+| `special/shulker_box` | 17 shulker boxes | `texture` → `entity/shulker/<texture>` |
+| `special/copper_golem_statue` | 8 statues (plain/oxidized/waxed) | `texture` path |
+| `special/head/*` | 6 mob heads + player head | `kind` |
+| `special/shield`, `special/decorated_pot`, `special/conduit` | one each | — |
 
 ```ts
 import { describeEntityModels } from '@itemframe/entity-models';
 console.log(describeEntityModels());
-// { families: [{ family: 'banner', count: 16 }, { family: 'bed', count: 16 }],
-//   singles: ['chest', 'conduit', ...], total: 44 }
+// { bases: [{ id: 'special/banner', hasGeometry: true }, ...], total: 14 }
 ```
 
 ## Textures are yours
 
 This package ships **no textures**. The models reference ids such as
-`entity/chest/normal` and `block/red_bed_head_up`; those must come from the pack
+`entity/chest/normal` and `entity/player/wide/steve`; those must come from the pack
 you load. A client jar has them; a block-only resource pack may not, in which case
 that icon shows the missing-texture placeholder. Banners are the exception: the
 geometry names per-colour paths, but vanilla ships the single white
@@ -72,10 +72,10 @@ only need the base texture.
 
 ```ts
 // Only the items you care about.
-createEntityModelOverlay({ include: ['chest', 'trapped_chest', 'ender_chest'] });
+createEntityModelOverlay({ include: ['chest', 'head/skeleton'] });
 
 // Everything except beds.
-createEntityModelOverlay({ exclude: ['red_bed', 'blue_bed'] });
+createEntityModelOverlay({ exclude: ['decorated_pot'] });
 ```
 
 `entityModelFiles()` returns the raw `path → JSON` map if you would rather write a

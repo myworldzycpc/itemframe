@@ -1,14 +1,15 @@
 # Provenance and licensing
 
 This package contains **item model JSON only** — cuboid geometry that was written
-by hand for this library. It contains no textures, sounds, language files, or any
-other file taken from a Minecraft client.
+by hand for this library (carried over from the original site's resource pack). It
+contains no textures, sounds, language files, or any other file taken from a
+Minecraft client.
 
 ## Why these models can be MIT licensed
 
 Vanilla does not ship block-style geometry for the items covered here. For chests,
-beds, banners, shulker boxes, skulls, conduits and decorated pots, the client
-renders an *entity*: the item model is either
+beds, banners, shulker boxes, skulls, copper golem statues, conduits and decorated
+pots, the client renders an *entity*: the item model is either
 
 - a `builtin/entity` placeholder with no `elements`, or
 - a `type: "special"` item definition pointing at a hard-coded renderer.
@@ -18,48 +19,54 @@ package is an independent expression of "what a chest looks like", produced by
 hand. That is the same category as a resource pack's own models, and is what the
 inclusion rule below enforces mechanically.
 
-The models reference texture ids (`entity/chest/normal`, `block/red_bed_head_up`,
-`entity/banner/red`, …). Those files are **not** included; they are read from the
-user's own pack at runtime. Without them the icons render as the missing-texture
-placeholder, which is the correct behaviour.
+The models reference texture ids (`entity/chest/*`, `entity/banner/banner_base`,
+`entity/player/wide/steve`, …). Those files are **not** included; they are read
+from the user's own pack at runtime. A `\u0000texture\u0000` token marks the spot
+where the `minecraft:special` definition supplies the path (chests, shulker boxes,
+copper golem statues). Without the textures the icons render as the
+missing-texture placeholder, which is the correct behaviour.
 
 ## The inclusion rule
 
 A model from the source set is included only when **both** hold:
 
-1. the vanilla client has no geometry for that item — its `models/item/<id>.json`
-   is absent, or has an empty/absent `elements` array; and
+1. the vanilla client has no geometry for its kind — the item definition is
+   `builtin/entity` or `type: "special"`, so the client file has no `elements`; and
 2. the local file is not byte-identical to the client's copy.
 
 Anything that re-models real vanilla geometry is excluded, because that would be
 a derivative of a Mojang asset rather than an original work.
 
-`scripts/generate-entity-models.mjs` applies this rule against a client jar and
-records the exclusions in the generated file's header. Re-running it against a new
-client version is how this package is audited.
+`scripts/generate-special-bases.mjs` reproduces `src/special-bases.ts` from the
+source pack. Re-running it against a new client version is how this package is
+audited.
 
-## Audit result (client 26.3)
+## Audit result (client 26.4)
 
-| Outcome | Count | Items |
+| Outcome | Count | Kinds |
 |---|---:|---|
-| Included (vanilla has no geometry) | 44 | see below |
-| Excluded — byte-identical to vanilla | 1 | `spyglass_in_hand` |
+| Included (vanilla has no geometry) | 14 | see below |
+| Excluded — byte-identical to vanilla | 0 | — |
 | Excluded — re-models vanilla geometry | 0 | — |
-| Skipped — no geometry of their own | 1396 | ordinary block/item models |
 
-Included set:
+Included base models:
 
-- **banners** ×16 — one geometry, texture `entity/banner/<colour>`
-- **beds** ×16 — one geometry, textures `block/<colour>_bed_*` plus shared
-  `block/bed_*`
-- **chests** — `chest`, `trapped_chest`, `ender_chest`, `copper_chest`,
-  `exposed_copper_chest`, `weathered_copper_chest`, `oxidized_copper_chest`
-- **misc** — `conduit`, `decorated_pot`, `shield`, `straw_bed`,
-  `template_shulker_box_3d`
+| Base id | Kinds | Geometry |
+|---|---|---:|
+| `special/banner` | 16 banners (`color` → dye tint) | 18 quads |
+| `special/chest` | `chest`, `trapped_chest`, `ender_chest`, copper chests ×7 (incl. waxed) | 18 quads |
+| `special/copper_golem_statue` | 8 statues (plain/oxidized/waxed × poses) | 54 quads |
+| `special/head/skeleton` … `/dragon` | 6 mob heads | 6–42 quads |
+| `special/head/player` | `player_head` | 6 quads |
+| `special/shulker_box` | 17 shulker boxes (`texture` → colour) | 12 quads |
+| `special/shield` | `shield`, blocking shield | 6 quads |
+| `special/decorated_pot` | `decorated_pot` | 18 quads |
+| `special/conduit` | `conduit` | 6 quads |
 
-`template_shulker_box_3d` is what makes the sixteen coloured shulker boxes render:
-each `*_shulker_box` model in the user's pack already parents to it, so supplying
-the template is enough — the overlay does not duplicate them.
+The descriptor `type` drives the choice: the resolver parses
+`assets/<ns>/items/<id>.json`, reads the special model's `color` / `texture` /
+`kind`, and combines it with the matching base. That is why a single chest base
+covers every waxed copper variant.
 
 ## Trademarks
 

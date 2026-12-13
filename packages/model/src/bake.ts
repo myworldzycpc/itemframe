@@ -211,6 +211,14 @@ export interface BakeOptions {
    * two halves overlap.
    */
   readonly transformation?: ItemModelTransform | null;
+  /**
+   * Token substitutions for base-model texture ids.
+   *
+   * The entity-model overlay ships one geometry per `minecraft:special` kind with a
+   * `\u0000texture\u0000` token in its texture ids; the item definition supplies the
+   * actual texture (`copper` for a chest, `shulker_white` for a shulker box, …).
+   */
+  readonly textureSubstitutions?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -223,6 +231,16 @@ export function bakeModel(model: ResolvedModel, options: BakeOptions = {}): Mode
   const material = options.material ?? 'cutout';
   const skipMissing = options.skipMissingTextures ?? true;
   const animatedOf = options.isAnimated;
+  const substitutions = options.textureSubstitutions;
+  /** Fill in the overlay's texture token, if the model has one. */
+  const substitute = (textureId: string | null): string | null => {
+    if (textureId === null || !substitutions) return textureId;
+    let result = textureId;
+    for (const [token, value] of Object.entries(substitutions)) {
+      if (result.includes(token)) result = result.split(token).join(value);
+    }
+    return result;
+  };
 
   const layers = collectLayers(model.textures).map<TextureRef>((id) => ({
     id,
@@ -259,7 +277,7 @@ export function bakeModel(model: ResolvedModel, options: BakeOptions = {}): Mode
       const definition = element.faces[face];
       if (!definition) continue;
 
-      const textureId = resolveTextureReference(model.textures, definition.texture);
+      const textureId = substitute(resolveTextureReference(model.textures, definition.texture));
       if (!textureId) {
         options.onMissingTexture?.(definition.texture, model.id);
         if (skipMissing) continue;

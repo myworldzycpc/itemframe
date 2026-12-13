@@ -21,8 +21,15 @@ import { parseTintSource, type TintSource } from './tint.ts';
 /** One node of an item model definition graph. */
 export interface RawModelDefinitionNode {
   readonly type?: string;
-  /** Concrete model id for `minecraft:model`. */
-  readonly model?: string;
+  /**
+   * Concrete model id for `minecraft:model`, or the special-model descriptor for
+   * `minecraft:special` (`{ type: 'minecraft:chest', texture: 'minecraft:copper' }`).
+   */
+  readonly model?: string | Record<string, unknown>;
+  /** `minecraft:special`: template the special renderer is normally based on. */
+  readonly base?: string;
+  /** `minecraft:select` on a block state property. */
+  readonly block_state_property?: string;
   /** Tint list for `minecraft:model`. */
   readonly tints?: readonly unknown[];
   /** Children of `minecraft:composite`. */
@@ -58,6 +65,14 @@ export interface ItemModelChoice {
   readonly tints: readonly TintSource[];
   /** Transform to apply to this choice's model before display (see `transform.ts`). */
   readonly transformation?: RawTransformation;
+  /**
+   * Texture token substitutions for the chosen base model.
+   *
+   * The entity-model overlay ships one geometry per special kind with a
+   * `\u0000texture\u0000` (or `\u0000colour\u0000`) token; the definition's
+   * `texture`/`color` value fills it in here.
+   */
+  readonly textures?: Readonly<Record<string, string>>;
 }
 
 /** Context needed to evaluate a definition. */
@@ -70,6 +85,29 @@ export interface ItemModelContext {
 }
 
 const BUILTIN_PREFIX = 'minecraft:';
+
+/** Narrow an unknown value to a plain object. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** A string field of a record, or `''`. */
+function stringField(record: Record<string, unknown> | null, key: string): string {
+  const value = record?.[key];
+  return typeof value === 'string' ? value : '';
+}
+
+/** `minecraft:copper` → `copper` (a texture name, not a path). */
+function textureName(value: string): string {
+  const path = value.replace(/^[a-z0-9_.-]+:/, '');
+  return path.includes('/') ? (path.split('/').pop() ?? '') : path;
+}
+
+/** `minecraft:textures/entity/copper_golem/copper_golem.png` → `copper_golem`. */
+function textureFile(value: string): string {
+  const path = value.replace(/^[a-z0-9_.-]+:/, '').replace(/\.png$/, '');
+  return path.split('/').pop() ?? '';
+}
 
 /** Strip the namespace so `minecraft:model` and `model` behave the same. */
 function localType(node: RawModelDefinitionNode): string {
@@ -94,7 +132,7 @@ export function evaluateModelDefinition(
       return [];
 
     case 'model': {
-      if (!node.model) return [];
+      if (typeof node.model !== 'string' || node.model.length === 0) return [];
       const tints = Array.isArray(node.tints) ? node.tints.map(parseTintSource) : [];
       return [
         {
@@ -107,18 +145,65 @@ export function evaluateModelDefinition(
 
     case 'special': {
       // `minecraft:special` is vanilla's "this item is rendered by an entity
-      // renderer, not by a model": banners, beds, chests, shulker boxes, skulls and
-      // conduits. A web page has no entity renderer, so the entity-model overlay
-      // ships a hand-authored `models/item/<id>.json` for exactly those items.
-      // Pointing the definition at that id lets the resolver pick the overlay's
-      // geometry up — the normal legacy probe cannot, because the pack index only
-      // lists the main pack's models and filters overlay-only ids out.
-      const stack = context.stack;
-      if (!stack) return [];
-      // The node's `transformation` is authored against vanilla's entity-model
-      // space, but the overlay model replaces that entity entirely and is already
-      // authored in item space, so it must not be applied again here.
-      return [{ modelId: normalizeModelId(`item/${idPath(stack.id)}`), tints: [] }];
+      // renderer, not by a model". A web page has no entity renderer, so the
+      // entity-model overlay ships one base model per renderer kind; the inner
+      // descriptor supplies the parameters (`color`, `texture`, `kind`).
+      const inner = isRecord(node.model) ? node.model : null;
+      const kind = stringField(inner, 'type').replace(/^minecraft:/, '');
+      const texture = stringField(inner, 'texture');
+      switch (kind) {
+        case 'banner': {
+          const colour = stringField(inner, 'color') || 'white';
+          return [
+            {
+              modelId: 'itemframe:special/banner',
+              tints: [],
+              textures: { '\u0000colour\u0000': colour },
+            },
+          ];
+        }
+        case 'chest':
+          return [
+            {
+              modelId: 'itemframe:special/chest',
+              tints: [],
+              textures: { '\u0000texture\u0000': textureName(texture) || 'normal' },
+            },
+          ];
+        case 'shulker_box':
+          return [
+            {
+              modelId: 'itemframe:special/shulker_box',
+              tints: [],
+              textures: { '\u0000texture\u0000': textureName(texture) || 'shulker' },
+            },
+          ];
+        case 'copper_golem_statue':
+          return [
+            {
+              modelId: 'itemframe:special/copper_golem_statue',
+              tints: [],
+              textures: { '\u0000texture\u0000': textureFile(texture) || 'copper_golem' },
+            },
+          ];
+        case 'head': {
+          const headKind = stringField(inner, 'kind') || 'skeleton';
+          return [{ modelId: `itemframe:special/head/${headKind}`, tints: [] }];
+        }
+        case 'player_head':
+          return [{ modelId: 'itemframe:special/head/player', tints: [] }];
+        case 'shield':
+        case 'decorated_pot':
+        case 'conduit':
+          return [{ modelId: `itemframe:special/${kind}`, tints: [] }];
+        default: {
+          // Unknown special kind: fall back to the item's own legacy model, which is
+          // what the previous implementation did for every special item.
+          const stack = context.stack;
+          if (!stack) return [];
+          return [{ modelId: normalizeModelId(`item/${idPath(stack.id)}`), tints: [] }];
+        }
+      }
     }
 
     case 'composite': {
@@ -139,6 +224,12 @@ export function evaluateModelDefinition(
     }
 
     case 'select': {
+      // `block_state_property` selects on the block's state, which an item icon does
+      // not have; vanilla's default state picks the first case (the copper golem
+      // statue's "sitting" pose), and that is what an icon should show.
+      if (node.block_state_property) {
+        return evaluateModelDefinition(node.cases?.[0]?.model ?? node.fallback, context);
+      }
       const value = readRawProperty(node.property, context, node.index ?? 0);
       for (const entry of node.cases ?? []) {
         if (caseMatches(entry.when, value)) return evaluateModelDefinition(entry.model, context);

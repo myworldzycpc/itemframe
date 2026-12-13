@@ -39,60 +39,49 @@ first, and the overlay is a *fallback layer*, not an override.
 
 ## How the fallback works
 
-`ModelResolver.resolveDrawable()` walks the pack stack for a model id and skips
-definitions that cannot produce drawable output:
+A `minecraft:special` item definition is vanilla's "an entity renderer draws this,
+the JSON model has no geometry". The overlay ships **one base model per renderer
+kind**, and the resolver combines it with the definition's parameters:
 
-| Definition | Drawable? | Why |
+| Special kind | Definition field | Overlay base model |
 |---|---|---|
-| `{ "parent": "builtin/entity" }` | no | placeholder; vanilla renders an entity |
-| display-only model (no `elements`, no `layer0`) | no | nothing to draw |
-| `type: "special"` item definition | no | points at a hard-coded renderer |
-| model with `elements` | yes | geometry |
-| model with `layer0..N` | yes | flat sprite layers |
+| `banner` | `color` | `special/banner` (colour token → `entity/banner/<colour>`, aliased to the tinted base sheet) |
+| `chest` | `texture` (default `normal`) | `special/chest` → `entity/chest/<texture>` |
+| `shulker_box` | `texture` (default `shulker`) | `special/shulker_box` → `entity/shulker/<texture>` |
+| `copper_golem_statue` | `texture` (full path) | `special/copper_golem_statue` → `entity/copper_golem/<file>` |
+| `head` | `kind` | `special/head/skeleton`, `/wither_skeleton`, `/zombie`, `/creeper`, `/dragon`, `/piglin` |
+| `player_head` | — | `special/head/player` |
+| `shield`, `decorated_pot`, `conduit` | — | `special/<kind>` |
 
-So the resolution is:
+The definition text drives the choice, so **one base model covers every variant**:
+all four waxed copper chests are the same chest geometry with the copper texture,
+and every dyed shulker box is the same box with `entity/shulker/shulker_<colour>`.
+
+Layering still matters:
 
 ```
-your pack has real geometry  →  your model wins, untouched
-your pack only has a stub    →  the overlay supplies geometry
-nobody has geometry          →  null + a `model/unsupported` diagnostic
+your pack defines the special item however it likes   → the definition is parsed
+your pack ships its own model definition              → your model wins, untouched
+nobody has geometry                                   → null + `model/unsupported`
 ```
 
-A resource pack that ships its own chest model therefore keeps working, and the
-same application still renders chests when the pack does not. This is also why the
-overlay does not need to know about texture packs at all: it only replaces models
-that render nothing.
+A resource pack that ships its own geometry keeps working; the overlay only fills
+gaps. This is also why the overlay does not need to know about texture packs: it
+never draws anything a pack already draws.
 
-## What is covered
+### Heads and poses
 
-| Family | Count | Textures it expects |
-|---|---:|---|
-| Banners | 16 | `entity/banner/<colour>`, aliased by the renderer to the single `entity/banner/banner_base` sheet plus the dye tint |
-| Beds | 16 | `block/<colour>_bed_*` plus shared `block/bed_*` |
-| Chests | 7 | `entity/chest/{normal,trapped,ender,copper*}` |
-| Misc | 5 | `conduit`, `decorated_pot`, `shield`, `straw_bed`, `template_shulker_box_3d` |
-
-The sixteen coloured **shulker boxes** render as a side effect: each
-`<colour>_shulker_box` model in your pack already parents to
-`item/template_shulker_box_3d`, so the overlay only has to provide that template.
-
-The banner models name a per-colour texture path, but vanilla has no such files:
-it ships one white `entity/banner/banner_base` and colourises it with the dye colour.
-`projectQuads` resolves that (`bannerTextureAlias` → `BANNER_BASE_TEXTURE` +
-`BANNER_DYE_COLORS`) and every backend tints the same texels, so a banner icon
-needs only the base texture from your pack.
-
-### Missing textures
-
-This package ships no textures. If your pack has the model but not the texture,
-the icon degrades to the missing-texture placeholder and a `model/missing-texture`
-diagnostic is emitted. A client jar has them; a block-only resource pack may not.
+The seven head kinds have fixed textures, so each is its own base model
+(`entity/skeleton/skeleton`, `entity/zombie/zombie`, `entity/player/wide/steve`, …).
+The copper golem statue is selected on a block-state property the item icon does
+not have; the resolver takes the **first case** (`sitting`), which is what
+vanilla's default state shows.
 
 ## Filtering
 
 ```ts
-createEntityModelOverlay({ include: ['chest', 'trapped_chest'] });
-createEntityModelOverlay({ exclude: ['red_bed'] });
+createEntityModelOverlay({ include: ['chest', 'head/skeleton'] });
+createEntityModelOverlay({ exclude: ['decorated_pot'] });
 createEntityModelOverlay({ pretty: true });       // indented JSON in the pack
 ```
 
@@ -102,36 +91,18 @@ Lower-level helpers, for building a real pack directory or inspecting the data:
 import { describeEntityModels, entityModelFiles, materializeEntityModels } from '@itemframe/entity-models';
 
 describeEntityModels();
-// { families: [{ family: 'banner', count: 16 }, { family: 'bed', count: 16 }],
-//   singles: ['chest', 'conduit', 'copper_chest', ...], total: 44 }
+// { bases: [{ id: 'special/banner', hasGeometry: true }, ...], total: 14 }
 
-entityModelFiles();          // { 'assets/minecraft/models/item/chest.json': '{...}', ... }
-materializeEntityModels();   // Map<item, model>
+entityModelFiles();          // { 'assets/itemframe/models/special/chest.json': '{...}', ... }
+materializeEntityModels();   // Map<'special/chest', model>
 ```
 
 ## Regenerating and auditing
 
-The data is generated, not hand-maintained:
+The data is generated from the hand-authored geometry in the original site's pack:
 
 ```bash
-node scripts/generate-entity-models.mjs \
-  --source <repo>/assets/minecraft/models/item \
-  --jar ~/.minecraft/versions/<ver>/<ver>.jar \
-  --out packages/entity-models/src/models.generated.ts
+node scripts/generate-special-bases.mjs \
+  --source <repo>/assets/minecraft \
+  --out packages/entity-models/src/special-bases.ts
 ```
-
-The script applies the inclusion rule (vanilla must have **no geometry** for the
-item, and the file must not be byte-identical to the client's) and proves that the
-family fold is lossless by expanding each template back and comparing it to the
-original. Exclusions are recorded in the generated file's header.
-
-## Limitations
-
-- Geometry only. Variants that depend on entity state — an open chest lid, a
-  banner's pattern layers, a bed's occupied state — are not modelled; the icon is
-  the closed/default shape.
-- `straw_bed` and `template_shulker_box_3d` are the only provided files that are
-  not tied to an entity placeholder in vanilla; they are original geometry for
-  items that vanilla also renders as entities.
-- The overlay is a pack, so it participates in normal override rules: a pack can
-  shadow any of its files by providing the same path.

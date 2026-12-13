@@ -71,6 +71,13 @@ describe('red banner renders from the shared base sheet', () => {
   it('resolves against the entity-model overlay with the red tint and no not-found', async () => {
     const overlay = createEntityModelOverlay();
     const pack = createMemorySource({
+      'assets/minecraft/items/red_banner.json': JSON.stringify({
+        model: {
+          type: 'minecraft:special',
+          base: 'minecraft:item/template_banner',
+          model: { type: 'minecraft:banner', color: 'red' },
+        },
+      }),
       'assets/minecraft/textures/entity/banner/banner_base.png': await whiteSheet(),
     });
     const reader = createPackReader({

@@ -498,7 +498,13 @@ export class ModelResolver {
     // translated one block).
     const irs: ModelIR[] = resolution.parts.map((part) => {
       const transformation = parseTransformation(part.choice.transformation);
-      return bakeModel(part.model, transformation ? { ...bakeOptions, transformation } : bakeOptions);
+      const substitutions = part.choice.textures;
+      const perPart: BakeOptions = {
+        ...bakeOptions,
+        ...(transformation ? { transformation } : {}),
+        ...(substitutions ? { textureSubstitutions: substitutions } : {}),
+      };
+      return bakeModel(part.model, perPart);
     });
     if (irs.length === 0) return null;
     if (irs.length === 1) return irs[0];
