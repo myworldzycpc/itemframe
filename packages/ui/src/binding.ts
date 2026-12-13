@@ -126,6 +126,7 @@ export class SlotBinding implements Disposable {
         }),
         this.ponder.events.on('reset', () => {
           this.tooltips.setHold(null);
+          this.syncPonderPrompt();
         }),
         this.ponder.registry.events.on('complete', () => {
           this.tooltips.setHold(null);

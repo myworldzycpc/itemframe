@@ -166,16 +166,22 @@ export class PonderPrompt implements Disposable {
       this.hold.events.on('complete', () => {
         const current = this.current;
         this.holding = false;
-        this.current = null;
         if (!current) return;
         this.registry.events.emit('complete', {
           itemId: current.itemId,
           ...(current.slotId !== undefined ? { slotId: current.slotId } : {}),
         });
+        // A completed hold starts from zero again: without the reset the bar would
+        // keep draining invisibly and the next hold would resume mid-way. The reset
+        // also restores the prompt line (through the forwarded `reset` event).
+        this.hold.reset();
+        this.current = null;
       }),
       this.hold.events.on('reset', () => {
+        const current = this.current;
         this.holding = false;
         this.current = null;
+        if (current) this.events.emit('reset', { itemId: current.itemId });
       }),
     );
   }
@@ -214,10 +220,9 @@ export class PonderPrompt implements Disposable {
   /** Drop the bar immediately (the tooltip moved to another item). */
   reset(): void {
     if (!this.current && !this.holding) return;
-    const current = this.current;
     this.holding = false;
+    // The hold's own reset handler clears `current` and forwards the event.
     this.hold.reset();
-    if (current) this.events.emit('reset', { itemId: current.itemId });
   }
 
   dispose(): void {

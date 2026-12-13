@@ -13,7 +13,17 @@ import assert from 'node:assert/strict';
 import { Cursor, InventoryState } from '@itemframe/inventory';
 
 import { installDom, type FakeDocument, type FakeElement } from './dom-shim.ts';
-import { HoldPonder, Modal, ScreenView, SlotBinding, TooltipController, cls } from '../src/index.ts';
+import {
+  HoldPonder,
+  Modal,
+  ScreenView,
+  SlotBinding,
+  TooltipController,
+  TooltipManager,
+  PonderPrompt,
+  PonderRegistry,
+  cls,
+} from '../src/index.ts';
 import type { ScreenDefinition } from '../src/types.ts';
 
 let dom: FakeDocument;
@@ -261,5 +271,173 @@ describe('hold-to-ponder gesture', () => {
     frame!();
     assert.ok(hold.progress < 0.4, `decayed to ${hold.progress}`);
     hold.dispose();
+  });
+});
+
+describe('tooltip anchoring and refresh', () => {
+  test('a click-focus keeps the pointer anchor instead of jumping to the box', () => {
+    const manager = TooltipManager.for(asDocument(dom));
+    const button = dom.createElement('button') as FakeElement;
+    button.setBoundingRect({ left: 100, top: 100, width: 40, height: 20 });
+    dom.body.append(button);
+    manager.register(button as unknown as HTMLElement, () => ({ stack: null, description: 'Button' }));
+
+    button.dispatchEvent({ type: 'pointerover', clientX: 12, clientY: 34 });
+    const tip = findByClass(dom.body, cls('tooltip'))!;
+    // The controller offsets the box by its 12px margin from the pointer.
+    assert.equal(tip.style.getPropertyValue('--if-tooltip-x'), '24px');
+    assert.equal(tip.style.getPropertyValue('--if-tooltip-y'), '46px');
+
+    // Clicking focuses the button; the pointer did not move, so the tooltip must not.
+    button.dispatchEvent({ type: 'focus' });
+    assert.equal(tip.style.getPropertyValue('--if-tooltip-x'), '24px', 'pointer anchor kept');
+    assert.equal(tip.style.getPropertyValue('--if-tooltip-y'), '46px');
+
+    // Keyboard focus with no hover still anchors at the element box.
+    manager.hide();
+    button.dispatchEvent({ type: 'pointerout' });
+    button.dispatchEvent({ type: 'focus' });
+    assert.equal(tip.style.getPropertyValue('--if-tooltip-x'), '132px', 'box centre + margin');
+    manager.dispose();
+  });
+
+  test('refresh() re-reads a standalone description without a pointer move', () => {
+    const manager = TooltipManager.for(asDocument(dom));
+    const button = dom.createElement('button') as FakeElement;
+    dom.body.append(button);
+    let label = 'Showing craftable recipes only';
+    manager.register(button as unknown as HTMLElement, () => ({ stack: null, description: label }));
+
+    button.dispatchEvent({ type: 'pointerover', clientX: 5, clientY: 5 });
+    const tip = findByClass(dom.body, cls('tooltip'))!;
+    assert.ok(tip.textContent!.includes('Showing craftable recipes only'));
+
+    label = 'Showing all recipes';
+    manager.refresh();
+    assert.ok(tip.textContent!.includes('Showing all recipes'), 'title updated in place');
+    assert.ok(!tip.textContent!.includes('Showing craftable'), 'the old label is gone');
+    manager.dispose();
+  });
+});
+
+describe('ponder completion reset', () => {
+  /** A DOM shim document whose animation frames run only when the test advances them. */
+  function controlledDocument(base: FakeDocument) {
+    let time = 0;
+    let frame: ((now: number) => void) | null = null;
+    const document = {
+      createElement: (tag: string) => base.createElement(tag),
+      defaultView: {
+        performance: { now: () => time },
+        requestAnimationFrame: (callback: (now: number) => void) => {
+          frame = callback;
+          return 1;
+        },
+        cancelAnimationFrame: () => {
+          frame = null;
+        },
+      },
+    };
+    return {
+      document,
+      advance(ms: number): void {
+        time += ms;
+        const callback = frame;
+        frame = null;
+        callback?.(time);
+      },
+    };
+  }
+
+  /** Wire one inventory slot into a binding that shares a controlled prompt. */
+  function createPonder() {
+    const registry = new PonderRegistry();
+    registry.register('minecraft:stone');
+    const clock = controlledDocument(dom);
+    const prompt = new PonderPrompt({
+      registry,
+      holdMs: 100,
+      decayMs: 200,
+      document: clock.document as unknown as Document,
+    });
+    const inventory = new InventoryState({ slots: [{ id: 'main.0' }] });
+    inventory.set('main.0', { id: 'minecraft:stone', count: 1 });
+    const view = new ScreenView({ definition: simpleScreen() });
+    const binding = new SlotBinding({ view, inventory, ponder: prompt, keyboard: true });
+    const slotEl = view.slotElements.get('main.0') as unknown as FakeElement;
+    const root = view.el as unknown as FakeElement;
+    slotEl.dispatchEvent({ type: 'pointerover', clientX: 20, clientY: 20 });
+    root.dispatchEvent({ type: 'pointerover', target: slotEl, clientX: 20, clientY: 20 });
+    const tip = findByClass(dom.body, cls('tooltip'))!;
+    return {
+      registry,
+      clock,
+      prompt,
+      binding,
+      view,
+      inventory,
+      tip,
+      lines: () =>
+        Array.from(tip.querySelectorAll(`.${cls('tooltip-line')}`)).map((line) => line.textContent),
+      holdCells: () => tip.querySelectorAll(`.${cls('tooltip-hold-cell')}`).length,
+      filledCells: () => tip.querySelectorAll(`.${cls('tooltip-hold-cell-filled')}`).length,
+      press: () => root.dispatchEvent({ type: 'keydown', key: 'w', code: 'KeyW', target: view.el }),
+      release: () => root.dispatchEvent({ type: 'keyup', key: 'w', code: 'KeyW', target: view.el }),
+      dispose: () => {
+        binding.dispose();
+        view.dispose();
+        inventory.dispose();
+        prompt.dispose();
+        registry.dispose();
+      },
+    };
+  }
+
+  test('a completed hold resets its bar and the prompt line returns', () => {
+    const harness = createPonder();
+    harness.press();
+    harness.clock.advance(60);
+    assert.ok(harness.filledCells() > 0, 'the bar is filling');
+
+    // Past the completion point: the bar is gone at once and the prompt line is back.
+    harness.clock.advance(80);
+    assert.equal(harness.holdCells(), 0, 'a completed hold keeps no progress');
+    assert.ok(
+      harness.lines().some((line) => line.includes('Hold [W]')),
+      'the prompt line returned',
+    );
+
+    // Starting again begins from zero: a short hold must not complete instantly.
+    harness.release();
+    harness.press();
+    harness.clock.advance(50);
+    assert.ok(
+      harness.filledCells() > 0 && harness.filledCells() < 40,
+      `the fresh hold is partial (${harness.filledCells()} / 40)`,
+    );
+    harness.release();
+    harness.dispose();
+  });
+
+  test('releasing early drains the bar and restores the prompt line at zero', () => {
+    const harness = createPonder();
+    harness.press();
+    harness.clock.advance(60);
+    harness.release();
+    // The bar is still decaying: the prompt line must not be back yet.
+    harness.clock.advance(40);
+    assert.ok(harness.holdCells() > 0, 'the bar is decaying');
+    assert.ok(
+      !harness.lines().some((line) => line.includes('Hold [W]')),
+      'the prompt waits for zero',
+    );
+    // Past the decay: the bar is gone and the prompt line is back.
+    harness.clock.advance(400);
+    assert.equal(harness.holdCells(), 0);
+    assert.ok(
+      harness.lines().some((line) => line.includes('Hold [W]')),
+      'the prompt line returned',
+    );
+    harness.dispose();
   });
 });

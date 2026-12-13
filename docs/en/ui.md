@@ -390,11 +390,12 @@ With a `ponder` prompt attached, the binding owns the key state and the
    and written into `--if-ponder-accent` every frame.
 4. Completing only emits `registry.events.emit('complete', { itemId, slotId? })`;
    the binding clears the bar and prompt line, and the host decides what happens
-   (open a link, a dialog, nothing). Releasing early does **not** restore the
-   prompt line immediately: the bar keeps decaying in place (linearly), forwarding
-   progress events, and `drained` fires when it reaches zero — that is when the
-   "hold to ponder" line comes back. Hovering another slot or leaving the view
-   resets the bar immediately; Escape hides the tooltip.
+   (open a link, a dialog, nothing). Completing **resets the bar at once**: the
+   next hold starts from zero instead of resuming a hidden fill. Releasing early
+   does not restore the prompt line immediately: the bar keeps decaying in place
+   (linearly), forwarding progress events, and `drained` fires when it reaches
+   zero — that is when the "hold to ponder" line comes back. Hovering another slot
+   or leaving the view resets the bar immediately; Escape hides the tooltip.
 
 ## Floating layers
 
@@ -537,6 +538,17 @@ and hovering a slot after closing a zoomed overlay must not keep the overlay's
 scale. `SlotBinding` passes `{ scale: () => this.scale() }`, which follows
 `SlotBindingOptions.getScale` (the `GuiLayer`'s scale for presets placed inside a
 layer).
+
+A registration is hover- **and focus**-driven. Clicking a button also focuses it;
+that focus must not teleport the tooltip from the pointer to the element's box, so
+only a keyboard focus (`:focus-visible`) re-anchors the tooltip — a pointer-driven
+focus keeps the pointer anchor. When the hovered element's content changes without
+the pointer moving (the craftable-only button flipping its label, a rotating recipe
+slot), call `tooltips.refresh()`: it re-reads the provider and repaints in place.
+
+`TooltipController.move` offsets the box by a 12px margin from the anchor and flips
+it left/up when it would leave the viewport, so the pointer never sits under the
+text.
 
 The Ponder prompt is one of those widget-contributed lines: `setPrompt` publishes
 it and `setHold` swaps it for the hold bar, so both appear in the same box as the

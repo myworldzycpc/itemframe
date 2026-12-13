@@ -284,7 +284,9 @@ export class TooltipController {
       return;
     }
     if (!this.holdEl) this.holdEl = h('div', { className: cls('tooltip-hold') });
-    if (this.holdEl.parentElement !== el) el.append(this.holdEl);
+    // `parentNode` (not `parentElement`) is the portable check: a detached or
+    // already-appended row must be re-attached exactly once.
+    if (this.holdEl.parentNode !== el) el.append(this.holdEl);
     this.holdEl.replaceChildren(
       ...segments.map((segment) =>
         h('span', { className: clsx('tooltip-hold-cell', segment.filled && 'tooltip-hold-cell-filled') }),

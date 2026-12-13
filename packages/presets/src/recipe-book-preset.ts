@@ -2066,6 +2066,9 @@ export function createRecipeBookPreset(options: RecipeBookPresetOptions): Recipe
       pageLabel.hidden = totalPages <= 1;
       previousButton.hidden = totalPages <= 1 || model.page <= 0;
       nextButton.hidden = totalPages <= 1 || model.page >= model.maxPage;
+      // The hovered cell may have rotated to another recipe (or the filter may have
+      // rewritten a button's description): re-read it without moving the pointer.
+      tooltips.refresh();
     };
     // A microtask keeps the first paint after construction and coalesces the
     // burst of events a tab switch can produce (category + filter).

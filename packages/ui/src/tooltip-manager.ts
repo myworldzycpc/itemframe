@@ -20,6 +20,22 @@ import type { HoldPonderSegment } from './hold.ts';
 import { TooltipController } from './tooltip.ts';
 import type { SlotTooltip, UiEnvironment } from './types.ts';
 
+/**
+ * True when an element is focused by the keyboard (`:focus-visible`).
+ *
+ * Any error counts as "not visible": an unsupported selector must not move the
+ * tooltip away from the pointer.
+ */
+function matchesFocusVisible(el: HTMLElement): boolean {
+  const matches = (el as { matches?: (selector: string) => boolean }).matches;
+  if (typeof matches !== 'function') return false;
+  try {
+    return matches.call(el, ':focus-visible');
+  } catch {
+    return false;
+  }
+}
+
 /** A hover/focus registration, disposable to unregister. */
 interface Registration {
   readonly el: HTMLElement;
@@ -139,6 +155,12 @@ export class TooltipManager {
       this.controller.hide();
     };
     const onFocus = () => {
+      // Clicking a button focuses it too, and that must not teleport the tooltip
+      // from the pointer to the element's box. `:focus-visible` distinguishes a
+      // keyboard focus (show at the element) from a pointer-driven one (keep the
+      // pointer anchor); browsers without the pseudo-class fall back to "pointer is
+      // still over it", which is the same call.
+      if (this.hovered === el && !matchesFocusVisible(el)) return;
       this.hovered = el;
       const rect = el.getBoundingClientRect();
       this.lastPointer = { x: rect.left + rect.width / 2, y: rect.bottom };
@@ -175,10 +197,16 @@ export class TooltipManager {
     return { dispose: () => this.unregister(el) };
   }
 
-  /** Re-read the hovered element's tooltip (e.g. after its description changed). */
+  /**
+   * Re-read the hovered element's tooltip.
+   *
+   * A hovered widget can change what it describes without the pointer moving — the
+   * craftable-only button flips to "show all", a rotating recipe slot swaps in
+   * another recipe — so hosts call this after the change instead of forcing the
+   * player to leave and re-enter the element.
+   */
   refresh(): void {
-    this.extraLines = this.buildExtraLines(this.providerFor(this.hovered));
-    if (this.hovered) this.controller.setExtraLines(this.extraLines);
+    if (this.hovered) this.showFor(this.hovered);
   }
 
   /** Drop a registration (idempotent). */
