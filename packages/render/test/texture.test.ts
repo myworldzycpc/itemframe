@@ -176,6 +176,22 @@ describe('TextureProvider', () => {
     provider.dispose();
   });
 
+
+  it('uses the image height for a non-square static texture', async () => {
+    // Entity sheet textures are 64x32 (skeleton, creeper…). A frame height taken
+    // from the width would sample the wrong vertical region for every UV.
+    const png = await encodePng({ width: 64, height: 32, data: new Uint8ClampedArray(64 * 32 * 4).fill(180) });
+    const provider = new TextureProvider(memorySource({ 'test:sheet': png }));
+    const texture = await provider.load('test:sheet');
+    assert.ok(texture);
+    assert.equal(texture.image.width, 64);
+    assert.equal(texture.image.height, 32);
+    assert.equal(texture.frameWidth, 64);
+    assert.equal(texture.frameHeight, 32, 'frame height follows the image height');
+    assert.equal(texture.frameCount, 1, 'a static sheet is one frame');
+    provider.dispose();
+  });
+
   it('decodes animated sheets and maps mcmeta frames', async () => {
     const sheet = await frameSheet([RED, GREEN, BLUE, YELLOW]);
     const png = await encodePng(sheet);

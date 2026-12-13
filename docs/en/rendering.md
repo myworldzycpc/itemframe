@@ -86,6 +86,11 @@ cofactor matrix so mirrored transformations keep their faces culled correctly. T
 written against vanilla's entity-model space, while the entity-model overlay replaces
 that entity with a model already authored in item space.
 
+A static texture is one frame of its own size, so a non-square sheet keeps its
+real aspect: `frameWidth`/`frameHeight` come from the decoded image, not from a
+square assumption. This matters for entity textures such as the 64×32 skeleton
+and creeper skins, whose UVs would otherwise sample the wrong vertical region.
+
 Per-colour banner faces are aliased during projection: the entity-model overlay
 references `entity/banner/<colour>`, but vanilla ships one white
 `entity/banner/banner_base` sheet that is tinted with the dye colour. The draw-list entry

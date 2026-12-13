@@ -44,6 +44,8 @@ const drawList = projectQuads(ir, {
 
 物品模型定义里的 `transformation` 在烘焙阶段（display 与相机之前）应用：现代物品定义可以给任意 `minecraft:model` 节点（因此也包括 `composite` 的子节点）附加该字段。床是最典型的例子——它的床头与床尾是两块方块模型，床尾带 `translation: [0, 0, 1]`；忽略它就会把两半叠在一起。两种写法都支持：16 个浮点数的行主序矩阵（其平移行不生效，第 16 个值会除以前 12 个值），以及分解形式 `T · R_left · S · R_right`（四元数或轴-角旋转，非单位四元数会给模型乘上 `|q|²` 的缩放）。分解形式的平移以方块为单位，因此乘以 16 换算到模型单位。法线用余子式矩阵变换，镜像变换下剔除依然正确。`minecraft:special` 节点的 `transformation` 刻意不应用：它是按原版实体模型空间写的，而实体模型叠加层给出的模型本身已经以物品空间建模。
 
+静态纹理就是“自身尺寸的一帧”，因此非正方形贴图会保留真实宽高比：`frameWidth`/`frameHeight` 取自解码后的图像尺寸，而不是按正方形假设推算。这对 64×32 的骷髅/苦力怕等实体纹理很关键，否则 UV 会采样到错误的纵向区域。
+
 逐颜色的旗帜面在投影阶段被别名：实体模型叠加层引用 `entity/banner/<colour>`，但原版只有一张白色的 `entity/banner/banner_base` 图集，再按染料色染色。因此 draw-list 条目改为指向 `BANNER_BASE_TEXTURE`，并把 `BANNER_DYE_COLORS` 的取值作为 `tint` 携带，两个后端都对同一批纹素应用它。导出的辅助有 `BANNER_BASE_TEXTURE`、`BANNER_DYE_COLORS` 和 `bannerTextureAlias(id)`（返回 `{ texture, tint } | null`）。
 
 结果是 `DrawList`：`kind`（`'model' | 'flat'`）、`viewport`、`projection`（每方块单位的设备像素）、`transform`（`matrix`、`scale`、`translation`）和 `entries`。每个 `DrawListEntry` 有 `key`、`screen`（四个投影后的 `Vec2`）、`uv`、`corners`（模型空间，CSS 3D 使用）、`texture`、`shade`、`tint`（`0xRRGGBB` 或 `null`）和 `depth`；`drawListTextureIds` 按首次使用顺序列出不重复的纹理，供预加载使用。

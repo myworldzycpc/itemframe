@@ -442,8 +442,13 @@ export class TextureProvider {
     }
 
     const animation = parseAnimationMeta(meta, width, height);
+    // A static texture is one frame of its own size. Deriving the frame height
+    // from the *width* only works for square sheets: a 64x32 entity texture would
+    // be sampled with a 64px tall frame, so its UVs cover the wrong region (the
+    // head models of skeleton/wither skeleton/creeper are exactly such textures).
     const frameWidth = animation?.frameWidth ?? width;
-    const frameCount = animation?.frameCount ?? Math.max(1, Math.floor(height / frameWidth));
+    const frameHeight = animation?.frameHeight ?? height;
+    const frameCount = animation?.frameCount ?? 1;
     const frames = animation?.frames ?? staticFrames(frameCount);
     const animated = animation !== null && frames.length > 1;
 
@@ -471,7 +476,7 @@ export class TextureProvider {
       url,
       bytes,
       frameWidth,
-      frameHeight: animation?.frameHeight ?? frameWidth,
+      frameHeight,
       frameCount,
       frames,
       animated,
