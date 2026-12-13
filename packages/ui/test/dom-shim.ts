@@ -310,6 +310,11 @@ export class FakeElement extends FakeEventTarget {
     return { ...this.rect };
   }
 
+  /** The document this element belongs to (the shim keeps one current document). */
+  get ownerDocument(): FakeDocument | null {
+    return FakeDocument.current;
+  }
+
   /**
    * Keyboard-focused marker a test can set, so `:focus-visible` behaves like a
    * browser: mouse focus does not match it, Tab focus does.

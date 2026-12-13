@@ -368,8 +368,13 @@ those — the shared layers survive other screens.
 | `Q` / `Ctrl+Q` | `menu.dropSlot(slot, all)` when hovered, else `menu.dropCursor(all)` |
 | hold `W` over a ponderable, registered item | `ponder.start(item.id, slotId)`; the release/leave is `ponder.stop()` |
 
-Keyboard handling is scoped to `view.el` while it has focus, so two inventories
-on one page do not make `Q` ambiguous. `bindSlots(options)` creates a binding and
+Keyboard handling is attached to **both** `view.el` and the owning document. The
+document listener reacts when the pointer hovers one of this screen's slots, so
+`W`/`Q`/`F`/number keys work straight after page load without clicking the GUI
+first; a focused view keeps working for keyboard-only use. Keystrokes whose target
+is a form field (`input`, `textarea`, `select`, `contenteditable`) are ignored, so
+typing into a search box never starts a ponder. When two inventories are mounted,
+only the hovered (or focused) screen responds, which keeps `Q` unambiguous. `bindSlots(options)` creates a binding and
 returns `{ binding, dispose }`.
 
 With a `ponder` prompt attached, the binding owns the key state and the

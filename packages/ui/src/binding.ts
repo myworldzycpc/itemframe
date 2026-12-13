@@ -280,8 +280,45 @@ export class SlotBinding implements Disposable {
   private bindKeyboard(options: SlotBindingOptions): void {
     const el = this.view.el;
     el.tabIndex = -1;
+    // Keys are handled at the document level as well as on the view, so hovering a
+    // slot is enough after page load: the player does not have to click the GUI
+    // first just to give its element focus. The view-level listener stays because
+    // a widget can be embedded in a host that does not deliver document events.
+    const viewDocument =
+      (el as { ownerDocument?: Document | null }).ownerDocument ??
+      (globalThis as { document?: Document }).document;
+    /** One event reaches both listeners; only the first one acts on it. */
+    const handled = new WeakSet<Event>();
+
+    const isEditableTarget = (target: EventTarget | null): boolean => {
+      const element = target as (Element & { isContentEditable?: boolean }) | null;
+      if (!element || typeof element.tagName !== 'string') return false;
+      const tag = element.tagName.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return true;
+      return element.isContentEditable === true;
+    };
+
+    /**
+     * True when this screen should react to the key.
+     *
+     * Pointer hover wins (the player is looking at this screen), and a focused
+     * view keeps working for keyboard-only navigation. Typing into a real form
+     * field is never swallowed, or the search box could not take a "w".
+     */
+    const ownsEvent = (event: KeyboardEvent): boolean => {
+      if (isEditableTarget(event.target)) return false;
+      const target = (event.target as Node | null) ?? null;
+      const active = (viewDocument as { activeElement?: unknown } | undefined)?.activeElement ?? null;
+      return (
+        this.hoverSlot !== null ||
+        active === el ||
+        (target !== null && (target === el || el.contains(target)))
+      );
+    };
 
     const onKeyDown = (event: KeyboardEvent) => {
+      if (handled.has(event) || !ownsEvent(event)) return;
+      handled.add(event);
       const slotId = this.hoverSlot;
       const key = event.key.toLowerCase();
       const ctrl = event.ctrlKey || event.metaKey;
@@ -328,14 +365,20 @@ export class SlotBinding implements Disposable {
     };
 
     const onKeyUp = (event: KeyboardEvent) => {
+      if (handled.has(event) || !ownsEvent(event)) return;
+      handled.add(event);
       if (event.key.toLowerCase() === 'w') this.ponder?.stop();
     };
 
     el.addEventListener('keydown', onKeyDown);
     el.addEventListener('keyup', onKeyUp);
+    viewDocument?.addEventListener('keydown', onKeyDown as EventListener);
+    viewDocument?.addEventListener('keyup', onKeyUp as EventListener);
     this.listeners.push(
       () => el.removeEventListener('keydown', onKeyDown),
       () => el.removeEventListener('keyup', onKeyUp),
+      () => viewDocument?.removeEventListener('keydown', onKeyDown as EventListener),
+      () => viewDocument?.removeEventListener('keyup', onKeyUp as EventListener),
     );
   }
 

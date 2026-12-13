@@ -501,6 +501,38 @@ describe('ponder completion reset', () => {
     harness.dispose();
   });
 
+
+  test('keys work from the document right after load, without focusing the screen', () => {
+    const harness = createPonder();
+    // Simulate a fresh page: no element has focus (the tests share one document).
+    dom.activeElement = null;
+
+    // A keydown on the document reaches the binding and uses the hovered slot.
+    dom.dispatchEvent({ type: 'keydown', key: 'w', code: 'KeyW' });
+    harness.clock.advance(60);
+    assert.ok(harness.filledCells() > 0, 'the ponder bar started without a click');
+
+    dom.dispatchEvent({ type: 'keyup', key: 'w', code: 'KeyW' });
+    harness.clock.advance(400);
+    assert.equal(harness.holdCells(), 0, 'the bar drained');
+    assert.ok(
+      harness.lines().some((line) => line.includes('Hold [W]')),
+      'the prompt line is back',
+    );
+    harness.dispose();
+  });
+
+  test('keys typed into a form field are never swallowed', () => {
+    const harness = createPonder();
+    const input = dom.createElement('input') as FakeElement;
+    dom.body.append(input);
+
+    dom.dispatchEvent({ type: 'keydown', key: 'w', code: 'KeyW', target: input });
+    harness.clock.advance(60);
+    assert.equal(harness.holdCells(), 0, 'typing in an input does not start a ponder');
+    harness.dispose();
+  });
+
   test('releasing early drains the bar and restores the prompt line at zero', () => {
     const harness = createPonder();
     harness.press();
