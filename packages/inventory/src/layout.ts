@@ -133,7 +133,7 @@ const ARMOR_ORIGIN: Point = { x: 8, y: 8 };
 const OFFHAND_ORIGIN: Point = { x: 77, y: 62 };
 const FURNACE_INPUT_ORIGIN: Point = { x: 56, y: 17 };
 const FURNACE_FUEL_ORIGIN: Point = { x: 56, y: 53 };
-const FURNACE_OUTPUT_ORIGIN: Point = { x: 116, y: 31 };
+const FURNACE_OUTPUT_ORIGIN: Point = { x: 116, y: 35 };
 
 /**
  * Copy an object without its `undefined`-valued fields.

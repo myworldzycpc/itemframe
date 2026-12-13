@@ -212,7 +212,7 @@ export function furnaceScreen(kind: 'furnace' | 'blast_furnace' | 'smoker' = 'fu
   const slots: SlotPlacement[] = [
     { id: 'furnace.input', x: 56, y: 17, role: 'input', container: 'furnace' },
     { id: 'furnace.fuel', x: 56, y: 53, role: 'fuel', container: 'furnace' },
-    { id: 'furnace.output', x: 116, y: 31, role: 'result', readOnly: true, container: 'furnace' },
+    { id: 'furnace.output', x: 116, y: 35, role: 'result', readOnly: true, container: 'furnace' },
     ...playerSlots(),
   ];
   return {

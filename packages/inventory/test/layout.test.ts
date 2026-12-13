@@ -146,7 +146,7 @@ describe('furnace layout', () => {
     assert.deepEqual(slots.map((definition) => definition.id), ['furnace.input', 'furnace.fuel', 'furnace.output']);
     assert.deepEqual([slots[0].x, slots[0].y], [56, 17]);
     assert.deepEqual([slots[1].x, slots[1].y], [56, 53]);
-    assert.deepEqual([slots[2].x, slots[2].y], [116, 31]);
+    assert.deepEqual([slots[2].x, slots[2].y], [116, 35]);
     assert.deepEqual(
       slots.map((definition) => definition.role),
       ['input', 'fuel', 'output'],
@@ -158,7 +158,7 @@ describe('furnace layout', () => {
     const slots = furnaceIo({ origin: { x: 10, y: 20 } });
     assert.deepEqual(slots.map((definition) => definition.id), ['furnace.input', 'furnace.output']);
     assert.deepEqual([slots[0].x, slots[0].y], [66, 37]);
-    assert.deepEqual([slots[1].x, slots[1].y], [126, 51]);
+    assert.deepEqual([slots[1].x, slots[1].y], [126, 55]);
   });
 
   it('supports custom furnace id prefixes and containers', () => {

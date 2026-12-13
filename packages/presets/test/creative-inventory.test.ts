@@ -1557,7 +1557,12 @@ describe('tab strip chrome', () => {
     const tooltip = dom.body.querySelector('.if-tooltip') as unknown as FakeElement | null;
     assert.ok(tooltip, 'hovering a tab opens the shared tooltip');
     assert.equal(tooltip.dataset.visible, 'true');
-    assert.match(tooltip.textContent ?? '', /Tab 0/, 'the hidden tab label is the tooltip');
+    // A tab is not an item, so its label is the tooltip *title* (white), not a gray
+    // description line under an empty item name.
+    const title = tooltip.querySelector('.if-tooltip-title');
+    assert.ok(title, 'the tab label renders as the tooltip title');
+    assert.match(title!.textContent ?? '', /Tab 0/);
+    assert.equal(tooltip.querySelector('.if-tooltip-line'), null, 'no gray hint line for a tab');
     button.dispatchEvent({ type: 'pointerout' });
     assert.equal(tooltip.dataset.visible, 'false');
   });

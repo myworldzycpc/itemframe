@@ -238,7 +238,9 @@ export class TooltipController {
     if (title !== null) {
       const titleEl = h('div', { className: cls('tooltip-title') });
       titleEl.append(textElement(title, { locale, ...fonts, document: this.doc }));
-      el.append(titleEl);
+      // A standalone tooltip with only lines (a hold prompt, a hint) has an empty
+      // title; do not leave an empty row behind.
+      if ((titleEl.textContent ?? '').trim().length > 0) el.append(titleEl);
     }
 
     const lines = this.standalone?.lines ?? (this.stack ? this.linesFor(this.stack) : []);

@@ -391,6 +391,9 @@
   }
 
   .if-tooltip-title {
+    /* Titles are white; only `.if-tooltip-line` hints are dimmed. A standalone
+       tooltip's text travels through this class, so tabs and buttons read white. */
+    color: #ffffff;
     white-space: nowrap;
   }
 

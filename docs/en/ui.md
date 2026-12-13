@@ -512,10 +512,18 @@ registration.dispose();     // unregister
 | `hide()` | hide immediately |
 | `dispose()` | forget every registration, dispose the controller and the element |
 
-A registration's provider returns `SlotTooltip` (`{ stack, description? }`). The
-manager draws the item tooltip and then appends the widget's description line, so
-the destroy slot keeps explaining itself **while the player carries an item** —
-with a plain per-stack tooltip the carried item would otherwise hide it.
+A registration's provider returns `SlotTooltip` (`{ stack, description? }`). Two
+shapes follow from that:
+
+- **With a stack**, the manager draws the item tooltip and appends the widget's
+description as a dim hint line below it, so the destroy slot keeps explaining
+itself **while the player carries an item** — a plain per-stack tooltip would
+otherwise hide it.
+- **Without a stack** (a creative tab, a recipe-book button, the destroy slot
+itself) the description is the tooltip's **title**: white, like any other title,
+not a gray line under an empty item name. `TooltipController.showContent(title,
+lines)` is the same call, and an empty title row is omitted so a prompt-only
+standalone tooltip stays one line tall.
 Descriptions are localisation keys when the locale knows them; the built-in
 destroy description uses vanilla's `inventory.binSlot` key and its localized
 wording (`Destroy Item` / `摧毁物品`). Because there is one controller, hovering a

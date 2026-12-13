@@ -208,7 +208,7 @@ export class TooltipManager {
     return el ? this.registrations.get(el) : undefined;
   }
 
-  /** The widget lines: description first, then the ponder prompt. */
+  /** The widget lines for an item tooltip: description first, then the prompt. */
   private buildExtraLines(registration: Registration | undefined): readonly TextComponent[] {
     const lines: TextComponent[] = [];
     const tooltip = registration?.provider();
@@ -216,6 +216,11 @@ export class TooltipManager {
     if (description) lines.push({ text: description, color: 'dark_gray' });
     if (this.prompt) lines.push(this.prompt);
     return lines;
+  }
+
+  /** Widget lines for a standalone tooltip: the prompt, if any. */
+  private promptLines(): readonly TextComponent[] {
+    return this.prompt ? [this.prompt] : [];
   }
 
   private showFor(el: HTMLElement): void {
@@ -242,11 +247,16 @@ export class TooltipManager {
       this.controller.show(tooltip.stack, this.lastPointer, { lines: this.extraLines });
       return;
     }
-    if (!hasDescription && this.extraLines.length === 0) {
+    // A standalone tooltip (a tab, a button, the destroy slot) has no item, so its
+    // description is the tooltip's *title* — white like any other title — not a gray
+    // hint line below an item name.
+    const lines = this.promptLines();
+    this.extraLines = lines;
+    if (!hasDescription && lines.length === 0) {
       this.controller.hide();
       return;
     }
-    this.controller.showContent({ text: '' }, this.extraLines, this.lastPointer);
+    this.controller.showContent({ text: description ?? '' }, lines, this.lastPointer);
   }
 
   /** Localise a description key, falling back to the built-in table. */

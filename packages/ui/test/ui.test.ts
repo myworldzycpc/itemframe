@@ -376,6 +376,21 @@ describe('widgets', () => {
     tooltip.dispose();
   });
 
+  it('renders standalone content as the white title, not a gray line', () => {
+    const tooltip = new TooltipController({ doc: dom as unknown as Document });
+    tooltip.showContent({ text: 'Next page' }, [], { x: 0, y: 0 });
+    const title = dom.querySelector('.if-tooltip-title');
+    assert.ok(title, 'standalone content is the title');
+    assert.match(title!.textContent ?? '', /Next page/);
+    assert.equal(dom.querySelectorAll('.if-tooltip-line').length, 0, 'no gray line');
+
+    // Lines without a title (a hold prompt) must not leave an empty title row.
+    tooltip.showContent({ text: '' }, [{ text: 'Hold [W] to ponder' }], { x: 0, y: 0 });
+    assert.equal(dom.querySelector('.if-tooltip-title'), null, 'empty titles are skipped');
+    assert.equal(dom.querySelectorAll('.if-tooltip-line').length, 1);
+    tooltip.dispose();
+  });
+
   it('can show the raw id when asked', () => {
     const tooltip = new TooltipController({ doc: dom as unknown as Document, showItemId: true });
     tooltip.show({ id: 'minecraft:diamond', count: 3 }, { x: 10, y: 10 });
