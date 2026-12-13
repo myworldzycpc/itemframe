@@ -87,6 +87,15 @@ export class SlotBinding implements Disposable {
   private lastClickTime = 0;
   private hoverSlot: string | null = null;
   private readonly ponder: PonderPrompt | undefined;
+  /**
+   * True while *this* binding's gesture is the shared prompt's current one.
+   *
+   * A host can mount several screens on one document (the site has a crafting
+   * page plus overlays) and they all share one `PonderPrompt`. Without this flag
+   * every binding reacts to every `drained`/`reset`, and the idle screens clear
+   * the prompt line the active screen just restored.
+   */
+  private ponderOwned = false;
   private readonly ponderSubscriptions: Disposable[] = [];
   private disposed = false;
 
@@ -114,21 +123,32 @@ export class SlotBinding implements Disposable {
     // the key state, the shared PonderPrompt owns the timing and the registry.
     if (this.ponder) {
       this.ponderSubscriptions.push(
-        this.ponder.events.on('start', () => this.tooltips.setPrompt(null)),
-        this.ponder.events.on('progress', ({ value, segments }) =>
-          this.tooltips.setHold(segments, true, ponderAccentColor(value)),
-        ),
+        this.ponder.events.on('start', () => {
+          if (!this.ponderOwned) return;
+          this.tooltips.setPrompt(null);
+        }),
+        this.ponder.events.on('progress', ({ value, segments }) => {
+          if (!this.ponderOwned) return;
+          this.tooltips.setHold(segments, true, ponderAccentColor(value));
+        }),
         // Releasing no longer clears the bar: it decays in place and the prompt
         // line only comes back when the bar reaches zero (`drained`).
         this.ponder.events.on('drained', () => {
+          if (!this.ponderOwned) return;
+          this.ponderOwned = false;
           this.tooltips.setHold(null);
           this.syncPonderPrompt();
         }),
         this.ponder.events.on('reset', () => {
+          if (!this.ponderOwned) return;
+          this.ponderOwned = false;
           this.tooltips.setHold(null);
           this.syncPonderPrompt();
         }),
         this.ponder.registry.events.on('complete', () => {
+          if (!this.ponderOwned) return;
+          // `PonderPrompt` resets the hold right after this event, which emits
+          // `reset`; that handler restores the prompt line and clears ownership.
           this.tooltips.setHold(null);
           this.tooltips.setPrompt(null);
         }),
@@ -293,7 +313,10 @@ export class SlotBinding implements Disposable {
           const widget = this.view.widgetFor(slotId);
           if (!item || !widget?.ponderable()) return;
           event.preventDefault();
+          // Claim the shared prompt before `start` emits its `start` event.
+          this.ponderOwned = true;
           if (this.ponder.start(item.id, slotId)) this.tooltips.setPrompt(null);
+          else this.ponderOwned = false;
           return;
         }
         case 'escape':
@@ -355,8 +378,11 @@ export class SlotBinding implements Disposable {
       }),
       inventory.events.on('changed', () => {
         this.view.refresh();
-        this.resetPonderProgress();
-        this.syncPonderPrompt();
+        // A ticking furnace in a background overlay fires `changed` constantly;
+        // only the screen the pointer is on may re-read the prompt, otherwise an
+        // idle screen clears the line the active one just restored.
+        if (this.ponderOwned || this.ponder?.active) return;
+        if (this.hoverSlot) this.syncPonderPrompt();
       }),
     );
   }
@@ -370,6 +396,7 @@ export class SlotBinding implements Disposable {
    * line — two "bars" for one item.
    */
   private resetPonderProgress(): void {
+    this.ponderOwned = false;
     this.ponder?.stop();
     this.ponder?.reset();
     this.tooltips.setHold(null);

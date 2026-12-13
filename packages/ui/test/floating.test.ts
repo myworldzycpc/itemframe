@@ -469,6 +469,38 @@ describe('ponder completion reset', () => {
     harness.dispose();
   });
 
+
+  test('another screen sharing the prompt does not clear the restored line', async () => {
+    const harness = createPonder();
+    // The site mounts a crafting page and the furnace overlay on one document, so
+    // both bindings share one PonderPrompt. An idle screen must ignore the active
+    // screen's gesture events instead of clearing its prompt line.
+    const secondView = new ScreenView({
+      definition: simpleScreen({ slots: [{ id: 'main.0', x: 8, y: 8 }] }),
+    });
+    const second = new SlotBinding({
+      view: secondView,
+      inventory: harness.inventory,
+      ponder: harness.prompt,
+      keyboard: false,
+    });
+
+    harness.press();
+    harness.clock.advance(500);
+    harness.release();
+    harness.clock.advance(400);
+
+    assert.equal(harness.holdCells(), 0, 'the bar drained');
+    assert.ok(
+      harness.lines().some((line) => line.includes('Hold [W]')),
+      'the active screen restored the prompt line',
+    );
+
+    second.dispose();
+    secondView.dispose();
+    harness.dispose();
+  });
+
   test('releasing early drains the bar and restores the prompt line at zero', () => {
     const harness = createPonder();
     harness.press();

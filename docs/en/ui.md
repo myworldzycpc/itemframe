@@ -559,6 +559,14 @@ back **restores the tooltip and its ponder prompt without moving the mouse**.
 it left/up when it would leave the viewport, so the pointer never sits under the
 text.
 
+A host can mount several screens on one document (a crafting page plus overlays)
+and pass the same `PonderPrompt` to each; the bindings then share one gesture.
+Every binding therefore tracks whether it *owns* the current gesture: only the
+owner reacts to `progress`/`drained`/`reset`/`complete`, so an idle screen cannot
+clear the prompt line the active one restores. Unrelated inventory changes (a
+ticking furnace in the background) only re-read the prompt on the screen whose
+pointer is over a slot.
+
 The Ponder prompt is one of those widget-contributed lines: `setPrompt` publishes
 it and `setHold` swaps it for the hold bar, so both appear in the same box as the
 item tooltip. Extra lines are part of the controller's content key, which means a
