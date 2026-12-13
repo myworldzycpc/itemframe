@@ -874,7 +874,9 @@ per glyph pixel, so the same one-font-pixel shadow offset is only `0.5` GUI
 pixels. A single CSS `text-shadow` on the whole string cannot express that.
 
 `FontSpec` + `FontStack` model the choice, and text is segmented into same-font
-runs so each run gets its own inline shadow:
+runs. The JS layer only groups the text: each span carries
+`data-font="ascii"|"unicode"`, and the stylesheet owns the face and its shadow
+offset (`itemframe.css`):
 
 ```ts
 import { VANILLA_FONT_STACK, resolveFont, segmentByFont, type FontStack } from '@itemframe/ui';
@@ -882,19 +884,19 @@ import { VANILLA_FONT_STACK, resolveFont, segmentByFont, type FontStack } from '
 const fonts: FontStack = {
   fonts: [
     {
-      id: 'minecraft',
+      id: 'ascii',
       family: 'var(--if-font)',
       matches: (codePoint) => codePoint < 0x80,
       shadow: 1,
     },
     // No `matches` means "everything above": the fallback face.
-    { id: 'unifont', family: '"Unifont", "Unifont Upper", var(--if-font)', shadow: 0.5 },
+    { id: 'unicode', family: 'var(--if-font-unicode)', shadow: 0.5 },
   ],
 };
 
 segmentByFont(fonts, 'TNT矿车');
-// [ { font: minecraft, text: 'TNT' }, { font: unifont, text: '矿车' } ]
-resolveFont(fonts, 0x77ff);  // unifont ('矿')
+// [ { font: ascii, text: 'TNT' }, { font: unicode, text: '矿车' } ]
+resolveFont(fonts, 0x77ff);  // unicode ('矿')
 ```
 
 | Type / export | Meaning |
@@ -910,10 +912,21 @@ text), and `TextRenderOptions.fonts` does the same for
 `textElement(component, { fonts })` / `textToFragment(component, { fonts })`.
 `TooltipOptions.fonts` does it for tooltips. Omitting `fonts` anywhere uses
 `VANILLA_FONT_STACK`, so a host gets the split-shadow behaviour by upgrading
-without configuring anything. The default ASCII spec's `family` is
-`var(--if-font)` rather than a literal stack, so an existing `--if-font` theme
-stays in effect; the shadow colour is `--if-shadow`. Each emitted span also gets
-`data-font="<id>"` as a stable hook for tests and host styling.
+without configuring anything.
+
+The two built-in ids are styled **entirely by CSS**, so nothing is written inline:
+
+```css
+.if-text[data-font="ascii"]   { font-family: var(--if-font); text-shadow: 1px 1px var(--if-shadow); }
+.if-text[data-font="unicode"] { font-family: var(--if-font-unicode); text-shadow: 0.5px 0.5px var(--if-shadow); }
+```
+
+A host rethemes the faces through `--if-font`, `--if-font-unicode` and
+`--if-shadow` (or by overriding the rules), and `text-plain` still suppresses the
+shadow through CSS. Custom `FontStack` entries — ids other than `ascii`/
+`unicode` — keep their inline `font-family`/`text-shadow`/`font-size`, because
+their values are runtime objects the stylesheet cannot know. Every emitted span
+carries `data-font="<id>"` as the stable hook for tests and host styling.
 
 ## Loading the stylesheet
 

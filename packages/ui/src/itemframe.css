@@ -21,6 +21,8 @@
      * it, which is what the default ASCII face does.
      */
     --if-font: ui-monospace, "Minecraft", "SFMono-Regular", Menlo, Consolas, monospace;
+    /* Unicode face used by font-stack segments (`data-font="unicode"`). */
+    --if-font-unicode: "Unifont", "Unifont Upper", var(--if-font);
     --if-shadow: color(from currentColor srgb calc(r * 0.25) calc(g * 0.25) calc(b * 0.25));
     --if-gui-bg: #c6c6c6;
     --if-gui-border-top: #ffffff;
@@ -43,6 +45,8 @@
      * it, which is what the default ASCII face does.
      */
     --if-font: ui-monospace, "Minecraft", "SFMono-Regular", Menlo, Consolas, monospace;
+    /* Unicode face used by font-stack segments (`data-font="unicode"`). */
+    --if-font-unicode: "Unifont", "Unifont Upper", var(--if-font);
     --if-shadow: color(from currentColor srgb calc(r * 0.25) calc(g * 0.25) calc(b * 0.25));
     --if-gui-bg: #c6c6c6;
     --if-gui-border-top: #ffffff;
@@ -406,7 +410,24 @@
     text-shadow: 1px 1px 0 var(--if-shadow);
   }
 
-  .if-text-plain {
+  /*
+   * Font-stack segments. The JS layer only groups text by font and writes
+   * `data-font`; the face and the per-font shadow offset are defined here so a
+   * host can retheme them in CSS. The bitmap face is crisp at one GUI pixel, the
+   * Unifont face at half a pixel — that is the vanilla split-shadow rule.
+   */
+  .if-text[data-font="ascii"] {
+    font-family: var(--if-font);
+    text-shadow: 1px 1px var(--if-shadow);
+  }
+
+  .if-text[data-font="unicode"] {
+    font-family: var(--if-font-unicode);
+    text-shadow: 0.5px 0.5px var(--if-shadow);
+  }
+
+  .if-text-plain,
+  .if-text.if-text-plain[data-font] {
     text-shadow: none;
   }
 

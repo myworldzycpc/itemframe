@@ -77,7 +77,7 @@ describe('segmentByFont', () => {
     );
     assert.deepEqual(
       segments.map((segment) => segment.font.id),
-      ['minecraft', 'unifont'],
+      ['ascii', 'unicode'],
     );
     // The offset is the point of the split: crisp bitmap shadow vs thin Unifont.
     assert.deepEqual(
@@ -94,7 +94,7 @@ describe('segmentByFont', () => {
     );
     assert.deepEqual(
       segments.map((segment) => segment.font.id),
-      ['minecraft', 'unifont', 'minecraft', 'unifont'],
+      ['ascii', 'unicode', 'ascii', 'unicode'],
     );
   });
 
@@ -102,12 +102,12 @@ describe('segmentByFont', () => {
     const ascii = segmentByFont(VANILLA_FONT_STACK, 'TNT');
     assert.equal(ascii.length, 1);
     assert.equal(ascii[0].text, 'TNT');
-    assert.equal(ascii[0].font.id, 'minecraft');
+    assert.equal(ascii[0].font.id, 'ascii');
 
     const cjk = segmentByFont(VANILLA_FONT_STACK, '矿车');
     assert.equal(cjk.length, 1);
     assert.equal(cjk[0].text, '矿车');
-    assert.equal(cjk[0].font.id, 'unifont');
+    assert.equal(cjk[0].font.id, 'unicode');
   });
 
   it('keeps astral code points whole and hands them to the Unicode font', () => {
@@ -116,7 +116,7 @@ describe('segmentByFont', () => {
       segments.map((segment) => segment.text),
       ['A', '\u{1F600}', 'B'],
     );
-    assert.equal(segments[1].font.id, 'unifont');
+    assert.equal(segments[1].font.id, 'unicode');
   });
 
   it('returns no runs for empty text', () => {
@@ -150,11 +150,11 @@ describe('resolveFont', () => {
     assert.equal(resolveFont({ fonts: [picky, last] }, 0x77ff).id, 'last');
   });
 
-  it('routes ASCII to minecraft and everything else to unifont in the default stack', () => {
-    assert.equal(resolveFont(VANILLA_FONT_STACK, 'A'.codePointAt(0)!).id, 'minecraft');
-    assert.equal(resolveFont(VANILLA_FONT_STACK, '~'.codePointAt(0)!).id, 'minecraft');
-    assert.equal(resolveFont(VANILLA_FONT_STACK, '矿'.codePointAt(0)!).id, 'unifont');
-    assert.equal(resolveFont(VANILLA_FONT_STACK, 0x1f600).id, 'unifont');
+  it('routes ASCII to the ascii face and everything else to unicode in the default stack', () => {
+    assert.equal(resolveFont(VANILLA_FONT_STACK, 'A'.codePointAt(0)!).id, 'ascii');
+    assert.equal(resolveFont(VANILLA_FONT_STACK, '~'.codePointAt(0)!).id, 'ascii');
+    assert.equal(resolveFont(VANILLA_FONT_STACK, '矿'.codePointAt(0)!).id, 'unicode');
+    assert.equal(resolveFont(VANILLA_FONT_STACK, 0x1f600).id, 'unicode');
   });
 });
 
@@ -206,6 +206,7 @@ describe('textElement with a font stack', () => {
     for (const span of spans) {
       assert.equal(span.style.textShadow, undefined);
       assert.ok(span.className.includes(cls('text-plain')));
+      assert.ok(span.className.includes(cls('text')), 'the base class stays for the CSS rules');
     }
   });
 
@@ -238,14 +239,16 @@ describe('default stack', () => {
     assert.equal(implicit.length, explicit.length);
     for (let index = 0; index < implicit.length; index++) {
       assert.equal(implicit[index].textContent, explicit[index].textContent);
-      assert.equal(implicit[index].style.fontFamily, explicit[index].style.fontFamily);
-      assert.equal(implicit[index].style.textShadow, explicit[index].style.textShadow);
+      assert.equal(implicit[index].dataset.font, explicit[index].dataset.font);
+      assert.equal(implicit[index].className, explicit[index].className);
     }
-    // The default ASCII face inherits the palette's base family; the Unicode face
-    // names Unifont first and falls back to it.
-    assert.equal(implicit[0].style.fontFamily, 'var(--if-font)');
-    assert.equal(implicit[0].style.textShadow, '1px 1px var(--if-shadow)');
-    assert.equal(implicit[1].style.textShadow, '0.5px 0.5px var(--if-shadow)');
+    // The built-in faces are CSS-only: the span carries `data-font` and nothing
+    // else, so `.if-text[data-font=...]` owns the family and the shadow offset.
+    assert.equal(implicit[0].dataset.font, 'ascii');
+    assert.equal(implicit[1].dataset.font, 'unicode');
+    assert.equal(implicit[0].style.fontFamily, undefined, 'no inline family');
+    assert.equal(implicit[0].style.textShadow, undefined, 'no inline shadow');
+    assert.equal(implicit[1].style.textShadow, undefined, 'no inline shadow');
   });
 
   it('leaves single-script ASCII text as one span, as before fonts existed', () => {

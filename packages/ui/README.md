@@ -289,8 +289,15 @@ time.
 carries its own shadow offset — the reason a mixed name looks vanilla. The
 bitmap ASCII face draws at one GUI pixel per glyph pixel and gets a 1px shadow;
 Unifont glyphs are half that resolution, so they get 0.5px. `textElement()`
-splits a string at font boundaries and emits one span per segment, so "TNT矿车"
-shows a crisp shadow on "TNT" and a thinner one on "矿车".
+splits a string at font boundaries and emits one span per segment with a
+`data-font` id, so "TNT矿车" shows a crisp shadow on "TNT" and a thinner one on
+"矿车".
+
+The two built-in ids (`ascii`, `unicode`) are styled **entirely by CSS** —
+`itemframe.css` owns their family and shadow through `[data-font]`, using
+`--if-font`, `--if-font-unicode` and `--if-shadow`. Nothing is written inline, so
+a host can retheme the faces with CSS. Custom stack entries (other ids) still
+write their inline declarations, because their values are runtime objects.
 
 ```ts
 import { ScreenView, type FontStack } from '@itemframe/ui';
@@ -298,12 +305,12 @@ import { ScreenView, type FontStack } from '@itemframe/ui';
 const fonts: FontStack = {
   fonts: [
     {
-      id: 'minecraft',
+      id: 'custom-ascii',
       family: '"Minecraft", ui-monospace, monospace',
       matches: (codePoint) => codePoint < 0x80,
       shadow: 1,
     },
-    { id: 'unifont', family: '"Unifont", monospace', shadow: 0.5 },
+    { id: 'custom-unicode', family: '"Unifont", monospace', shadow: 0.5 },
   ],
 };
 

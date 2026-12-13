@@ -606,7 +606,7 @@ modal.close();
 
 一个 Minecraft 字符串不是由单一字体绘制的。ASCII 走位图字体表，按一个字形像素对应一个 GUI 像素栅格化，因此得到原版固定的 1 像素阴影；位图缺少的一切——CJK、大部分 Unicode——落到 Unifont，它按每个字形像素**半个** GUI 像素栅格化，因此同样一个“字体像素”的阴影偏移只有 `0.5` GUI 像素。整串文字使用一个 CSS `text-shadow` 无法表达这一点。
 
-`FontSpec` + `FontStack` 建模这个选择，文本会按字体切成同字体片段，让每段拿到自己的内联阴影：
+`FontSpec` + `FontStack` 建模这个选择，文本会按字体切成同字体片段。**JS 层只负责分组**：每个 span 只写 `data-font="ascii"|"unicode"`，字体与阴影偏移由样式表（`itemframe.css`）决定：
 
 ```ts
 import { VANILLA_FONT_STACK, resolveFont, segmentByFont, type FontStack } from '@itemframe/ui';
@@ -614,19 +614,19 @@ import { VANILLA_FONT_STACK, resolveFont, segmentByFont, type FontStack } from '
 const fonts: FontStack = {
   fonts: [
     {
-      id: 'minecraft',
+      id: 'ascii',
       family: 'var(--if-font)',
       matches: (codePoint) => codePoint < 0x80,
       shadow: 1,
     },
     // 没有 `matches` 表示“其余全部”：回退字体。
-    { id: 'unifont', family: '"Unifont", "Unifont Upper", var(--if-font)', shadow: 0.5 },
+    { id: 'unicode', family: 'var(--if-font-unicode)', shadow: 0.5 },
   ],
 };
 
 segmentByFont(fonts, 'TNT矿车');
-// [ { font: minecraft, text: 'TNT' }, { font: unifont, text: '矿车' } ]
-resolveFont(fonts, 0x77ff);  // unifont（'矿'）
+// [ { font: ascii, text: 'TNT' }, { font: unicode, text: '矿车' } ]
+resolveFont(fonts, 0x77ff);  // unicode（'矿'）
 ```
 
 | 类型 / 导出 | 含义 |
@@ -637,7 +637,16 @@ resolveFont(fonts, 0x77ff);  // unifont（'矿'）
 | `resolveFont(stack, codePoint)` | 渲染某个码点的 spec；栈为空时抛 `RangeError` |
 | `segmentByFont(stack, text)` | 有序的 `{ font, text }` 片段；按码点迭代，因此增补平面（astral）字符不会被拆开 |
 
-`UiEnvironment.fonts` 喂给视图拥有的每个渲染器（标题、标签、控件文字），`TextRenderOptions.fonts` 对 `textElement(component, { fonts })` / `textToFragment(component, { fonts })` 做同样的事，`TooltipOptions.fonts` 则用于工具提示。任何地方省略 `fonts` 都会使用 `VANILLA_FONT_STACK`，因此宿主升级后无需配置就能得到分字体阴影。默认 ASCII spec 的 `family` 是 `var(--if-font)` 而不是字面字体列表，因此已有的 `--if-font` 主题继续生效；阴影颜色是 `--if-shadow`。每个生成的 span 还会带上 `data-font="<id>"`，作为测试和宿主样式的稳定钩子。
+`UiEnvironment.fonts` 喂给视图拥有的每个渲染器（标题、标签、控件文字），`TextRenderOptions.fonts` 对 `textElement(component, { fonts })` / `textToFragment(component, { fonts })` 做同样的事，`TooltipOptions.fonts` 则用于工具提示。任何地方省略 `fonts` 都会使用 `VANILLA_FONT_STACK`，因此宿主升级后无需配置就能得到分字体阴影。
+
+两个内置字体 id **完全由 CSS 定义**，不写任何内联样式：
+
+```css
+.if-text[data-font="ascii"]   { font-family: var(--if-font); text-shadow: 1px 1px var(--if-shadow); }
+.if-text[data-font="unicode"] { font-family: var(--if-font-unicode); text-shadow: 0.5px 0.5px var(--if-shadow); }
+```
+
+宿主通过 `--if-font`、`--if-font-unicode`、`--if-shadow`（或覆盖规则）换肤；`text-plain` 仍由 CSS 关闭阴影。自定义 `FontStack`（id 不是 `ascii`/`unicode`）保留内联 `font-family`/`text-shadow`/`font-size`，因为这些值是样式表无法知道的运行时对象。每个生成的 span 仍带 `data-font="<id>"`，作为测试和宿主样式的稳定钩子。
 
 ## 加载样式表
 

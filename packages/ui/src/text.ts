@@ -14,9 +14,11 @@
  * pixel per glyph pixel, a 1px shadow) and everything else with Unifont (half a
  * GUI pixel per glyph pixel, a 0.5px shadow), so "TNT矿车" needs two different
  * shadow offsets in one string. `./font.ts` models that stack; this module
- * segments each run and emits one span per segment with an inline
- * `font-family`/`text-shadow`, while the palette's `--if-font` and
- * `--if-shadow` remain the inherited fallbacks and colours.
+ * segments each run and emits one span per segment carrying only
+ * `data-font="ascii"|"unicode"`. The face and its shadow offset are CSS rules
+ * (`.if-text[data-font=...]`), so hosts can retheme them without patching JS.
+ * Custom stacks (ids other than the built-ins) still write their own inline
+ * declarations, because their families are runtime values.
  */
 
 import {
@@ -28,7 +30,7 @@ import {
   type TextStyle,
 } from '@itemframe/core';
 import { VANILLA_FONT_STACK, segmentByFont, type FontSpec, type FontStack } from './font.ts';
-import { cls } from './dom.ts';
+import { cls, clsx } from './dom.ts';
 
 /** Options for {@link textToFragment}. */
 export interface TextRenderOptions {
@@ -104,16 +106,20 @@ function styleSpan(el: HTMLElement, style: TextStyle): void {
   if (decorations.length) el.style.textDecoration = decorations.join(' ');
 }
 
+/** Font ids whose face/shadow/scale are defined by the stylesheet. */
+const CSS_FONTS: ReadonlySet<string> = new Set(['ascii', 'unicode']);
+
 /**
- * Apply one font's inline styling to a segment span.
+ * Style one font segment.
  *
- * These declarations are inline because they differ *within* a single styled
- * run; the palette's `.if-root`/`:root` properties stay as the inherited values
- * for anything a stack does not override, and the shadow colour remains
- * `--if-shadow` so theming keeps working. `font-size` is only written when the
- * spec actually changes the scale, so the common case adds no declaration.
+ * The built-in faces are pure CSS: the span only carries `data-font`, and
+ * `.if-text[data-font="ascii"]` / `["unicode"]` own the family and the 1px /
+ * 0.5px shadow offsets. A custom {@link FontStack} entry still writes inline
+ * declarations, because its family and shadow are runtime values the sheet
+ * cannot know about.
  */
 function styleFont(el: HTMLElement, font: FontSpec, options: TextRenderOptions): void {
+  if (CSS_FONTS.has(font.id)) return;
   el.style.fontFamily = font.family;
   const scale = font.scale ?? 1;
   if (scale !== 1) el.style.fontSize = `calc(${scale} * 1em)`;
@@ -132,7 +138,11 @@ export function runsToFragment(
 ): DocumentFragment {
   const doc = options.document ?? document;
   const fonts = options.fonts ?? VANILLA_FONT_STACK;
-  const className = options.className ?? cls(options.shadow === false ? 'text-plain' : 'text');
+  // The base `if-text` class is always present so the `[data-font]` stylesheet
+  // rules match; plain mode adds its no-shadow variant on top. A caller class is
+  // appended verbatim (preset BEM names already carry their own prefix).
+  const base = options.shadow === false ? clsx('text', 'text-plain') : cls('text');
+  const className = options.className ? `${base} ${options.className}` : base;
   const fragment = doc.createDocumentFragment();
   for (const run of runs) {
     if (!run.text) continue;

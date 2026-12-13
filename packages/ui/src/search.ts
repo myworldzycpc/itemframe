@@ -208,7 +208,7 @@ export class SearchInput implements Disposable {
   private runs(text: string): HTMLElement[] {
     const out: HTMLElement[] = [];
     for (const segment of segmentByFont(this.fonts, text)) {
-      const ascii = segment.font.id === 'minecraft';
+      const ascii = segment.font.id === 'ascii';
       out.push(
         h('span', {
           className: ascii ? cls('search-run-ascii') : cls('search-run-unicode'),

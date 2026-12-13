@@ -179,7 +179,9 @@ uiText(locale, UI_TEXT.ponderHold, ['W']);
 
 ## 字体
 
-`UiEnvironment.fonts` 为文本提供字体栈，栈中的每个字体各自携带阴影偏移——这正是混合名称看起来像原版的原因。位图 ASCII 字体每个字形像素对应一个 GUI 像素，阴影为 1px；Unifont 字形只有一半分辨率，阴影为 0.5px。`textElement()` 会按字体切分字符串并为每个片段生成一个 span，因此 "TNT矿车" 的 "TNT" 是清晰的 1px 阴影，"矿车" 则是更细的 0.5px 阴影。
+`UiEnvironment.fonts` 为文本提供字体栈，栈中的每个字体各自携带阴影偏移——这正是混合名称看起来像原版的原因。位图 ASCII 字体每个字形像素对应一个 GUI 像素，阴影为 1px；Unifont 字形只有一半分辨率，阴影为 0.5px。`textElement()` 会按字体切分字符串并为每个片段生成带 `data-font` 的 span，因此 "TNT矿车" 的 "TNT" 是清晰的 1px 阴影，"矿车" 则是更细的 0.5px 阴影。
+
+两个内置 id（`ascii`、`unicode`）的样式**完全由 CSS 定义**：`itemframe.css` 通过 `[data-font]` 规则使用 `--if-font`、`--if-font-unicode`、`--if-shadow` 决定字体与阴影，JS 不写任何内联样式，宿主可用 CSS 换肤。自定义字体栈条目（其它 id）仍写内联声明，因为它们的值是运行时对象。
 
 ```ts
 import { ScreenView, type FontStack } from '@itemframe/ui';

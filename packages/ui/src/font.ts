@@ -13,17 +13,17 @@
  * "矿车", which is exactly how the vanilla client renders it.
  *
  * This module therefore models the font choice as a stack of {@link FontSpec}
- * entries. Each spec claims a set of code points and carries its own shadow
- * offset (and optional extra scale). Text is segmented into same-font runs and
- * every run is projected to its own element with an inline `text-shadow`, so
- * both shadow widths appear in one string without shipping any font files: a
- * spec's `family` is only a CSS list. The default ASCII spec points at the
- * `--if-font` palette property, so hosts that theme `--if-font` keep working.
+ * entries. Each spec claims a set of code points; text is segmented into same-font
+ * runs and every run gets its own element with a stable `data-font` id. The
+ * default ids (`ascii`, `unicode`) are styled by `itemframe.css` — face, shadow
+ * offset and scale all live there, so hosts can retheme them with CSS. Custom
+ * stacks keep their inline declarations because their families and offsets are
+ * runtime values the stylesheet cannot know.
  */
 
 /** One font in a stack; claims code points and owns their shadow offset. */
 export interface FontSpec {
-  /** Stable id, e.g. 'minecraft' or 'unifont'. */
+  /** Stable id, e.g. 'ascii' or 'unicode'; lands in `data-font`. */
   readonly id: string;
   /** CSS font-family list used for the glyphs this spec claims. */
   readonly family: string;
@@ -51,33 +51,31 @@ export interface FontSegment {
 }
 
 /**
- * The default ASCII face.
+ * The default ASCII face (`data-font="ascii"`).
  *
- * `family` is `var(--if-font)` rather than a literal list on purpose: the
- * palette already owns the "Minecraft-ish" family stack, and an inline
- * `font-family` normally wins over the inherited `.if-root` rule. Pointing at
- * the property keeps a host's existing `--if-font` theme in effect instead of
- * freezing the default here. Code points below 0x80 are what the bitmap sheet
- * covers for the purpose of shadow resolution; everything else is Unifont.
+ * The `family`/`shadow` values are the reference values the stylesheet
+ * implements; the DOM projection itself does not write them inline. Code points
+ * below 0x80 are what the bitmap sheet covers for the purpose of shadow
+ * resolution; everything else is Unifont.
  */
 const MINECRAFT_ASCII: FontSpec = Object.freeze({
-  id: 'minecraft',
+  id: 'ascii',
   family: 'var(--if-font)',
   matches: (codePoint: number) => codePoint < 0x80,
   shadow: 1,
 });
 
 /**
- * The default Unicode face.
+ * The default Unicode face (`data-font="unicode"`).
  *
  * No `matches`: it claims every code point the ASCII sheet did not, which is
- * how vanilla's fallback provider behaves. "Unifont Upper" is the separate
- * plane-mapped face; `var(--if-font)` is a last-resort fallback for machines
- * without either installed.
+ * how vanilla's fallback provider behaves. The stylesheet owns the family
+ * (`--if-font-unicode`), including the `Unifont Upper` plane and the
+ * `--if-font` last resort.
  */
 const UNIFONT: FontSpec = Object.freeze({
-  id: 'unifont',
-  family: '"Unifont", "Unifont Upper", var(--if-font)',
+  id: 'unicode',
+  family: 'var(--if-font-unicode)',
   shadow: 0.5,
 });
 
