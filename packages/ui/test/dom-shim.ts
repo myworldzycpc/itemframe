@@ -347,7 +347,7 @@ function matches(element: FakeElement, selector: string): boolean {
 
 /** The fake document. */
 export class FakeDocument extends FakeEventTarget {
-  /** The most recently constructed document; lets nodes resolve ody without a global. */
+  /** The most recently constructed document; lets nodes resolve body without a global. */
   static current: FakeDocument | null = null;
   readonly head: FakeElement;
   readonly body: FakeElement;
