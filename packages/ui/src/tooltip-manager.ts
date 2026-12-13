@@ -137,7 +137,15 @@ export class TooltipManager {
     provider: () => SlotTooltip | null,
     options: { readonly scale?: () => number } = {},
   ): { dispose(): void } {
+    // A widget explains itself while the pointer rests on it, whatever the focus
+    // happens to be; a *keyboard* focus is the only thing that moves the tooltip to
+    // the element box (and the only thing that keeps it there once the pointer
+    // leaves). `pointerInside`/`keyboardFocused` are per registration so that two
+    // widgets never fight over one tooltip.
+    let pointerInside = false;
+    let keyboardFocused = false;
     const onOver = (event: Event) => {
+      pointerInside = true;
       this.hovered = el;
       this.lastPointer = pointerOf(event, this.lastPointer);
       this.showFor(el);
@@ -151,6 +159,9 @@ export class TooltipManager {
       const next = (event as PointerEvent).relatedTarget as HTMLElement | null;
       // Moving into a child of the same slot is not leaving it.
       if (next && el.contains(next)) return;
+      pointerInside = false;
+      // A keyboard focus keeps its tooltip while the mouse wanders away.
+      if (keyboardFocused) return;
       if (this.hovered === el) this.hovered = null;
       this.controller.hide();
     };
@@ -160,14 +171,27 @@ export class TooltipManager {
       // keyboard focus (show at the element) from a pointer-driven one (keep the
       // pointer anchor); browsers without the pseudo-class fall back to "pointer is
       // still over it", which is the same call.
-      if (this.hovered === el && !matchesFocusVisible(el)) return;
+      keyboardFocused = matchesFocusVisible(el);
+      if (this.hovered === el && !keyboardFocused) {
+        // Keep the pointer anchor, but repaint: the tooltip may have been hidden by
+        // an earlier focus move while the pointer never left this element.
+        this.showFor(el);
+        return;
+      }
       this.hovered = el;
       const rect = el.getBoundingClientRect();
       this.lastPointer = { x: rect.left + rect.width / 2, y: rect.bottom };
       this.showFor(el);
     };
     const onBlur = () => {
-      if (this.hovered === el) this.hovered = null;
+      const wasKeyboard = keyboardFocused;
+      keyboardFocused = false;
+      if (this.hovered !== el) return;
+      // A click can move focus somewhere else (the search tab focuses its input);
+      // the pointer is still on this widget, so its tooltip must stay. Only a
+      // keyboard-driven blur, or a pointer that already left, hides it.
+      if (pointerInside && !wasKeyboard) return;
+      this.hovered = null;
       this.controller.hide();
     };
 

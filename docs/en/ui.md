@@ -539,10 +539,12 @@ scale. `SlotBinding` passes `{ scale: () => this.scale() }`, which follows
 `SlotBindingOptions.getScale` (the `GuiLayer`'s scale for presets placed inside a
 layer).
 
-A registration is hover- **and focus**-driven. Clicking a button also focuses it;
-that focus must not teleport the tooltip from the pointer to the element's box, so
-only a keyboard focus (`:focus-visible`) re-anchors the tooltip — a pointer-driven
-focus keeps the pointer anchor. When the hovered element's content changes without
+A registration is hover- **and focus**-driven, and hover wins while the pointer is
+on the widget: pressing a button (which also focuses it) must not move or hide the
+tooltip, and a click that moves focus elsewhere (the search tab focuses its input)
+leaves the hover tooltip in place. Only a **keyboard** focus (`:focus-visible`)
+takes the tooltip over: it anchors at the element box, survives the pointer
+leaving, and hides when focus moves again. When the hovered element's content changes without
 the pointer moving (the craftable-only button flipping its label, a rotating recipe
 slot), call `tooltips.refresh()`: it re-reads the provider and repaints in place.
 

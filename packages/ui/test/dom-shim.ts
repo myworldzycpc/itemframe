@@ -310,6 +310,16 @@ export class FakeElement extends FakeEventTarget {
     return { ...this.rect };
   }
 
+  /**
+   * Keyboard-focused marker a test can set, so `:focus-visible` behaves like a
+   * browser: mouse focus does not match it, Tab focus does.
+   */
+  focusVisible = false;
+
+  matches(selector: string): boolean {
+    return selector === ':focus-visible' ? this.focusVisible : false;
+  }
+
   setBoundingRect(rect: Partial<{ left: number; top: number; width: number; height: number }>): void {
     this.rect = {
       ...this.rect,

@@ -441,3 +441,51 @@ describe('ponder completion reset', () => {
     harness.dispose();
   });
 });
+
+describe('hover wins over focus', () => {
+  test('a click that moves focus away keeps the tooltip while the pointer stays', () => {
+    const manager = TooltipManager.for(asDocument(dom));
+    const button = dom.createElement('button') as FakeElement;
+    button.setBoundingRect({ left: 100, top: 100, width: 40, height: 20 });
+    dom.body.append(button);
+    manager.register(button as unknown as HTMLElement, () => ({ stack: null, description: 'Search' }));
+
+    button.dispatchEvent({ type: 'pointerover', clientX: 12, clientY: 34 });
+    const tip = findByClass(dom.body, cls('tooltip'))!;
+    assert.equal(tip.dataset.visible, 'true');
+
+    // The click focuses the button, then the click handler focuses the search input:
+    // the button blurs while the pointer is still on it. The tooltip must stay.
+    button.dispatchEvent({ type: 'focus' });
+    button.dispatchEvent({ type: 'blur' });
+    assert.equal(tip.dataset.visible, 'true', 'pointer hover keeps the tooltip');
+    assert.equal(tip.style.getPropertyValue('--if-tooltip-x'), '24px', 'pointer anchor kept');
+
+    manager.dispose();
+  });
+
+  test('a keyboard focus owns the tooltip until focus moves', () => {
+    const manager = TooltipManager.for(asDocument(dom));
+    const button = dom.createElement('button') as FakeElement;
+    button.setBoundingRect({ left: 100, top: 100, width: 40, height: 20 });
+    dom.body.append(button);
+    manager.register(button as unknown as HTMLElement, () => ({ stack: null, description: 'Search' }));
+
+    // Tab focus: positioned at the element box, and leaving with the pointer does
+    // not hide it.
+    button.focusVisible = true;
+    button.dispatchEvent({ type: 'focus' });
+    const tip = findByClass(dom.body, cls('tooltip'))!;
+    assert.equal(tip.dataset.visible, 'true');
+    assert.equal(tip.style.getPropertyValue('--if-tooltip-x'), '132px', 'box anchor');
+
+    button.dispatchEvent({ type: 'pointerover', clientX: 5, clientY: 5 });
+    button.dispatchEvent({ type: 'pointerout' });
+    assert.equal(tip.dataset.visible, 'true', 'keyboard focus survives pointer leave');
+
+    // Moving the keyboard focus away hides it.
+    button.dispatchEvent({ type: 'blur' });
+    assert.equal(tip.dataset.visible, 'false');
+    manager.dispose();
+  });
+});
