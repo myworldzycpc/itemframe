@@ -29,14 +29,6 @@ Everything else is reference or rationale.
 | [Limitations](limitations.md) | what is not implemented, why, and the workaround for each gap |
 | [Legal](legal.md) | assets, trademarks, licensing — read before shipping |
 
-## Internal (Chinese, working documents)
-
-| Page | What it covers |
-|---|---|
-| [Assessment](../_internal/assessment.md) | original evaluation of the two sites and the decision to build ItemFrame |
-| [Features](../_internal/features.md) | package-by-package feature inventory used during planning |
-| [Crafting calculator review](../_internal/crafting-calculator-review.md) | integration review of the external calculator, and why the planner is a rewrite |
-
 ## Conventions used in these pages
 
 - import paths are the real package names (`@itemframe/render`, `@itemframe/recipes/planner`, `itemframe`);

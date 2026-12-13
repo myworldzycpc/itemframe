@@ -1,5 +1,7 @@
 # ItemFrame
 
+![itemframe](docs/img/itemframe.png)
+
 [English](README.md)
 
 **面向 Web 的 Minecraft 风格物品图标与 GUI。**
@@ -26,6 +28,26 @@ document.body.append(frame.createIcon({ id: 'minecraft:diamond_sword' }).el);
 有三个包各自发布一张样式表：`@itemframe/render/style.css`（图标盒子和 CSS 3D 面）、`@itemframe/ui/style.css`（界面、槽位、工具提示、模态框）和 `@itemframe/presets/style.css`（创造模式物品栏与配方书面板）。使用打包器时按需导入；原生 ESM 页面则改为链接构建后的文件（模块脚本不能 import CSS），自行抓取 CSS 的页面可以调用 `@itemframe/ui` 的 `injectStylesheet()`。规则位于 `@layer itemframe`，所有类名都带固定的 `if-` 前缀，因此未分层的宿主 CSS 通过普通层叠即可覆盖它们。这些样式表不在运行时由 JavaScript 组装，所以浏览器可以跨页面缓存它们。
 
 > ItemFrame 不是官方 Minecraft 产品。它未经 Mojang Studios 或 Microsoft 批准，也不与其关联。不包含或再分发任何游戏资产：你用自己已有的文件构建包。见 [docs/zh-Hans/legal.md](docs/zh-Hans/legal.md)。
+
+---
+
+## 关于 [随机构件（RandomMechanism）的个人网站](https://randommechanism.github.io/)
+
+最初和[随机构件](https://github.com/RandomMechanism)开发[随机构件的个人网站](https://randommechanism.github.io/)时，他提出了在网页中模拟Minecraft的物品栏和合成的主意，这也使得我尝试实现了完整的Minecraft物品渲染和物品栏交互相关的代码。然后，我觉得完整的3D物品渲染系统做出来只给一个网页用似乎有点可惜，遂着手提取和扩展代码为完整开发库。
+
+灵感来源于这个网站。也正因为有这个网站，才会有这个库。改造为库已得到[随机构件](https://github.com/RandomMechanism)本人同意。
+
+---
+
+## 预览
+
+> 效果参考[随机构件的个人网站](https://randommechanism.github.io/)
+
+![preview](docs/img/preview.png)
+
+| 创造模式物品栏 | 熔炉 |
+| --- | --- |
+| ![creative](docs/img/creative.png) | ![furnace](docs/img/furnace.png) |
 
 ---
 

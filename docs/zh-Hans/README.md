@@ -28,14 +28,6 @@
 | [已知限制](limitations.md) | 未实现的内容、原因，以及每个缺口的变通方案 |
 | [法律](legal.md) | 资产、商标、许可——发布前必读 |
 
-## 内部文档（中文，工作文档）
-
-| 页面 | 内容 |
-|---|---|
-| [评估（Assessment）](../_internal/assessment.md) | 对两个原始站点的初始评估，以及构建 ItemFrame 的决定 |
-| [功能清单（Features）](../_internal/features.md) | 规划阶段逐包整理的功能清单 |
-| [合成计算器评审（Crafting calculator review）](../_internal/crafting-calculator-review.md) | 对外部计算器的集成评审，以及为什么规划器是重写实现 |
-
 ## 本组页面的约定
 
 - import 路径就是真实的包名（`@itemframe/render`、`@itemframe/recipes/planner`、`itemframe`）；

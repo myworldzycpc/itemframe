@@ -1,5 +1,7 @@
 # ItemFrame
 
+![itemframe](docs/img/itemframe.png)
+
 [简体中文](README.zh-Hans.md)
 
 **Minecraft-style item icons and GUIs for the web.**
@@ -42,6 +44,26 @@ loads.
 > associated with Mojang Studios or Microsoft. No game assets are included or
 > redistributed: you build a pack from files you already own. See
 > [docs/en/legal.md](docs/en/legal.md).
+
+---
+
+## About [RandomMechanism's Personal Site](https://randommechanism.github.io/)
+
+When I developed the [RandomMechanism's Personal Site](https://randommechanism.github.io/) with [RandomMechanism](https://github.com/RandomMechanism), he proposed the idea of simulating Minecraft's inventory and crafting in web pages, which also led me to try to implement complete code related to Minecraft item rendering and inventory interaction. Then, I felt that it seemed a bit regrettable to create a complete 3D object rendering system for only one webpage, so I started extracting and extending the code into a complete development library.
+
+The inspiration comes from this website. It is precisely because of that website that this lib is possible. I have obtained [RandomMechanism](https://github.com/RandomMechanism)'s personal consent to transform it into a library.
+
+---
+
+## Preview
+
+> Visual references [RandomMechanism's Personal Site](https://randommechanism.github.io/)
+
+![preview](docs/img/preview.png)
+
+| Creative Inventory | Furnace |
+| --- | --- |
+| ![creative](docs/img/creative.png) | ![furnace](docs/img/furnace.png) |
 
 ---
 
