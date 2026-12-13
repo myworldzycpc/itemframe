@@ -548,6 +548,10 @@ leaving, and hides when focus moves again. When the hovered element's content ch
 the pointer moving (the craftable-only button flipping its label, a rotating recipe
 slot), call `tooltips.refresh()`: it re-reads the provider and repaints in place.
 
+After a click the binding re-reads the hovered slot (`afterChange` → `refresh()`), so
+picking a stack up hides item tooltips while the cursor carries it and placing it
+back **restores the tooltip and its ponder prompt without moving the mouse**.
+
 `TooltipController.move` offsets the box by a 12px margin from the anchor and flips
 it left/up when it would leave the viewport, so the pointer never sits under the
 text.

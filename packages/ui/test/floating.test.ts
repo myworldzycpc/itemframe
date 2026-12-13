@@ -383,6 +383,10 @@ describe('ponder completion reset', () => {
       filledCells: () => tip.querySelectorAll(`.${cls('tooltip-hold-cell-filled')}`).length,
       press: () => root.dispatchEvent({ type: 'keydown', key: 'w', code: 'KeyW', target: view.el }),
       release: () => root.dispatchEvent({ type: 'keyup', key: 'w', code: 'KeyW', target: view.el }),
+      click: () => {
+        root.dispatchEvent({ type: 'pointerdown', target: slotEl, clientX: 20, clientY: 20, button: 0 });
+        (globalThis.window as unknown as FakeElement).dispatchEvent({ type: 'pointerup' });
+      },
       dispose: () => {
         binding.dispose();
         view.dispose();
@@ -416,6 +420,27 @@ describe('ponder completion reset', () => {
       `the fresh hold is partial (${harness.filledCells()} / 40)`,
     );
     harness.release();
+    harness.dispose();
+  });
+
+
+  test('picking the stack up and placing it back restores the tooltip and prompt', async () => {
+    const harness = createPonder();
+    assert.ok(harness.lines().some((line) => line.includes('Hold [W]')), 'prompt visible on hover');
+
+    // Picking up hides item tooltips while the cursor carries a stack.
+    harness.click();
+    assert.equal(harness.tip.dataset.visible, 'false', 'carrying hides the item tooltip');
+
+    // Placing it back must bring the tooltip (and its ponder line) back without a
+    // re-hover: the click that ends the gesture re-reads the hovered slot.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    harness.click();
+    assert.equal(harness.tip.dataset.visible, 'true', 'the tooltip returns after placing');
+    assert.ok(
+      harness.lines().some((line) => line.includes('Hold [W]')),
+      'the prompt line returns too',
+    );
     harness.dispose();
   });
 

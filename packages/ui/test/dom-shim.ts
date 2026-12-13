@@ -369,6 +369,7 @@ export class FakeDocument extends FakeEventTarget {
     devicePixelRatio: number;
     addEventListener: FakeEventTarget['addEventListener'];
     removeEventListener: FakeEventTarget['removeEventListener'];
+    dispatchEvent: FakeEventTarget['dispatchEvent'];
     matchMedia: (query: string) => { matches: boolean };
   } | null;
 
@@ -387,6 +388,7 @@ export class FakeDocument extends FakeEventTarget {
       devicePixelRatio: 1,
       addEventListener: view.addEventListener.bind(view),
       removeEventListener: view.removeEventListener.bind(view),
+      dispatchEvent: view.dispatchEvent.bind(view),
       matchMedia: () => ({ matches: false }),
     };
   }

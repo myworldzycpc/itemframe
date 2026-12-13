@@ -362,6 +362,13 @@ export class SlotBinding implements Disposable {
     this.view.refresh();
     this.cursorLayer.setScale(this.scale());
     this.tooltips.setScale(this.scale());
+    // The click/placement has finished, so the hovered slot's contents are final:
+    // re-read its tooltip. Without this, picking a stack up and placing it back
+    // leaves the tooltip hidden (the cursor-change handler ran while the slot was
+    // momentarily empty), and the ponder prompt line only came back on re-hover.
+    this.tooltips.setCarrying(this.menu.cursor.stack !== null);
+    this.syncPonderPrompt();
+    this.tooltips.refresh();
   }
 }
 
