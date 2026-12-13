@@ -394,8 +394,11 @@ With a `ponder` prompt attached, the binding owns the key state and the
    next hold starts from zero instead of resuming a hidden fill. Releasing early
    does not restore the prompt line immediately: the bar keeps decaying in place
    (linearly), forwarding progress events, and `drained` fires when it reaches
-   zero — that is when the "hold to ponder" line comes back. Hovering another slot
-   or leaving the view resets the bar immediately; Escape hides the tooltip.
+   zero — that is when the "hold to ponder" line comes back. **Any slot change
+   resets the gesture**: hovering another slot, picking the stack up, placing it
+   back, clicking, or an inventory change clears the bar and re-syncs the prompt,
+   so a half-decayed bar can never survive next to the restored prompt line.
+   Leaving the view resets too; Escape hides the tooltip.
 
 ## Floating layers
 

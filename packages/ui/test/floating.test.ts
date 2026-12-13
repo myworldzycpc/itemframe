@@ -444,6 +444,31 @@ describe('ponder completion reset', () => {
     harness.dispose();
   });
 
+
+  test('a decaying bar is dropped when the stack is picked up and placed back', async () => {
+    const harness = createPonder();
+    harness.press();
+    harness.clock.advance(60);
+    harness.release();
+    harness.clock.advance(40);
+    assert.ok(harness.holdCells() > 0, 'the bar is decaying');
+
+    // Picking up ends the gesture: the half-decayed bar must not survive the state
+    // change, or placing the stack back shows the bar *and* the prompt together.
+    harness.click();
+    assert.equal(harness.tip.dataset.visible, 'false');
+
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    harness.click();
+    assert.equal(harness.tip.dataset.visible, 'true', 'the tooltip returns');
+    assert.equal(harness.holdCells(), 0, 'no stale progress bar');
+    assert.ok(
+      harness.lines().some((line) => line.includes('Hold [W]')),
+      'the prompt line is the only gesture hint',
+    );
+    harness.dispose();
+  });
+
   test('releasing early drains the bar and restores the prompt line at zero', () => {
     const harness = createPonder();
     harness.press();

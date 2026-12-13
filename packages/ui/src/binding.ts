@@ -208,8 +208,7 @@ export class SlotBinding implements Disposable {
       if (slotId === this.hoverSlot) return;
       this.hoverSlot = slotId;
       this.view.setHighlight(slotId);
-      this.ponder?.stop();
-      this.ponder?.reset();
+      this.resetPonderProgress();
       this.syncPonderPrompt();
       if (slotId && this.dragging) {
         this.menu.dragOver(slotId);
@@ -220,8 +219,7 @@ export class SlotBinding implements Disposable {
     const onPointerLeave = () => {
       this.hoverSlot = null;
       this.view.setHighlight(null);
-      this.ponder?.stop();
-      this.ponder?.reset();
+      this.resetPonderProgress();
       this.tooltips.setPrompt(null);
       this.tooltips.hide();
     };
@@ -334,6 +332,9 @@ export class SlotBinding implements Disposable {
 
     this.disposables.push(
       this.menu.cursor.events.on('change', ({ stack }) => {
+        // The gesture belongs to the stack that was hovered: a pick-up or a place
+        // changes it, so the progress bar must not survive into the next state.
+        this.resetPonderProgress();
         this.tooltips.setCarrying(stack !== null);
         if (stack) this.tooltips.setPrompt(null);
         else this.syncPonderPrompt();
@@ -343,9 +344,35 @@ export class SlotBinding implements Disposable {
     const inventory = this.menu.inventory;
     if (!inventory) return;
     this.disposables.push(
-      inventory.events.on('slot:change', ({ slotId, stack }) => this.view.setStack(slotId, stack)),
-      inventory.events.on('changed', () => this.view.refresh()),
+      inventory.events.on('slot:change', ({ slotId, stack }) => {
+        this.view.setStack(slotId, stack);
+        // A stack that changed under the pointer is a new ponder target (or none):
+        // keep the prompt honest and drop the old bar.
+        if (slotId === this.hoverSlot) {
+          this.resetPonderProgress();
+          this.syncPonderPrompt();
+        }
+      }),
+      inventory.events.on('changed', () => {
+        this.view.refresh();
+        this.resetPonderProgress();
+        this.syncPonderPrompt();
+      }),
     );
+  }
+
+  /**
+   * Drop the in-flight ponder gesture and its bar.
+   *
+   * Any slot mutation (picking a stack up, placing it back, a click, an inventory
+   * change) invalidates the gesture: the bar belongs to the previous stack, and a
+   * decaying bar that outlives its slot would render next to the restored prompt
+   * line — two "bars" for one item.
+   */
+  private resetPonderProgress(): void {
+    this.ponder?.stop();
+    this.ponder?.reset();
+    this.tooltips.setHold(null);
   }
 
   /** Publish the ponder prompt for the hovered slot, or clear it. */
@@ -366,6 +393,7 @@ export class SlotBinding implements Disposable {
     // re-read its tooltip. Without this, picking a stack up and placing it back
     // leaves the tooltip hidden (the cursor-change handler ran while the slot was
     // momentarily empty), and the ponder prompt line only came back on re-hover.
+    this.resetPonderProgress();
     this.tooltips.setCarrying(this.menu.cursor.stack !== null);
     this.syncPonderPrompt();
     this.tooltips.refresh();
