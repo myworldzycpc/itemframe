@@ -195,6 +195,7 @@ npm run typecheck   # build + typecheck tests and examples
 npm test            # node --test, no bundler required
 npm run demo        # static server for examples/playground (run build first)
 npm run verify      # typecheck + test, the CI gate
+npm run verify:tarballs  # clean → pack every package (prepack builds dist) → check each tarball
 npm run ci          # build + verify, exactly what GitHub Actions runs
 ```
 
@@ -210,7 +211,14 @@ are the only devDependencies.
 
 CI runs on every push to `master`/`main` and on pull requests
 ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)): `npm ci`, `npm run build`,
-then `npm run verify` on Node 22 and 24 (Ubuntu) plus Node 24 on Windows.
+then `npm run verify` on Node 22 and 24 (Ubuntu) plus Node 24 on Windows; a separate
+packaging job runs `npm run verify:tarballs` from a clean tree.
+
+`dist/` is gitignored, so publishing relies on `prepack`: every package's `prepack`
+script runs [`scripts/prepack.mjs`](scripts/prepack.mjs), which builds all packages
+(`tsc -b` plus the copied stylesheets) before npm collects `files`. From a clean
+checkout the first pack is a full clean build, so tarballs contain `dist/` — without
+it every `exports`/`bin` target would point at a missing file.
 
 ### Repository layout
 

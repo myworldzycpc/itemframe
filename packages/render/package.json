@@ -50,6 +50,7 @@
   ],
   "scripts": {
     "build": "tsc -b",
+    "prepack": "node ../../scripts/prepack.mjs",
     "test": "node --conditions=source --test test"
   },
   "dependencies": {

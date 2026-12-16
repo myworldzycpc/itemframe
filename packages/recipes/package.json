@@ -12,7 +12,8 @@
     "./package.json": "./package.json"
   },
   "files": ["dist", "src", "README.md"],
-  "scripts": { "build": "tsc -b", "test": "node --conditions=source --test test" },
+  "scripts": { "build": "tsc -b",
+    "prepack": "node ../../scripts/prepack.mjs", "test": "node --conditions=source --test test" },
   "dependencies": { "@itemframe/core": "*" },
   "engines": { "node": ">=22.6" }
 }

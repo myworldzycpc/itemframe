@@ -171,6 +171,7 @@ npm run typecheck   # build + typecheck tests and examples
 npm test            # node --test, no bundler required
 npm run demo        # static server for examples/playground (run build first)
 npm run verify      # typecheck + test, the CI gate
+npm run verify:tarballs  # 清理 → 逐个打包（prepack 负责构建 dist）→ 校验 tarball 清单
 npm run ci          # build + verify，与 GitHub Actions 完全一致
 ```
 
@@ -178,7 +179,9 @@ npm run ci          # build + verify，与 GitHub Actions 完全一致
 
 需要 Node 22.6+（测试运行器通过 Node 的类型擦除直接执行 TypeScript）。没有任何运行时依赖；`typescript` 和 `@types/node` 是仅有的 devDependencies。
 
-CI 在每次推送到 `master`/`main` 以及 pull request 时运行（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）：`npm ci`、`npm run build`、`npm run verify`，覆盖 Ubuntu 的 Node 22/24 以及 Windows 的 Node 24。
+CI 在每次推送到 `master`/`main` 以及 pull request 时运行（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）：`npm ci`、`npm run build`、`npm run verify`，覆盖 Ubuntu 的 Node 22/24 以及 Windows 的 Node 24；另有独立的打包任务在干净工作树上运行 `npm run verify:tarballs`。
+
+`dist/` 被 gitignore，所以发布依赖 `prepack`：每个包的 `prepack` 都会运行 [`scripts/prepack.mjs`](scripts/prepack.mjs)，在 npm 收集 `files` 前构建所有包（`tsc -b` 加样式表复制）。干净 checkout 上第一次打包会做完整清理构建，因此 tarball 里有 `dist/`——否则所有 `exports`/`bin` 都指向不存在的文件。
 
 ### 仓库布局
 

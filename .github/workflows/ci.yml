@@ -55,3 +55,30 @@ jobs:
       # full suite through Node's built-in test runner.
       - name: Verify (typecheck + tests)
         run: npm run verify
+
+  package:
+    name: package (ubuntu-latest, node 24)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Node 24
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Starts from a clean tree: each package is packed with its `prepack` hook,
+      # which builds dist/ (JS + declarations + copied CSS), and the tarball
+      # manifest is diffed against exports/bin/stylesheets. This is the check for
+      # the failure mode where a tarball built from a clean clone has no dist/.
+      - name: Verify tarballs from a clean checkout
+        run: npm run verify:tarballs
+
+      # Typecheck + tests also run here so the packaging job is self-contained.
+      - name: Verify (typecheck + tests)
+        run: npm run verify

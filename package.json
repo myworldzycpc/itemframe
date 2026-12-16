@@ -19,6 +19,7 @@
     "clean": "node scripts/clean.mjs",
     "demo": "node scripts/serve.mjs",
     "verify": "npm run typecheck && npm test",
+    "verify:tarballs": "node scripts/verify-tarballs.mjs",
     "ci": "npm run build && npm run verify",
     "generate:special-bases": "node scripts/generate-special-bases.mjs"
   },

@@ -60,7 +60,7 @@ Mojang 的[使用指南](https://www.minecraft.net/en-us/usage-guidelines)对“
 
 ## 7. 发布包前的检查清单
 
-- [ ] `npm pack --dry-run` 不显示 `assets/minecraft`、`*.png`、`*.ogg`、`*.jar`。
+- [ ] `npm run verify:tarballs` 通过：所有 `exports`/`bin` 目标与复制后的样式表都在 tarball 里（`prepack` 在干净工作树上构建 `dist/`），且没有泄漏 `assets/minecraft`、`*.png`、`*.ogg`、`*.jar`。
 - [ ] tarball 中包含 `LICENSE`（`files` 默认包含它）。
 - [ ] README 包含非关联声明。
 - [ ] 任何新夹具都使用手绘占位纹理，提交在 `packages/*/test/fixtures/` 下并记录为原创作品。

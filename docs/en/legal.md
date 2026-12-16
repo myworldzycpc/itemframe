@@ -94,7 +94,9 @@ Everything below still applies: no textures, no sounds, no language files.
 
 ## 7. Checklist before publishing a package
 
-- [ ] `npm pack --dry-run` shows no `assets/minecraft`, `*.png`, `*.ogg`, `*.jar`.
+- [ ] `npm run verify:tarballs` passes: every `exports`/`bin` target and copied
+      stylesheet is in the tarball (`prepack` builds `dist/` from a clean tree) and
+      no `assets/minecraft`, `*.png`, `*.ogg`, `*.jar` leaked.
 - [ ] `LICENSE` is present in the tarball (`files` includes it by default).
 - [ ] README contains the non-affiliation notice.
 - [ ] Any new fixture uses hand-drawn placeholder textures committed under
