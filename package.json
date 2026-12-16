@@ -17,9 +17,10 @@
     "test": "node scripts/test.mjs",
     "test:watch": "node scripts/test.mjs --watch",
     "clean": "node scripts/clean.mjs",
-    "generate:entity-models": "node scripts/generate-entity-models.mjs",
     "demo": "node scripts/serve.mjs",
-    "verify": "npm run typecheck && npm test"
+    "verify": "npm run typecheck && npm test",
+    "ci": "npm run build && npm run verify",
+    "generate:special-bases": "node scripts/generate-special-bases.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.10.1",

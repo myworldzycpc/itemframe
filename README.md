@@ -1,5 +1,7 @@
 # ItemFrame
 
+[![CI](https://github.com/myworldzycpc/itemframe/actions/workflows/ci.yml/badge.svg)](https://github.com/myworldzycpc/itemframe/actions/workflows/ci.yml)
+
 ![itemframe](docs/img/itemframe.png)
 
 [简体中文](README.zh-Hans.md)
@@ -193,6 +195,7 @@ npm run typecheck   # build + typecheck tests and examples
 npm test            # node --test, no bundler required
 npm run demo        # static server for examples/playground (run build first)
 npm run verify      # typecheck + test, the CI gate
+npm run ci          # build + verify, exactly what GitHub Actions runs
 ```
 
 `build` compiles JavaScript and declarations with `tsc -b`, then copies each
@@ -204,6 +207,10 @@ at those copies (`@itemframe/render/style.css` → `dist/icons.css`,
 Requires Node 22.6+ (the test runner executes TypeScript directly through Node's
 type stripping). No runtime dependencies at all; `typescript` and `@types/node`
 are the only devDependencies.
+
+CI runs on every push to `master`/`main` and on pull requests
+([`.github/workflows/ci.yml`](.github/workflows/ci.yml)): `npm ci`, `npm run build`,
+then `npm run verify` on Node 22 and 24 (Ubuntu) plus Node 24 on Windows.
 
 ### Repository layout
 
@@ -227,7 +234,7 @@ docs/         guides and design notes
 
 ### Tests
 
-794 tests across 135 suites, executed by Node's built-in runner against the
+805 tests across 139 suites, executed by Node's built-in runner against the
 TypeScript sources. There is no bundler in the test path, which keeps the feedback
 loop under a second and removes a whole class of "works in Vite, fails in CI"
 failures. `npm run typecheck` also typechecks the test files themselves.

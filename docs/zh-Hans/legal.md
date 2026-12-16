@@ -48,7 +48,7 @@ Mojang 的[使用指南](https://www.minecraft.net/en-us/usage-guidelines)对“
 
 该包包含立方体**物品模型 JSON**，用于原版以实体方式渲染的物品（箱子、床、旗帜、潜影盒、头颅）。它是可选的，与核心包分离，且不包含纹理。
 
-它的包含规则是机械的，而不是主观判断：只有原版客户端对该物品**没有几何体**（其 `models/item/<id>.json` 不存在或没有 `elements`），且本地文件与客户端副本不是逐字节相同时，模型才会被附带。这正是让几何体成为原创作品而非 Mojang 资产衍生物的原因，并由 `scripts/generate-entity-models.mjs` 针对真实客户端 jar 强制执行。审计结果和逐物品明细见 [`packages/entity-models/PROVENANCE.md`](../../packages/entity-models/PROVENANCE.md)。
+它的包含规则是机械的，而不是主观判断：只有原版客户端对该物品**没有几何体**（其 `models/item/<id>.json` 不存在或没有 `elements`），且本地文件与客户端副本不是逐字节相同时，模型才会被附带。这正是让几何体成为原创作品而非 Mojang 资产衍生物的原因；`scripts/generate-special-bases.mjs` 从人工编写的源集合重新生成底模，来源规则与审计结果见 [`packages/entity-models/PROVENANCE.md`](../../packages/entity-models/PROVENANCE.md)。
 
 以下各项仍然适用：没有纹理、没有声音、没有语言文件。
 

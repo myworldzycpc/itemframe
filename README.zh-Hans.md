@@ -1,5 +1,7 @@
 # ItemFrame
 
+[![CI](https://github.com/myworldzycpc/itemframe/actions/workflows/ci.yml/badge.svg)](https://github.com/myworldzycpc/itemframe/actions/workflows/ci.yml)
+
 ![itemframe](docs/img/itemframe.png)
 
 [English](README.md)
@@ -169,11 +171,14 @@ npm run typecheck   # build + typecheck tests and examples
 npm test            # node --test, no bundler required
 npm run demo        # static server for examples/playground (run build first)
 npm run verify      # typecheck + test, the CI gate
+npm run ci          # build + verify，与 GitHub Actions 完全一致
 ```
 
 `build` 先用 `tsc -b` 编译 JavaScript 和声明文件，再把每个包的 `src/*.css` 复制到它的 `dist/`；发布的 `./style.css` 子路径就指向这些副本（`@itemframe/render/style.css` → `dist/icons.css`，`@itemframe/ui/style.css` → `dist/itemframe.css`，`@itemframe/presets/style.css` → `dist/presets.css`）。
 
 需要 Node 22.6+（测试运行器通过 Node 的类型擦除直接执行 TypeScript）。没有任何运行时依赖；`typescript` 和 `@types/node` 是仅有的 devDependencies。
+
+CI 在每次推送到 `master`/`main` 以及 pull request 时运行（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）：`npm ci`、`npm run build`、`npm run verify`，覆盖 Ubuntu 的 Node 22/24 以及 Windows 的 Node 24。
 
 ### 仓库布局
 
@@ -197,7 +202,7 @@ docs/         guides and design notes
 
 ### 测试
 
-794 个测试，分布在 135 个测试套件中，由 Node 内置运行器直接对 TypeScript 源码执行。测试路径中没有打包器，这让反馈循环保持在一秒以内，并消除了一整类“在 Vite 里能跑、在 CI 里挂”的失败。`npm run typecheck` 也会对测试文件本身做类型检查。
+805 个测试，分布在 139 个测试套件中，由 Node 内置运行器直接对 TypeScript 源码执行。测试路径中没有打包器，这让反馈循环保持在一秒以内，并消除了一整类“在 Vite 里能跑、在 CI 里挂”的失败。`npm run typecheck` 也会对测试文件本身做类型检查。
 
 ## 许可证
 

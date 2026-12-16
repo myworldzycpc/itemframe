@@ -66,13 +66,13 @@ That package contains cuboid **item model JSON** for items vanilla renders as
 entities (chests, beds, banners, shulker boxes, skulls). It is opt-in, separate
 from the core packages, and contains no textures.
 
-Its inclusion rule is mechanical rather than a judgement call: a model is shipped
-only when the vanilla client has **no geometry** for that item (its
-`models/item/<id>.json` is absent or has no `elements`) and the local file is not
-byte-identical to the client's copy. That is what makes the geometry an original
-work rather than a derivative of a Mojang asset, and it is enforced by
-`scripts/generate-entity-models.mjs` against a real client jar. The audit result
-and per-item breakdown are in
+Its inclusion rule is mechanical rather than a judgement call: geometry is shipped
+only for items the vanilla client draws with an entity renderer (`type: "special"`
+item definitions or `builtin/entity` placeholders, so the client file has no
+`elements`). That is what makes the geometry an original work rather than a
+derivative of a Mojang asset. `scripts/generate-special-bases.mjs` reproduces the
+base models from the hand-authored source set; the provenance rule and audit result
+are in
 [`packages/entity-models/PROVENANCE.md`](../../packages/entity-models/PROVENANCE.md).
 
 Everything below still applies: no textures, no sounds, no language files.
