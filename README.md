@@ -1,8 +1,8 @@
 # ItemFrame
 
-[![CI](https://github.com/myworldzycpc/itemframe/actions/workflows/ci.yml/badge.svg)](https://github.com/myworldzycpc/itemframe/actions/workflows/ci.yml)
-
 ![itemframe](docs/img/itemframe.png)
+
+[![CI](https://github.com/myworldzycpc/itemframe/actions/workflows/ci.yml/badge.svg)](https://github.com/myworldzycpc/itemframe/actions/workflows/ci.yml)
 
 [简体中文](README.zh-Hans.md)
 
