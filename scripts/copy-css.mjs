@@ -8,8 +8,12 @@
 
 import { copyFile, mkdir, readdir, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = resolve(new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
+// `URL.pathname` is percent-encoded, so a repo under a path with spaces or
+// non-ASCII characters turned into `%20` / `%E4%B8%AD` and every read failed with
+// ENOENT. `fileURLToPath` decodes the URL, matching clean.mjs/serve.mjs/test.mjs.
+const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const packagesDir = join(root, 'packages');
 
 const packages = await readdir(packagesDir, { withFileTypes: true });
@@ -20,8 +24,11 @@ for (const entry of packages) {
   let files;
   try {
     files = await readdir(source);
-  } catch {
-    continue;
+  } catch (error) {
+    // Only "this package has no src/" is expected; a permission or I/O error
+    // must surface instead of silently skipping the stylesheet.
+    if (error?.code === 'ENOENT') continue;
+    throw error;
   }
   for (const file of files) {
     if (!file.endsWith('.css')) continue;
