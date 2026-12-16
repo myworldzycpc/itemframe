@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "description": "Resource pack stack for ItemFrame: directory, zip, memory and HTTP sources with override semantics.",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "sideEffects": false,
   "exports": {

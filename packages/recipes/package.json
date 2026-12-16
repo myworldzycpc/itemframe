@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "description": "Recipe parsing, grid matching, placement, dependency graph and a deterministic crafting planner for ItemFrame.",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "sideEffects": false,
   "exports": {

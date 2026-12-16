@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "description": "Minecraft model, item definition and blockstate resolution into a camera-independent intermediate representation.",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "sideEffects": false,
   "keywords": ["minecraft", "model", "blockstate", "baking", "ir"],

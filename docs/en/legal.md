@@ -97,6 +97,8 @@ Everything below still applies: no textures, no sounds, no language files.
 - [ ] `npm run verify:tarballs` passes: every `exports`/`bin` target and copied
       stylesheet is in the tarball (`prepack` builds `dist/` from a clean tree) and
       no `assets/minecraft`, `*.png`, `*.ogg`, `*.jar` leaked.
+- [ ] Scoped packages declare `"publishConfig": { "access": "public" }` so a
+      free-org publish does not fail with 402 (enforced by `verify:tarballs`).
 - [ ] `LICENSE` is present in the tarball (`files` includes it by default).
 - [ ] README contains the non-affiliation notice.
 - [ ] Any new fixture uses hand-drawn placeholder textures committed under

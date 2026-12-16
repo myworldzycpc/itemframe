@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "description": "Dependency-free foundation for ItemFrame: resource locations, registries, typed events, disposables, locales, text components and item stacks.",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "sideEffects": false,
   "keywords": ["minecraft", "gui", "item", "text-component", "i18n"],

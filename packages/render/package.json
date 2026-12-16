@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "description": "ItemFrame render layer: model projection, pure-TypeScript software rasteriser, Canvas 2D and CSS 3D backends, PNG codec, animated textures, bitmap font and icon elements.",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "sideEffects": false,
   "keywords": [

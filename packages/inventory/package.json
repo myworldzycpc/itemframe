@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "description": "DOM-free inventory state machine for ItemFrame: slots, containers, held stack and vanilla click semantics.",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "sideEffects": false,
   "exports": {

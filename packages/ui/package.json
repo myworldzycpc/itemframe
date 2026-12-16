@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "description": "Declarative screens, widgets, tooltips and input binding for ItemFrame. Renderer-agnostic DOM layer.",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "sideEffects": [
     "./src/styles.ts"

@@ -14,6 +14,8 @@
  * - every source stylesheet has its copied `dist/<name>.css` (they are not a
  *   `tsc` product, so they are the easiest thing to lose on a clean checkout);
  * - `dist/index.js` is non-empty, `LICENSE` is present;
+ * - scoped packages declare `publishConfig.access = "public"` (without it npm
+ *   defaults them to restricted and a free-org publish fails with 402);
  * - no game assets leaked (`assets/minecraft`, `*.png`, `*.ogg`, `*.jar`) — the
  *   legal checklist in the docs legal pages.
  *
@@ -97,6 +99,10 @@ for (const name of packages) {
   const dir = join(packagesDir, name);
   const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
   if (manifest.private === true) continue;
+  if (manifest.name.startsWith('@') && manifest.publishConfig?.access !== 'public') {
+    failures.push(`${manifest.name}: scoped package must declare publishConfig.access = "public"`);
+    continue;
+  }
 
   const result = runNpm(['pack', '--dry-run', '--json'], dir);
   if (result.status !== 0) {

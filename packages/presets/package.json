@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "description": "Vanilla screen presets for ItemFrame: furnace simulation, creative inventory, recipe book, crafting calculator and DOM-free screen factories.",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "sideEffects": false,
   "exports": {

@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "description": "Optional 3D geometry for Minecraft items that vanilla renders as entities (chests, beds, banners, shulker boxes, skulls). Geometry only; textures come from your own pack.",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "sideEffects": false,
   "keywords": ["minecraft", "item-model", "chest", "bed", "banner", "fallback"],
